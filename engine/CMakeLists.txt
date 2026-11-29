@@ -126,6 +126,8 @@ add_library(engine ${_kes_engine_type}
     "material.h"
     "material_file.h"
     "material_file.cpp"
+    "physics_material.h"
+    "physics_material.cpp"
     "embedded_config.h"
     "embedded_config.cpp"
     "texture_file.h"

@@ -14,6 +14,7 @@ The editor scans `Project.AssetRoot` recursively and classifies assets by extens
 | `.kanim`    | runtime animation clip                 | binary           |
 | `.ag`       | animation state graph                  | text block       |
 | `.mat`      | material graph and material settings   | text block       |
+| `.physmat`  | physics material (density, acoustics)  | text block       |
 | `.fmap`     | map source, edited in the KES Editor | JSON             |
 | `.fmapc`    | compiled map loaded by the engine      | binary (chunked) |
 | `.shader`   | shader descriptor                      | text block       |
@@ -173,6 +174,7 @@ Typical top-level data stored in a material file:
 - `Transparent`
 - `DoubleSided`
 - `CastShadows`
+- `PhysicsMaterial`: a `.physmat` (see below); empty = the default physics material
 
 The keys and their defaults are described in [rendering.md](rendering.md#materials-metallic--roughness-pbr).
 
@@ -203,6 +205,30 @@ Link {
     ToSlot = 0
 }
 ```
+
+## Physics Material Files: `.physmat`
+
+How a surface behaves physically. A material points at one with `PhysicsMaterial = "physics/brick.physmat"`, so every surface with that material shares it. The acoustic values are Steam Audio's material values, in three frequency bands (about 400 Hz, 2.5 kHz and 15 kHz), ready for the Steam Audio integration; nothing reads them yet.
+
+```txt
+PhysicsMaterial {
+    Density = 1900
+    Absorption = "0.03,0.04,0.07"
+    Scattering = 0.05
+    Transmission = "0.015,0.015,0.015"
+}
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `Density` | kg/m3 | 1000 |
+| `Absorption` | share of sound energy absorbed on reflection, 0-1, low,mid,high | `0.1,0.2,0.3` |
+| `Scattering` | share of reflected sound scattered diffusely, 0-1 | 0.05 |
+| `Transmission` | share of sound passing through the surface, 0-1, low,mid,high | `0.1,0.05,0.03` |
+
+Missing keys keep their default; values out of range are clamped. The defaults are Steam Audio's generic material, used for materials without a physics material and for files that fail to load. `engine/physics_material.h` has Steam Audio's presets (generic, brick, concrete, ceramic, gravel, carpet, glass, plaster, wood, metal, rock) with typical densities. The editor opens `.physmat` files in a Physics Material tab with those presets; New > Physics Material creates one under `physics/`, and the material panel picks one for a material.
+
+`AssetSystem::LoadMaterial` loads a material's physics material too: `AssetSystem::GetMaterialPhysics(material)` returns it, or the defaults.
 
 ## Animation Graph Files: `.kagraph`
 

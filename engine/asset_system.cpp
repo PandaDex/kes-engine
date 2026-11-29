@@ -187,6 +187,11 @@ MaterialHandle AssetSystem::LoadMaterial(const char* path)
     }
     if (!materialFile.shaderPath.empty())
         materialFile.material.shader = LoadShader(materialFile.shaderPath.c_str());
+    if (!material.physicsMaterialPath.empty())
+    {
+        material.physicsMaterialPath = ResolveAssetPath(material.physicsMaterialPath.c_str());
+        material.physicsMaterial = LoadPhysicsMaterial(material.physicsMaterialPath.c_str());
+    }
 
     const MaterialHandle handle = CreateMaterial(materialFile.material);
     materialFiles[resolvedPath] = handle;
@@ -269,6 +274,39 @@ const MaterialData* AssetSystem::GetMaterial(MaterialHandle handle) const
     return &materials[(size_t)handle];
 }
 
+PhysicsMaterialHandle AssetSystem::LoadPhysicsMaterial(const char* path)
+{
+    KES_ZONE_FN(ASSETS);
+    const std::string resolvedPath = ResolveAssetPath(path);
+    auto cached = physicsMaterialFiles.find(resolvedPath);
+    if (cached != physicsMaterialFiles.end())
+        return cached->second;
+
+    PhysicsMaterialData data;
+    std::string error;
+    if (!LoadPhysicsMaterialFile(resolvedPath.c_str(), data, &error))
+    {
+        EngineLogf("Failed to load physics material %s: %s", resolvedPath.c_str(), error.c_str());
+        physicsMaterialFiles[resolvedPath] = 0;
+        return 0;
+    }
+    physicsMaterials.push_back(data);
+    const PhysicsMaterialHandle handle = (PhysicsMaterialHandle)(physicsMaterials.size() - 1);
+    physicsMaterialFiles[resolvedPath] = handle;
+    return handle;
+}
+
+const PhysicsMaterialData& AssetSystem::GetPhysicsMaterial(PhysicsMaterialHandle handle) const
+{
+    return handle < physicsMaterials.size() ? physicsMaterials[(size_t)handle] : physicsMaterials[0];
+}
+
+const PhysicsMaterialData& AssetSystem::GetMaterialPhysics(MaterialHandle handle) const
+{
+    const MaterialData* material = GetMaterial(handle);
+    return GetPhysicsMaterial(material ? material->physicsMaterial : 0);
+}
+
 const AnimationClipData* AssetSystem::GetAnimationClip(AnimationClipHandle handle) const
 {
     if (handle == 0 || handle >= animationClips.size())
@@ -321,6 +359,7 @@ void AssetSystem::Clear()
     models.clear();
     shaders.clear();
     materials.clear();
+    physicsMaterials.clear();
     animationClips.clear();
     animationGraphs.clear();
     blendTrees.clear();
@@ -328,6 +367,7 @@ void AssetSystem::Clear()
     modelFiles.clear();
     shaderFiles.clear();
     materialFiles.clear();
+    physicsMaterialFiles.clear();
     animationClipFiles.clear();
     animationGraphFiles.clear();
     blendTreeFiles.clear();
@@ -335,6 +375,7 @@ void AssetSystem::Clear()
     models.resize(1);
     shaders.resize(1);
     materials.resize(1);
+    physicsMaterials.resize(1);
     animationClips.resize(1);
     animationGraphs.resize(1);
     blendTrees.resize(1);

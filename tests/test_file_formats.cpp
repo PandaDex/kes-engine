@@ -4,6 +4,7 @@
 #include <sstream>
 #include "animation_clip.h"
 #include "kmodel.h"
+#include "physics_material.h"
 #include "sound_file.h"
 #include "texture_cook.h"
 #include "texture_file.h"
@@ -153,6 +154,11 @@ TEST_CASE("assets: everything shipped passes the loaders' validation")
             {
                 TextureFileData texture;
                 ok = LoadKTexFile(path.c_str(), texture, &error);
+            }
+            else if (extension == ".physmat")
+            {
+                PhysicsMaterialData physics;
+                ok = LoadPhysicsMaterialFile(path.c_str(), physics, &error);
             }
             else if (extension == ".kanim")
             {

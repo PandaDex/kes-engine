@@ -129,6 +129,7 @@ Shading is per pixel: GGX specular, height-correlated Smith visibility, Schlick 
 | `Lit` | true | false = unlit (base color + emissive) |
 | `Transparent`, `DoubleSided` | false | alpha blending, no back-face culling |
 | `CastShadows` | true | transparent materials never cast shadows |
+| `PhysicsMaterial` | none | `.physmat` with density and acoustics ([file-formats.md](file-formats.md#physics-material-files-physmat)); not used for rendering |
 
 Normal mapping doesn't need vertex tangents (the tangent frame comes from screen-space derivatives). Textures get mipmaps at load time and are sampled with anisotropic filtering.
 

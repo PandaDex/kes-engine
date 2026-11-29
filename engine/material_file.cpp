@@ -136,6 +136,7 @@ bool LoadMaterialFile(const char* path, MaterialFileData& outMaterialFile, std::
             readPath("MetallicRoughnessTexture", m.metallicRoughnessTexturePath);
             readPath("OcclusionTexture", m.occlusionTexturePath);
             readPath("EmissiveTexture", m.emissiveTexturePath);
+            readPath("PhysicsMaterial", m.physicsMaterialPath);
             m.metallic = std::clamp(m.metallic, 0.0f, 1.0f);
             m.roughness = std::clamp(m.roughness, 0.02f, 1.0f);
             if (const std::string* castShadows = FindTextBlockProperty(block, "CastShadows"))
@@ -236,6 +237,7 @@ bool SaveMaterialFile(const char* path, const MaterialFileData& materialFile, st
     writePath("MetallicRoughnessTexture", m.metallicRoughnessTexturePath);
     writePath("OcclusionTexture", m.occlusionTexturePath);
     writePath("EmissiveTexture", m.emissiveTexturePath);
+    writePath("PhysicsMaterial", m.physicsMaterialPath);
     if (m.normalScale != 1.0f)
         file << "    NormalScale = " << m.normalScale << "\n";
     if (m.occlusionStrength != 1.0f)

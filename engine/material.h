@@ -4,6 +4,7 @@
 #include "shader.h"
 
 using MaterialHandle = uint32_t;
+using PhysicsMaterialHandle = uint32_t;
 
 enum MaterialFlags : uint32_t
 {
@@ -41,4 +42,6 @@ struct MaterialData
     std::string metallicRoughnessTexturePath;
     std::string occlusionTexturePath;
     std::string emissiveTexturePath;
+    std::string physicsMaterialPath;
+    PhysicsMaterialHandle physicsMaterial = 0;
 };

@@ -8,6 +8,7 @@
 #include "kmodel.h"
 #include "material.h"
 #include "material_file.h"
+#include "physics_material.h"
 #include "shader.h"
 #include "animation_clip.h"
 #include "animation_graph.h"
@@ -28,6 +29,7 @@ public:
     ShaderHandle LoadShader(const char* path);
     MaterialHandle CreateMaterial(const MaterialData& material);
     MaterialHandle LoadMaterial(const char* path);
+    PhysicsMaterialHandle LoadPhysicsMaterial(const char* path);
     AnimationClipHandle LoadAnimationClip(const char* path);
     AnimationGraphHandle LoadAnimationGraph(const char* path);
     AnimBlendTreeHandle LoadAnimBlendTree(const char* path);
@@ -36,6 +38,9 @@ public:
     const KModelData* GetModel(ModelHandle handle) const;
     const ShaderData* GetShader(ShaderHandle handle) const;
     const MaterialData* GetMaterial(MaterialHandle handle) const;
+    // Handle 0 (or a file that failed to load) gives the default values.
+    const PhysicsMaterialData& GetPhysicsMaterial(PhysicsMaterialHandle handle) const;
+    const PhysicsMaterialData& GetMaterialPhysics(MaterialHandle handle) const;
     const AnimationClipData* GetAnimationClip(AnimationClipHandle handle) const;
     const AnimationGraphData* GetAnimationGraph(AnimationGraphHandle handle) const;
     const AnimBlendTreeData* GetAnimBlendTree(AnimBlendTreeHandle handle) const;
@@ -55,6 +60,7 @@ private:
     std::vector<KModelData> models;
     std::vector<ShaderData> shaders;
     std::vector<MaterialData> materials;
+    std::vector<PhysicsMaterialData> physicsMaterials;
     // deque: push_back keeps existing elements in place, so pointers from GetAnimationClip/
     // GetAnimationGraph stay valid while more assets load (blend trees cache them).
     std::deque<AnimationClipData> animationClips;
@@ -64,6 +70,7 @@ private:
     std::unordered_map<std::string, ModelHandle> modelFiles;
     std::unordered_map<std::string, ShaderHandle> shaderFiles;
     std::unordered_map<std::string, MaterialHandle> materialFiles;
+    std::unordered_map<std::string, PhysicsMaterialHandle> physicsMaterialFiles;
     std::unordered_map<std::string, AnimationClipHandle> animationClipFiles;
     std::unordered_map<std::string, AnimationGraphHandle> animationGraphFiles;
     std::unordered_map<std::string, AnimBlendTreeHandle> blendTreeFiles;

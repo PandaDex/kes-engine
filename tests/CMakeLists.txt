@@ -20,6 +20,7 @@ add_executable(kes_tests
     "test_lights.cpp"
     "test_occlusion.cpp"
     "test_dec_gen.cpp"
+    "test_physics_material.cpp"
     "test_text_parse.cpp"
     "test_on_screen_debug.cpp"
 )
