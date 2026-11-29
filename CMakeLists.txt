@@ -67,6 +67,7 @@ include(KesCrash)       # KES_CRASH_REPORTER: Crashpad minidumps, Release debug 
 include(KesPlatform)    # KES_PLATFORM: Windows, GDK, GDKX, Linux
 include(KesRenderers)   # KES_RENDERERS_<PLATFORM>: which renderer backends are built
 include(KesShaders)     # Slang -> SPIR-V / DXBC at build time
+include(KesEmbedConfig) # KES_EMBED_CONFIG: config/ compiled into the game exe (packaging)
 include(KesPackage)     # "package" target: staged folder + archive / MSIXVC
 include(KesProfiler)    # KES_PROFILING: Tracy profiler zones (engine/profiler.h)
 include(KesUi)          # RmlUi + FreeType (HTML/CSS UI, engine/ui_system.h)

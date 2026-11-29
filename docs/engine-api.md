@@ -167,7 +167,7 @@ Also available: `IsDirty`, `IsScreenResolutionDirty`, `IsFullscreenModeDirty`, `
 Files, lowest priority first:
 
 1. `AppConfig` values set in game code
-2. `<exe>/config/DefaultGameSettings.ini`: project defaults, shipped with the game
+2. `<exe>/config/DefaultGameSettings.ini`: project defaults (compiled into the exe in packaged builds, see `KES_EMBED_CONFIG`)
 3. `<user config dir>/Config/GameSettings.ini`: the player's settings, from `SDL_GetPrefPath(Company, Name)` of the `.kproject` (`%APPDATA%\<Company>\<Name>\` on Windows)
 
 Bumping `GameSettings::kSettingsVersion` resets old player files to defaults.

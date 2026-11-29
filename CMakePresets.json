@@ -127,7 +127,8 @@
             "cacheVariables": {
                 "KES_PLATFORM": "Windows",
                 "KES_DEBUG_TOOLS": "OFF",
-                "KES_BUILD_TESTS": "OFF"
+                "KES_BUILD_TESTS": "OFF",
+                "KES_EMBED_CONFIG": "ON"
             },
             "condition": {
                 "type": "equals",
@@ -151,7 +152,8 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "KES_PLATFORM": "Linux",
                 "KES_DEBUG_TOOLS": "OFF",
-                "KES_BUILD_TESTS": "OFF"
+                "KES_BUILD_TESTS": "OFF",
+                "KES_EMBED_CONFIG": "ON"
             }
         }
     ],

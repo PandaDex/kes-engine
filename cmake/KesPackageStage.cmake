@@ -2,7 +2,7 @@
 #
 # Produces ${OUTPUT_DIR}/${NAME}-${PLATFORM}${SUFFIX}/ :
 #   <exe> + runtime libraries + crash handler (+ MSVC runtime with VC_RUNTIME_LIST)
-#   config/             loose (players may edit input maps)
+#   config/             loose, unless KES_EMBED_CONFIG compiled it into the exe
 #   content/game.pak    game content (without sources) + compiled game shaders
 #   content/engine.pak  engine assets + compiled engine shaders
 #                       CONTENT_MODE=loose writes both as plain files under content/

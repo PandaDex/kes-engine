@@ -1,4 +1,6 @@
 #include "test_framework.h"
+#include "embedded_config.h"
+#include "file_paths.h"
 #include "ini_file.h"
 
 TEST_CASE("ini: parses sections, ignoring case and comments")
@@ -74,4 +76,24 @@ TEST_CASE("ini: merge overlays keys and remove deletes them")
 
     base.RemoveKey("A", "Keep");
     CHECK(!base.Has("A", "Keep"));
+}
+
+TEST_CASE("config: embedded files replace <exe>/config/ files, nothing else")
+{
+    static const unsigned char kText[] = { '[', 'A', ']', '\n', 'K', '=', '1', '\n' };
+    static const EmbeddedConfigFile kFiles[] = { { "kes_test_embedded.ini", kText, sizeof(kText) } };
+    RegisterEmbeddedConfig(kFiles, 1);
+    REQUIRE(FindEmbeddedConfig("KES_TEST_EMBEDDED.INI") != nullptr);
+
+    std::string text;
+    bool embedded = false;
+    REQUIRE(ReadConfigFile(GetExecutableDirectory() / "config" / "kes_test_embedded.ini", text, &embedded));
+    CHECK(embedded);
+    CHECK(text == "[A]\nK=1\n");
+
+    // Same name outside <exe>/config/: a file read, which fails here.
+    CHECK(!ReadConfigFile(GetExecutableDirectory() / "kes_test_embedded.ini", text, &embedded));
+    CHECK(!embedded);
+    // Other names in <exe>/config/ still come from disk.
+    CHECK(!ReadConfigFile(GetExecutableDirectory() / "config" / "kes_test_missing.ini", text, &embedded));
 }

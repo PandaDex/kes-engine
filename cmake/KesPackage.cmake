@@ -2,7 +2,8 @@
 #
 #   kes_add_game(<target>
 #       CONTENT_DIR <dir>        # game content (maps, meshes, *.slang, ...)
-#       [CONFIG_DIR <dir>]       # shipped next to the exe as config/ (input maps, ...)
+#       [CONFIG_DIR <dir>]       # config/ next to the exe (input maps, ...), or compiled
+#                                # into the exe with KES_EMBED_CONFIG (cmake/KesEmbedConfig.cmake)
 #       [GDK_DIR <dir>]          # MicrosoftGame.config.in + logos (KES_PLATFORM=GDK)
 #       [PROJECT_FILE <file>]    # .kproject; default: the only *.kproject next to CONTENT_DIR.
 #                                # Its Name, Company, Version and StartupMap are baked into <target>
@@ -13,13 +14,13 @@
 # Development builds (every normal build of <target>):
 #   <exe dir>/content/              loose game content + compiled game shaders
 #   <exe dir>/content/engine/       loose engine assets + compiled engine shaders
-#   <exe dir>/config/               CONFIG_DIR
+#   <exe dir>/config/               CONFIG_DIR (none with KES_EMBED_CONFIG: embedded in the exe)
 #   <exe dir>/MicrosoftGame.config  + logos (GDK only; the Gaming Runtime needs them)
 #
 # Packaging ("kes_package" target, built on demand):
 #   cmake --build <build> --config Release --target kes_package
 #   -> ${KES_PACKAGE_DIR}/<name>-<platform>/   staged, shippable folder
-#        <exe>, runtime libraries, crash handler, config/, content/game.pak, content/engine.pak
+#        <exe>, runtime libraries, crash handler, config/ (unless embedded), content/game.pak, content/engine.pak
 #   -> plus the platform format (KES_PACKAGE_FORMAT_<PLATFORM>):
 #        zip     <name>-<platform>-<version>.zip
 #        tar.gz  <name>-<platform>-<version>.tar.gz
@@ -200,7 +201,13 @@ function(kes_add_game target)
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_extra_dir}" "${_exe_dir}/content")
     endforeach()
     set(_config_commands "")
-    if(ARG_CONFIG_DIR)
+    set(_package_config_dir "${ARG_CONFIG_DIR}")
+    if(ARG_CONFIG_DIR AND KES_EMBED_CONFIG)
+        # Embedded: no loose config/ next to the exe either, so the build runs like the package.
+        kes_embed_config(${target} "${ARG_CONFIG_DIR}")
+        set(_config_commands COMMAND "${CMAKE_COMMAND}" -E remove_directory "${_exe_dir}/config")
+        set(_package_config_dir "")
+    elseif(ARG_CONFIG_DIR)
         set(_config_commands
             COMMAND "${CMAKE_COMMAND}" -E remove_directory "${_exe_dir}/config"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${ARG_CONFIG_DIR}" "${_exe_dir}/config")
@@ -301,7 +308,7 @@ function(kes_add_game target)
             "-DGAME_SHADERS_DIR=${CMAKE_BINARY_DIR}/compiled_shaders/${target}"
             "-DENGINE_ASSETS_DIR=${_engine_assets}"
             "-DENGINE_SHADERS_DIR=$<TARGET_PROPERTY:engine_shaders,KES_SHADER_OUTPUT_DIR>"
-            "-DCONFIG_DIR=${ARG_CONFIG_DIR}"
+            "-DCONFIG_DIR=${_package_config_dir}"
             "-DPLATFORM_FILES=${_platform_files_arg}"
             "-DFORMAT=${_format}"
             "-DCONTENT_MODE=${KES_PACKAGE_CONTENT}"

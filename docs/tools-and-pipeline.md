@@ -342,7 +342,7 @@ Formats can be changed per platform: `zip`, `tar.gz`, `msixvc` (GDK only) or `fo
 The staged folder contains:
 
 - the executable and its runtime libraries
-- `config/` (loose, so players can edit input maps)
+- `config/`, only when the build doesn't embed it (`KES_EMBED_CONFIG`, below)
 - `content/game.pak`: game content plus compiled game shaders (no `.slang` sources)
 - `content/engine.pak`: engine assets plus compiled engine shaders
 - platform files (GDK: `MicrosoftGame.config` and logos)
@@ -357,11 +357,12 @@ Any configuration can be packaged (`--config Debug` too), and these cache variab
 | `KES_PACKAGE_SYMBOLS` | `archive` (separate `-symbols-<version>.zip`, not shipped), `package` (PDBs / debug info next to the binaries), `both`, `none` | `archive` |
 | `KES_PACKAGE_SUFFIX` | appended to the package name, `<name>-<platform><suffix>`, so variants don't overwrite each other | empty |
 | `KES_PACKAGE_STRIP_SOURCES` | leave `.slang`, `.slangnodes` and `.fmap` out | `ON` |
+| `KES_EMBED_CONFIG` | compile the game's `config/` files (`DefaultGameSettings.ini`, `default.imap`, `DefaultUi.ini`, ...) into the exe and ship no `config/` folder. On in the `package-*` presets and in Build Launcher profiles that package; development builds leave it off and read the loose files. | `OFF` |
 | `KES_PACKAGE_VC_RUNTIME` | copy the MSVC runtime DLLs into Windows packages. Debug builds get the debug runtime, which Microsoft doesn't allow redistributing, so only use that internally. | `OFF` |
 
 Feature options such as `KES_CRASH_REPORTER`, `KES_DEBUG_TOOLS`, `KES_PROFILING` and `KES_RENDERERS_<PLATFORM>` apply as well; a package carries whatever the build folder was configured with. The [Build Launcher](#build-launcher) keeps those combinations as profiles.
 
-Development builds don't use paks: content, engine assets, shaders and `config/` are copied loose next to the exe on every build. Games set this up with one call (see `game/CMakeLists.txt`):
+Development builds don't use paks: content, engine assets, shaders and `config/` are copied loose next to the exe on every build. With `KES_EMBED_CONFIG` the `config/` files are compiled into the exe instead (`<target>_embedded_config.cpp` in the build folder, regenerated when a file changes) and no `config/` is copied, so the build folder runs like the package. The engine reads every `<exe>/config/<name>` through `ReadConfigFile` (`engine/embedded_config.h`), which returns the embedded copy when there is one. Players' changes never touch these files: settings go to `GameSettings.ini` and rebinds to `InputBindings.ini` in the user data folder. Games set this up with one call (see `game/CMakeLists.txt`):
 
 ```cmake
 kes_add_game(game

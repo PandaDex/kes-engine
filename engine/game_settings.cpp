@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "game_settings.h"
+#include "embedded_config.h"
 #include "crash_reporter.h"
 #include <algorithm>
 #include <cmath>
@@ -576,7 +577,11 @@ void GameSettings::LoadSettings(bool forceReload)
 
     // Project defaults shipped with the game, then the player's file on top.
     IniFile defaults;
-    const bool haveDefaults = defaults.LoadFromFile(GetDefaultSettingsFilePath());
+    std::string defaultsText;
+    bool embeddedDefaults = false;
+    const bool haveDefaults = ReadConfigFile(GetDefaultSettingsFilePath(), defaultsText, &embeddedDefaults);
+    if (haveDefaults)
+        defaults.LoadFromString(defaultsText);
 
     IniFile user;
     const std::string userPath = GetSettingsFilePath();
@@ -598,7 +603,7 @@ void GameSettings::LoadSettings(bool forceReload)
 
     EngineLogf("game settings loaded (%s%s): %dx%d %s, vsync %s, fps limit %.0f, resolution scale %.0f%%.",
         haveUser ? userPath.c_str() : "no user file",
-        haveDefaults ? ", with project defaults" : "",
+        haveDefaults ? (embeddedDefaults ? ", with embedded project defaults" : ", with project defaults") : "",
         m_resolution.x, m_resolution.y, WindowModeToString(m_fullscreenMode),
         m_vsync ? "on" : "off", m_frameRateLimit, m_resolutionScale);
 }

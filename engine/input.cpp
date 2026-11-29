@@ -1,4 +1,5 @@
 #include "input.h"
+#include "embedded_config.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,17 +26,6 @@ namespace
         std::string text;
         size_t pos = 0;
     };
-
-    std::string ReadTextFile(const char* path)
-    {
-        std::ifstream file(path, std::ios::binary);
-        if (!file.is_open())
-            return {};
-
-        std::ostringstream stream;
-        stream << file.rdbuf();
-        return stream.str();
-    }
 
     void SkipWhitespaceAndCommas(TextCursor& cursor)
     {
@@ -1254,7 +1244,9 @@ bool InputLoadActionMap(InputState& input, const char* path, std::string* outErr
 {
     KES_ZONE_FN(INPUT);
     KES_ZONE_TEXTF(INPUT, "%s", path ? path : "<null>");
-    const std::string text = ReadTextFile(path);
+    std::string text;
+    if (path)
+        ReadConfigFile(path, text); // <exe>/config/ files may be embedded in the game (KES_EMBED_CONFIG)
     if (text.empty())
     {
         if (outError)

@@ -2,6 +2,7 @@
 #define NOMINMAX // file_paths.h includes <windows.h>
 #endif
 #include "ui_system.h"
+#include "embedded_config.h"
 
 #include <optional>
 #include <algorithm>
@@ -370,7 +371,10 @@ UiConfig LoadUiConfig(const std::string& path, bool* outFound)
 {
     UiConfig config;
     IniFile ini;
-    const bool found = ini.LoadFromFile(path);
+    std::string text;
+    const bool found = ReadConfigFile(path, text); // may be embedded in the game (KES_EMBED_CONFIG)
+    if (found)
+        ini.LoadFromString(text);
     if (outFound)
         *outFound = found;
     if (!found)
