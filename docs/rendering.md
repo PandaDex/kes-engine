@@ -7,7 +7,7 @@ Both renderer backends (Vulkan and D3D11) draw the same way. The backend-indepen
 1. **Shadow maps**: depth passes for the sun cascades and the local shadow atlas tiles that need drawing this frame (see below).
 2. **Depth prepass** (when a screen-space effect is on, see Screen-space effects): the opaque objects into a depth buffer and a normal + roughness image, without MSAA.
 3. **Screen-space lighting**: ambient occlusion and the sun's contact shadows from the prepass (`screen_space_lighting.slang`, then a 4x4 depth-aware blur), and screen-space reflections (`ssr.slang`).
-4. **Scene**: HDR (RGBA16F) with MSAA, at the internal render resolution (window size × `ResolutionScale`). The sky draws first, then opaque objects grouped by material and front to back, then transparent objects back to front. Objects outside the view are culled by bounding sphere. Animated (skinned) models are not culled. Opaque surfaces read the AO, contact shadow and reflection images at their pixel.
+4. **Scene**: HDR (RGBA16F) with MSAA, at the internal render resolution (window size × `ResolutionScale`). The sky draws first, then opaque objects grouped by material and front to back, then transparent objects back to front. Objects outside the view are culled by bounding sphere; animated (skinned) models by their animated bounds. Objects hidden behind occluders are skipped too (see Occlusion culling). Opaque surfaces read the AO, contact shadow and reflection images at their pixel.
 5. **Resolve**: the multisampled scene into a single-sample HDR image.
 6. **Scene color passes** (each optional): TAA, depth of field, motion blur. Each reads a copy of the scene color and writes the result back.
 7. **Eye adaptation** (compute, when auto exposure is on): a log2 luminance histogram of that image and the adapted exposure (see Post processing).
@@ -167,13 +167,38 @@ Ambient light comes from the sky, an image-based environment rebuilt only when t
 
 The source is the `SkyboxEntity` gradient (without the sun disc, which a directional light should provide), scaled by its `AmbientIntensity`. Without a sky, `SceneState::ambient` is used as a uniform environment.
 
+## Occlusion culling
+
+`engine/occlusion_culler.h`, shared by both backends, runs once a frame before the draw lists. It uses Intel's [Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling) (`external/MaskedOcclusionCulling`), a CPU rasterizer that uses SSE, AVX2 or AVX-512, whichever the CPU has. The result is for the current frame, so objects don't pop in late.
+
+1. Every object gets a world box: its mesh box moved by its matrix, or for a skinned model the bind-pose box of each bone moved by the bone's current skin matrix.
+2. Occluders are rasterized into a 512 px wide depth buffer, nearest first. At most 256 occluders and 200k triangles are drawn. A mesh above 4000 triangles uses its lowest LOD.
+3. Each object's box is tested as a screen rectangle at its nearest depth. A box that crosses the near plane always counts as visible.
+
+Occluded objects are skipped by the scene pass and the depth prepass. Shadow passes still draw them, because something hidden from the camera can still cast a visible shadow.
+
+Which objects occlude is decided per `SceneObject` (and the `Occluder` / `OcclusionCulled` keys of `StaticMeshEntity`, `SkinnedModelEntity` and `BrushEntity`):
+
+| | |
+|---|---|
+| `occluder = OccluderMode::Auto` | static, opaque (no `Transparent`, no alpha cutoff) and at least 8% of the screen height. Brush geometry qualifies on its own. |
+| `OccluderMode::Always` | occludes even when small or not opaque |
+| `OccluderMode::Never` | never occludes |
+| `occlusionCulled = false` | never hidden by occluders (still frustum culled) |
+
+Skinned models and particles never occlude.
+
+Off with `bOcclusionCulling=False` (`GameSettings::SetOcclusionCulling`, `GraphicsOptions::occlusionCulling`). Builds that aren't x86-64 have no occlusion culling; skinned models are still frustum culled.
+
+Debug builds: **F5** turns occlusion culling on and off.
+
 ## Fog
 
 `FogVolumeEntity` blends linearly from `NearDistance` to `FarDistance` (per pixel, in HDR). The old `StepCount` banding is ignored.
 
 ## Settings
 
-`config/DefaultGameSettings.ini` / `GameSettings`: `ShadowQuality`, `AntiAliasing` (MSAA samples 1/2/4/8), `PostAntiAliasing` (`Off` / `FXAA` / `CMAA2` / `TAA`, `GameSettings::SetPostAntiAliasing`), `bBloom` (`GameSettings::SetBloom`), `bAmbientOcclusion`, `bContactShadows`, `bScreenSpaceReflections`, `bDepthOfField`, `bMotionBlur` (`GameSettings::Set...`), `AnisotropicFiltering` (1-16), `ShadowDistance`, `ResolutionScale`. They are applied live with `ApplySettings` (`IRenderer::SetGraphicsOptions`). Unsupported values are clamped to what the GPU supports.
+`config/DefaultGameSettings.ini` / `GameSettings`: `ShadowQuality`, `AntiAliasing` (MSAA samples 1/2/4/8), `PostAntiAliasing` (`Off` / `FXAA` / `CMAA2` / `TAA`, `GameSettings::SetPostAntiAliasing`), `bBloom` (`GameSettings::SetBloom`), `bAmbientOcclusion`, `bContactShadows`, `bScreenSpaceReflections`, `bDepthOfField`, `bMotionBlur` (`GameSettings::Set...`), `AnisotropicFiltering` (1-16), `ShadowDistance`, `ResolutionScale`, `bOcclusionCulling`. They are applied live with `ApplySettings` (`IRenderer::SetGraphicsOptions`). Unsupported values are clamped to what the GPU supports.
 
 ## Custom material shaders
 

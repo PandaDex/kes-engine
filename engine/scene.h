@@ -18,6 +18,22 @@ enum class LightType : uint32_t
     Spot = 2
 };
 
+enum class OccluderMode : uint8_t
+{
+    Auto, // opaque static meshes large on screen
+    Always, // even when small or not opaque
+    Never,
+};
+
+inline OccluderMode ParseOccluderMode(const std::string& value)
+{
+    if (value == "Always" || value == "always" || value == "1")
+        return OccluderMode::Always;
+    if (value == "Never" || value == "never" || value == "0")
+        return OccluderMode::Never;
+    return OccluderMode::Auto;
+}
+
 struct SceneObject
 {
     static constexpr uint32_t MaxSkinMatrices = 128;
@@ -36,6 +52,8 @@ struct SceneObject
     float worldMatrix[16] = {};
     bool active = true;
     int forcedLod = -1; // >= 0: always this LOD instead of picking by screen size
+    OccluderMode occluder = OccluderMode::Auto;
+    bool occlusionCulled = true;
 };
 
 struct Light

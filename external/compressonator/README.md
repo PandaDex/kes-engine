@@ -6,3 +6,9 @@ in the upstream layout. MIT, see LICENSE.txt. Built by cmake/KesCompressonator.c
 
 The full repository is ~740 MB, so only this subset is vendored. To update, copy the same
 folders from a newer release.
+
+## Local patches
+
+- `cmp_core/shaders/bc7_encode_kernel.cpp` `pack_index`: shift by `(k % 8) * 4` instead of a running
+  shift that reached 32..60 for the second word (undefined behaviour, caught by UBSan on Linux CI;
+  x86 masked it to the intended value).

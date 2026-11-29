@@ -2109,7 +2109,9 @@ namespace kes::d3d11
     static void DrawSceneObject(Renderer& r, DrawState& state, const DrawItem& item, const Matrix4& viewProj,
         const render::Frustum& frustum, const AssetSystem& assets, bool shadowPass, bool wireframe, bool prepass = false)
     {
-        if (!item.skinned && !render::SphereInFrustum(frustum, item.boundsCenter, item.boundsRadius))
+        if (item.occluded && !shadowPass)
+            return;
+        if ((!item.skinned || item.boundsRadius > 0.0f) && !render::SphereInFrustum(frustum, item.boundsCenter, item.boundsRadius))
             return;
         const SceneObject& obj = *item.object;
 
@@ -2560,13 +2562,19 @@ namespace kes::d3d11
         transparentItems.clear();
         const Vector3 cameraPosition = CameraGetPosition(camera);
         {
+            render::Matrix4 cullViewProj;
+            std::memcpy(cullViewProj.m, unjitteredViewProj, sizeof(cullViewProj.m));
+            render::UpdateOcclusionCulling(r.occlusion, scene, r.options, sceneObj, assets, cullViewProj, cameraPosition, camera.fovY, aspect);
+        }
+        {
             KES_ZONE(RENDER, "Build draw lists");
-            const auto addObject = [&](const SceneObject& obj)
+            const auto addObject = [&](const SceneObject& obj, bool sceneObject)
             {
                 if (!obj.active)
                     return;
                 DrawItem item = {};
                 item.object = &obj;
+                item.occluded = sceneObject && r.occlusion.IsOccluded(obj);
                 item.distanceSq = Vector3LengthSq(obj.transform.position - cameraPosition);
                 Vector3 worldScale;
                 item.world = render::SceneObjectMatrix(obj, worldScale);
@@ -2587,6 +2595,8 @@ namespace kes::d3d11
                 };
                 if (item.skinned)
                 {
+                    if (sceneObject)
+                        r.occlusion.GetSkinnedBounds(obj, item.boundsCenter, item.boundsRadius);
                     // One LOD for every mesh of the model, by the largest bind-pose bounds on screen.
                     const uint32_t meshCount = static_cast<uint32_t>(model->meshes.size());
                     float screenSize = 0.0f;
@@ -2620,9 +2630,9 @@ namespace kes::d3d11
                 addSections(mesh, render::SelectLod(mesh->lods, screenSize, obj, r.options));
             };
             for (const SceneObject& obj : sceneObj.GetObjects())
-                addObject(obj);
+                addObject(obj, true);
             for (const SceneObject& obj : sceneObj.GetParticles().meshObjects)
-                addObject(obj);
+                addObject(obj, false);
             // Opaque: group by material, near-to-far inside a group (early depth reject).
             std::sort(opaqueItems.begin(), opaqueItems.end(), [](const DrawItem& a, const DrawItem& b)
                 { return a.material != b.material ? a.material < b.material : a.distanceSq < b.distanceSq; });

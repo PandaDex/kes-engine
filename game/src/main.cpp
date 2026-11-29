@@ -2,6 +2,8 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_timer.h>
 #include <RmlUi/Core.h>
+#include <string>
+#include "command_line.h"
 #include "engine.h"
 #include "engine_configuration.h"
 #include "file_paths.h"
@@ -17,6 +19,9 @@ int main(int argc, char* argv[])
     EngineSetCommandLine(argc, argv);
 
     EngineApp app = {};
+
+    if (std::string map; CommandLineGetValue("map", map) && !map.empty())
+        app.startupMap = map;
 
     // Preferred renderer for this game (Auto = platform default)
     // app.config.renderer = RendererBackend::D3D11;

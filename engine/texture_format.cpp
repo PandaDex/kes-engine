@@ -64,14 +64,14 @@ namespace
     {
         const std::string k = Lower(key);
         if (k == "compression")
-            return ParseTextureCompression(value, s.compression) ? TextureSetting_Compression : 0;
+            return ParseTextureCompression(value, s.compression) ? uint32_t(TextureSetting_Compression) : 0u;
         if (k == "srgb")
         {
             s.srgb = ParseBool(value);
             return TextureSetting_Srgb;
         }
         if (k == "mipgen")
-            return ParseTextureMipGen(value, s.mipGen) ? TextureSetting_MipGen : 0;
+            return ParseTextureMipGen(value, s.mipGen) ? uint32_t(TextureSetting_MipGen) : 0u;
         if (k == "maxsize")
         {
             s.maxSize = (uint32_t)std::max(0, std::atoi(value.c_str()));
@@ -83,11 +83,11 @@ namespace
             return TextureSetting_LodBias;
         }
         if (k == "filter")
-            return ParseTextureFilter(value, s.filter) ? TextureSetting_Filter : 0;
+            return ParseTextureFilter(value, s.filter) ? uint32_t(TextureSetting_Filter) : 0u;
         if (k == "addressu")
-            return ParseTextureAddress(value, s.addressU) ? TextureSetting_AddressU : 0;
+            return ParseTextureAddress(value, s.addressU) ? uint32_t(TextureSetting_AddressU) : 0u;
         if (k == "addressv")
-            return ParseTextureAddress(value, s.addressV) ? TextureSetting_AddressV : 0;
+            return ParseTextureAddress(value, s.addressV) ? uint32_t(TextureSetting_AddressV) : 0u;
         return 0;
     }
 

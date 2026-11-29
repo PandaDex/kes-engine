@@ -132,6 +132,8 @@ add_library(engine ${_kes_engine_type}
     "texture_format.cpp"
     "texture_cook.h"
     "texture_cook.cpp"
+    "occlusion_culler.h"
+    "occlusion_culler.cpp"
     "sound_file.h"
     "sound_file.cpp"
     "qoa_codec.c"
@@ -201,6 +203,12 @@ target_link_libraries(engine PRIVATE box3d::box3d)
 target_link_libraries(engine PRIVATE meshoptimizer)
 
 target_link_libraries(engine PRIVATE CMP_Core)
+
+# Occlusion culling (cmake/KesOcclusion.cmake), x86-64 only
+if(KES_HAS_MOC)
+    target_link_libraries(engine PRIVATE MaskedOcclusionCulling)
+endif()
+set_source_files_properties("occlusion_culler.cpp" PROPERTIES COMPILE_DEFINITIONS "KES_HAS_MOC=${KES_HAS_MOC}")
 
 # Crash reporting (KES_CRASH_REPORTER, cmake/KesCrash.cmake)
 kes_target_crash_reporter(engine)

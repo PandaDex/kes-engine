@@ -234,6 +234,7 @@ GraphicsOptions GameSettings::GetGraphicsOptions() const
     options.depthOfField = m_depthOfField;
     options.motionBlur = m_motionBlur;
     options.lodBias = m_lodBias;
+    options.occlusionCulling = m_occlusionCulling;
     return options;
 }
 
@@ -405,6 +406,7 @@ void GameSettings::SetToDefaults()
     m_depthOfField = true;
     m_motionBlur = true;
     m_lodBias = 1.0f;
+    m_occlusionCulling = true;
 }
 
 void GameSettings::ValidateSettings()
@@ -508,6 +510,7 @@ void GameSettings::ReadFromIni(const IniFile& ini)
     m_depthOfField = ini.GetBool(kSection, "bDepthOfField", m_depthOfField);
     m_motionBlur = ini.GetBool(kSection, "bMotionBlur", m_motionBlur);
     m_lodBias = ini.GetFloat(kSection, "LodBias", m_lodBias);
+    m_occlusionCulling = ini.GetBool(kSection, "bOcclusionCulling", m_occlusionCulling);
     m_mouseSensitivity = ini.GetFloat(kSection, "MouseSensitivity", m_mouseSensitivity);
     m_gamepadLookSensitivity = ini.GetFloat(kSection, "GamepadLookSensitivity", m_gamepadLookSensitivity);
     m_invertLookY = ini.GetBool(kSection, "bInvertLookY", m_invertLookY);
@@ -550,6 +553,7 @@ void GameSettings::WriteToIni(IniFile& ini) const
     ini.SetBool(kSection, "bDepthOfField", m_depthOfField);
     ini.SetBool(kSection, "bMotionBlur", m_motionBlur);
     ini.SetFloat(kSection, "LodBias", m_lodBias);
+    ini.SetBool(kSection, "bOcclusionCulling", m_occlusionCulling);
     ini.SetFloat(kSection, "MouseSensitivity", m_mouseSensitivity);
     ini.SetFloat(kSection, "GamepadLookSensitivity", m_gamepadLookSensitivity);
     ini.SetBool(kSection, "bInvertLookY", m_invertLookY);

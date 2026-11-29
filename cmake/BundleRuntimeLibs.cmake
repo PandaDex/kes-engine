@@ -14,7 +14,16 @@ file(GET_RUNTIME_DEPENDENCIES
 )
 
 foreach(dep IN LISTS deps)
-    file(COPY "${dep}" DESTINATION "${OUT_DIR}" FOLLOW_SYMLINK_CHAIN)
+    # $ORIGIN RPATH resolves to the stale copy in OUT_DIR, so take built libs from EXTRA_DIRS.
+    get_filename_component(name "${dep}" NAME)
+    set(source "${dep}")
+    foreach(dir IN LISTS EXTRA_DIRS)
+        if(dir AND EXISTS "${dir}/${name}" AND NOT "${dir}" STREQUAL "${OUT_DIR}")
+            set(source "${dir}/${name}")
+            break()
+        endif()
+    endforeach()
+    file(COPY "${source}" DESTINATION "${OUT_DIR}" FOLLOW_SYMLINK_CHAIN)
 endforeach()
 
 if(unresolved)

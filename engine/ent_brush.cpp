@@ -26,6 +26,8 @@ void BrushEntity::Start()
             object.transform.position = Position;
             object.transform.scale = { 1.0f, 1.0f, 1.0f };
             object.active = visible;
+            object.occluder = occluder;
+            object.occlusionCulled = occlusionCulled;
             objectIds.push_back(game->scene->CreateObject(object));
         }
     }
@@ -90,6 +92,25 @@ bool BrushEntity::ApplyProperty(const std::string& name, const std::string& valu
     if (name == "Visible")
     {
         SetVisible(entityprops::ParseBool(value, visible));
+        return true;
+    }
+    if (name == "Occluder" || name == "OcclusionCulled")
+    {
+        if (name == "Occluder")
+            occluder = ParseOccluderMode(entityprops::ParseString(value));
+        else
+            occlusionCulled = entityprops::ParseBool(value, occlusionCulled);
+        if (started && game && game->scene)
+        {
+            for (uint32_t id : objectIds)
+            {
+                if (SceneObject* object = game->scene->FindObject(id))
+                {
+                    object->occluder = occluder;
+                    object->occlusionCulled = occlusionCulled;
+                }
+            }
+        }
         return true;
     }
     if (ApplyRigidBodyProperty(body, name, value))

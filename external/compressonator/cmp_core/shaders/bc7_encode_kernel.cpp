@@ -470,11 +470,10 @@ void pack_index(CGV_UINT32 packed_index[2], CGV_UINT8 src_index[MAX_SUBSET_SIZE]
     // Converts from unpacked index to packed index
     packed_index[0] = 0x0000;
     packed_index[1] = 0x0000;
-    CGV_UINT8 shift = 0;  // was CGV_UINT8
     for (CGU_INT k = 0; k < 16; k++)
     {
-        packed_index[k / 8] |= (CGV_UINT32)(src_index[k] & 0x0F) << shift;
-        shift += 4;
+        // KES: was a running shift reaching 32..60 for the second word (undefined behaviour)
+        packed_index[k / 8] |= (CGV_UINT32)(src_index[k] & 0x0F) << ((k % 8) * 4);
     }
 }
 

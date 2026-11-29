@@ -15,6 +15,7 @@
 #include "material.h"
 #include "render_backend.h"
 #include "render_common.h"
+#include "occlusion_culler.h"
 #include "profiler.h"
 
 #if KES_PROFILE_GPU
@@ -193,8 +194,9 @@ namespace kes::vk
         uint32_t firstIndex = 0; // one mesh section
         uint32_t indexCount = 0;
         uint32_t lod = 0;
-        Vector3 boundsCenter = {}; // static objects, world space
+        Vector3 boundsCenter = {}; // world space; skinned: 0 radius = unknown
         float boundsRadius = 0.0f;
+        bool occluded = false; // shadow passes still draw it
     };
 
     struct Renderer
@@ -462,6 +464,8 @@ namespace kes::vk
         bool haveSwapchainImage = false;
         bool swapchainNeedsRecreate = false;
         uint32_t currentSwapchainImageIndex = 0;
+
+        render::OcclusionCuller occlusion;
 
         // Asset caches
         std::unordered_map<MeshHandle, GPUMesh> gpuMeshes;

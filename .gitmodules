@@ -28,3 +28,6 @@
 [submodule "external/VulkanMemoryAllocator"]
 	path = external/VulkanMemoryAllocator
 	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+[submodule "external/MaskedOcclusionCulling"]
+	path = external/MaskedOcclusionCulling
+	url = https://github.com/GameTechDev/MaskedOcclusionCulling.git

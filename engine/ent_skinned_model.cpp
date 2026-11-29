@@ -29,6 +29,8 @@ void SkinnedModelEntity::Start()
         object.model = modelHandle;
         object.material = materialHandle;
         object.slotMaterials = slotMaterialHandles;
+        object.occluder = occluder;
+        object.occlusionCulled = occlusionCulled;
 
         if (!IsAnimBlendTreePath(animationGraphPath))
         {
@@ -269,10 +271,37 @@ bool SkinnedModelEntity::ApplyProperty(const std::string& name, const std::strin
         return true;
     }
 
+    if (name == "Occluder" || name == "OcclusionCulled")
+    {
+        if (name == "Occluder")
+            occluder = ParseOccluderMode(entityprops::ParseString(value));
+        else
+            occlusionCulled = entityprops::ParseBool(value, occlusionCulled);
+        ApplyOcclusionSettings();
+        return true;
+    }
+
     if (ApplyRigidBodyProperty(body, name, value))
         return true;
 
     return Entity::ApplyProperty(name, value);
+}
+
+void SkinnedModelEntity::ApplyOcclusionSettings()
+{
+    if (!game || !game->scene)
+        return;
+    std::vector<uint32_t> ids = { objectId };
+    for (const ChildPart& part : childParts)
+        ids.push_back(part.objectId);
+    for (uint32_t id : ids)
+    {
+        if (SceneObject* object = id ? game->scene->FindObject(id) : nullptr)
+        {
+            object->occluder = occluder;
+            object->occlusionCulled = occlusionCulled;
+        }
+    }
 }
 
 void SkinnedModelEntity::SetModelPath(const std::string& path)
@@ -609,6 +638,8 @@ void SkinnedModelEntity::CreateChildParts(ModelHandle parentModel, int parentPar
         object.material = material.empty() ? 0 : game->assets->LoadMaterial(material.c_str());
         ResolveSlotMaterials(*game->assets, game->assets->GetModel(handle), {}, object.slotMaterials);
         object.useWorldMatrix = true;
+        object.occluder = occluder;
+        object.occlusionCulled = occlusionCulled;
 
         ChildPart part;
         part.objectId = game->scene->CreateObject(object);

@@ -103,6 +103,8 @@ public:
     float GetShadowDistance() const { return m_shadowDistance; }
     void SetBloom(bool enabled) { m_bloom = enabled; }
     bool GetBloom() const { return m_bloom; }
+    void SetOcclusionCulling(bool enabled) { m_occlusionCulling = enabled; }
+    bool GetOcclusionCulling() const { return m_occlusionCulling; }
     void SetAmbientOcclusion(bool enabled) { m_ambientOcclusion = enabled; }
     bool GetAmbientOcclusion() const { return m_ambientOcclusion; }
     void SetContactShadows(bool enabled) { m_contactShadows = enabled; }
@@ -236,6 +238,7 @@ private:
     int m_anisotropy = 8; // AnisotropicFiltering
     float m_shadowDistance = 60.0f; // ShadowDistance
     bool m_bloom = true; // bBloom
+    bool m_occlusionCulling = true; // bOcclusionCulling
     bool m_ambientOcclusion = true; // bAmbientOcclusion
     bool m_contactShadows = true; // bContactShadows
     bool m_screenSpaceReflections = true; // bScreenSpaceReflections

@@ -9,6 +9,7 @@
 #include "kmodel.h"
 #include "material.h"
 #include "mesh.h"
+#include "scene.h"
 
 // Properties beyond the model and animation paths:
 //   Material.<slot>  material for one material slot of the model; it wins over the slot's own
@@ -80,7 +81,11 @@ private:
     void DestroyChildParts();
     void UpdateChildParts(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt);
 
+    void ApplyOcclusionSettings();
+
     uint32_t objectId = 0;
+    OccluderMode occluder = OccluderMode::Auto;
+    bool occlusionCulled = true;
     std::string colliderShape;
     ColliderHandle collider = 0;
     RigidBodyDesc body = MakeStaticDesc();

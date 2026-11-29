@@ -22,6 +22,7 @@ struct SceneState
 
     bool wireframe = false;
     bool animDebug = false;
+    bool occlusionDisabled = false; // F5 (debug builds)
 };
 
 enum class ShadowQuality
@@ -59,7 +60,8 @@ struct GraphicsOptions
     bool motionBlur = true; // camera motion blur; off skips it whatever the scene asks for
     float lodBias = 1.0f; // scales the screen size models pick their LOD by; above 1 keeps detail further away
     int forcedLod = -1; // >= 0 draws every model at that LOD (clamped to what it has)
-    // The LOD fields only change draw selection, so operator== leaves them out (no target rebuild).
+    bool occlusionCulling = true;
+    // The LOD and culling fields only change draw selection, so operator== leaves them out (no target rebuild).
 
     bool operator==(const GraphicsOptions& other) const
     {

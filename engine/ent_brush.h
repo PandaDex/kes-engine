@@ -2,6 +2,7 @@
 #include <vector>
 #include "entity.h"
 #include "map_script.h"
+#include "scene.h"
 
 // Solid map entity that renders its brushes and (optionally) collides with them.
 // The map editor's equivalent of Source's func_brush: use it for geometry that
@@ -40,6 +41,8 @@ private:
     bool visible = true;
     bool solid = true;
     bool started = false;
+    OccluderMode occluder = OccluderMode::Auto;
+    bool occlusionCulled = true;
     RigidBodyDesc body = MakeStaticDesc();
 
     static RigidBodyDesc MakeStaticDesc()
