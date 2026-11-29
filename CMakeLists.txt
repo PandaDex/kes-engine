@@ -84,6 +84,7 @@ option(KES_DEBUG_TOOLS "Build debug hotkeys and the UI inspector into the engine
 # Include sub-projects.
 add_subdirectory ("engine")
 add_subdirectory ("tools/pakTool")
+add_subdirectory ("tools/decGen")
 if(WIN32)
     add_subdirectory ("tools/modelImporter")
 endif()

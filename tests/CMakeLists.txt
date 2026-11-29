@@ -19,11 +19,12 @@ add_executable(kes_tests
     "test_lod.cpp"
     "test_lights.cpp"
     "test_occlusion.cpp"
+    "test_dec_gen.cpp"
     "test_text_parse.cpp"
     "test_on_screen_debug.cpp"
 )
 set_property(TARGET kes_tests PROPERTY CXX_STANDARD 20)
-target_link_libraries(kes_tests PRIVATE engine)
+target_link_libraries(kes_tests PRIVATE engine dec-gen-core)
 kes_target_warnings(kes_tests)
 kes_target_utf8(kes_tests)
 target_compile_definitions(kes_tests PRIVATE KES_TEST_CONTENT_DIRS="${CMAKE_SOURCE_DIR}/game/content|${CMAKE_SOURCE_DIR}/engine/assets")

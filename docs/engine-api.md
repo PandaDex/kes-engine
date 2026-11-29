@@ -211,6 +211,50 @@ Use this when you want map files to spawn your own entity classes by name.
 
 `EngineRegisterPlayerClass<T>` registers a player entity and makes it the player class. `T` is constructed from `(Camera&, InputState&)`, `(InputState&)` or `()`, whichever it supports, so a class derived from `EnginePlayerEntity` works directly.
 
+### Editor definitions (`.dec`) from the headers
+
+The editor learns an entity's keys, inputs and outputs from `.dec` files. These are generated from markup in the entity's header (`engine/reflection.h`; the macros compile to nothing) by `dec-gen`, on demand:
+
+- `cmake --build <build> --target engine_dec` writes the engine's classes to `tools/forgeMapEditor/entities/kes.dec`.
+- `cmake --build <build> --target <game>_dec` writes a game's classes (headers under `<game dir>/src`, or `ENTITY_SOURCE_DIR` of `kes_add_game`) to `<project>/<first EntityDefPaths folder, default editor>/<project name>.dec`, with `@Group "<project name>"`. Engine headers are scanned for C++ base classes only, so a game class derived from `SkinnedModelEntity` gets `base(SkinnedModelEntity)`.
+
+Files are only rewritten when they change, and nothing is written for a game without markup.
+
+```cpp
+#include "entity.h" // brings in reflection.h
+
+// Something the player can use.
+K_BASE(Name="Interactable")
+class InteractableEntity : public SkinnedModelEntity  // .dec: base(SkinnedModelEntity)
+{
+    K_KEY(Prompt, string, Label="Prompt", Help="Text after the key hint.")
+};
+
+K_ENUM()
+enum class Need { Hunger, Sleep, K_VALUE(Label="Hygiene (shower)") Hygiene };
+
+// Generic need refill.
+K_ENTITY(Point, Bases="Targetname, Angles", Color="120 200 255", Size="-16 -16 0, 16 16 32", Group="Impostus/Needs")
+class NeedStationEntity : public InteractableEntity  // .dec: base(Targetname, Angles, Interactable)
+{
+    K_PROPERTY(Label="Need")
+    Need need = Need::Hunger;                           // key Need, choices, default Hunger
+    // Need restored over one full use (0-100).
+    K_PROPERTY()
+    float amount = 25.0f;                               // key Amount, float, default 25
+    K_INPUT(Refill, Help="Fill it up again.")
+    K_OUTPUT(OnUsed, Help="A player finished using it. Activator = the player.")
+};
+```
+
+- `K_ENTITY(Point | Solid, ...)`: `Name` (default: the C++ class name), `Description`, `Group` (`/` nests, e.g. `Engine/Lights`; default: the file's `@Group`), `Bases` (`.dec` bases such as `Targetname, Angles, Kill, RigidBody, Occlusion` from `base.dec`), `Color`, `Size`. One C++ class registered under two names takes two `K_ENTITY` lines; `Exclude="Key, Port"` drops keys and ports for one of them (see `SkinnedModelEntity` / `StaticMeshEntity`).
+- `K_BASE(Name=...)`: a `.dec` `@BaseClass` for keys shared by several entities.
+- `K_PROPERTY(...)` before a member: the key is the member name capitalized (`range`, `m_range` -> `Range`), the type follows the C++ type (`float`, integer types, `bool`, `std::string`, `Vector3`, `K_ENUM` enums -> `choices`), the default the initializer. `Key=`, `Type=` (e.g. `studio`, `material`, `sound`), `Label=`, `Default=`, `Help=` and `Choices=` override.
+- `K_KEY(Key, Type, ...)`: a key that isn't one member (parsed by hand in `ApplyProperty`).
+- `K_INPUT(Name, Type)` / `K_OUTPUT(Name, Type)`: MapScript ports; list the same ones in `GetMapScriptPorts()`.
+- A `//` comment directly above a `K_ENTITY`, `K_BASE`, `K_PROPERTY`, `K_KEY` or port line is its description or help (above, "Something the player can use." and "Need restored..."); trailing comments are ignored. `Description=` / `Help=` win. Separator lines (`// ----`) and blank lines end a comment.
+- The keys must still be the ones `ApplyProperty` reads; `dec-gen` reports markup mistakes (unknown member types, duplicate classes or keys) with file and line and writes nothing.
+
 ### Default player (`EnginePlayerEntity`)
 
 A first-person player with a 1.8 m collision capsule (`Position` is its center; the camera sits `eyeOffset`, 0.7 m, above it). Its capsule is kinematic, so it pushes dynamic bodies. `SetMovementMode` picks one of:
@@ -359,7 +403,7 @@ public:
 };
 ```
 
-- Declare the same ports as `input` / `output` lines on the class in the editor's `.dec` (`kes.dec` for built-ins) so they show up on the Outputs tab.
+- Declare the same ports with `K_INPUT` / `K_OUTPUT` in the class header and regenerate the `.dec` (see [Editor definitions](#editor-definitions-dec-from-the-headers)) so they show up on the Outputs tab.
 - `Entity::FireOutput(name, activator, value)` queues every link of that output. Inputs are delivered in `World::Update` after entity updates, after the link's delay; an input fired while delivering waits for the next update, so link loops can't hang a frame.
 - `MapScriptCall` has the caller, the activator (e.g. the player that entered a trigger; either may be null if destroyed meanwhile) and the value: the link's parameter, or the output's value when the parameter is empty.
 - Links target GUIDs. Map entities keep the GUID they got when placed in the editor; entities created by code get a random one (`EntityManager::GetEntityByGuid`, `SetEntityGuid`). Game code can add links with `MapScriptSystem::AddLink` or send an input directly with `SendInput`.

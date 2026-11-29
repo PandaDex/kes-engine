@@ -123,7 +123,7 @@ How the engine instantiates a map:
 - solid entities also receive `Size` (their bounds) and `ApplyMapGeometry` (meshes and hulls); `BrushEntity` renders and collides with them
 - each entity keeps its editor GUID (`Entity::GetGuid`); MapScript links are registered after every entity exists (see [engine-api.md](engine-api.md#mapscript))
 
-The engine's entity classes are declared for the editor in `tools/forgeMapEditor/entities/kes.dec`.
+The engine's entity classes are declared for the editor in `tools/forgeMapEditor/entities/kes.dec`, generated from the entity headers by `dec-gen` (the `engine_dec` target; see "Editor definitions" in [engine-api.md](engine-api.md#editor-definitions-dec-from-the-headers)). `base.dec` next to it, with the shared base classes (`Targetname`, `Angles`, `EnableDisable`, `Kill`, `RigidBody`, `Occlusion`), is written by hand.
 
 ## Shader Descriptor Files: `.shader`
 

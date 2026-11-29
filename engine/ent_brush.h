@@ -13,9 +13,21 @@
 //   Visible  true/false  render the brushes (default true)
 //   Dynamic  true/false  simulate it as one rigid body (default false)
 //   Density, Friction, Restitution  for dynamic brushes
+K_ENTITY(Solid, Bases="Targetname, RigidBody, Kill, Occlusion", Color="0 160 255",
+         Description="Brush geometry owned by an entity, so it can move, hide or toggle.")
 class BrushEntity : public Entity
     , public IMapScriptable
 {
+    K_KEY(Solid, boolean, Label="Solid", Default=1, Help="Collide with the brushes.")
+    K_KEY(Visible, boolean, Label="Visible", Default=1, Help="Render the brushes.")
+    K_INPUT(Enable, Help="Show the brushes and turn collision on.")
+    K_INPUT(Disable, Help="Hide the brushes and turn collision off.")
+    K_INPUT(Toggle, Help="Enable if disabled, otherwise disable.")
+    K_INPUT(Show, Help="Render the brushes.")
+    K_INPUT(Hide, Help="Stop rendering the brushes.")
+    K_INPUT(EnableCollision, Help="Collide with the brushes.")
+    K_INPUT(DisableCollision, Help="Stop colliding with the brushes.")
+
 public:
     void Start() override;
     void Update(float dt) override;

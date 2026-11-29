@@ -5,7 +5,7 @@ set(KES_TOOLS_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bin" CACHE PATH "Where built 
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 
-set(KES_ENGINE_BUILT_TOOLS pakTool modelImporter)
+set(KES_ENGINE_BUILT_TOOLS pakTool modelImporter decGen)
 # Ported into the KES Editor (forgeMapEditor) as editor modules (forgeMapEditor/src/modules); no longer built on their own
 set(KES_RETIRED_TOOLS shaderGraph modelEditor inputMappingEditor localizationEditor)
 

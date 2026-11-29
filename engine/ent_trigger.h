@@ -12,9 +12,17 @@
 //   Filter         tag an entity needs to count (default "Player"); empty = every entity
 //   StartDisabled  ignore entities until the Enable input
 // MapScript: outputs OnStartTouch / OnEndTouch (activator = the entity), inputs Enable / Disable / Toggle
+K_ENTITY(Solid, Bases="Targetname, EnableDisable, Kill", Color="255 120 0",
+         Description="Fires outputs (and runs engine commands) when entities enter or leave the volume.")
 class TriggerEntity : public Entity
     , public IMapScriptable
 {
+    K_KEY(Filter, string, Label="Filter Tag", Default="Player", Help="Tag an entity needs to count; empty = every entity.")
+    K_KEY(OnEntityEnter, string, Label="On Enter", Help="Engine command, e.g. map maps/level2.fmapc")
+    K_KEY(OnEntityExit, string, Label="On Exit", Help="Engine command.")
+    K_OUTPUT(OnStartTouch, Help="An entity entered. Activator = that entity.")
+    K_OUTPUT(OnEndTouch, Help="An entity left. Activator = that entity.")
+
 public:
     TriggerEntity() = default;
     ~TriggerEntity() override = default;

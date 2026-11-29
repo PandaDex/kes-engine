@@ -7,6 +7,7 @@
 #       [GDK_DIR <dir>]          # MicrosoftGame.config.in + logos (KES_PLATFORM=GDK)
 #       [PROJECT_FILE <file>]    # .kproject; default: the only *.kproject next to CONTENT_DIR.
 #                                # Its Name, Company, Version and StartupMap are baked into <target>
+#       [ENTITY_SOURCE_DIR <dir>]  # headers with K_ENTITY markup for <target>_dec; default <target dir>/src
 #       [EXTRA_CONTENT_DIRS <dir>...]  # copied under CONTENT_DIR first (dev layout only,
 #                                      # no shader compile), e.g. to share another game's maps
 #       [NO_PACKAGE])            # no kes_package target (samples, extra game targets)
@@ -118,6 +119,7 @@ function(_kes_add_project_settings target project_file content_dir)
     set(_company "")
     set(_version "")
     set(_startup_map "")
+    set(_entity_defs "")
     if(project_file)
         get_filename_component(project_file "${project_file}" ABSOLUTE)
         if(NOT EXISTS "${project_file}")
@@ -128,6 +130,7 @@ function(_kes_add_project_settings target project_file content_dir)
         _kes_read_project_value("${project_file}" Company _company)
         _kes_read_project_value("${project_file}" Version _version)
         _kes_read_project_value("${project_file}" StartupMap _startup_map)
+        _kes_read_project_value("${project_file}" EntityDefPaths _entity_defs)
         string(REPLACE "\\" "/" _startup_map "${_startup_map}")
         if(_startup_map MATCHES "[\"]")
             message(FATAL_ERROR "kes_add_game(${target}): StartupMap in ${project_file} contains a quote")
@@ -171,10 +174,22 @@ function(_kes_add_project_settings target project_file content_dir)
     set(_kes_name "${_name}" PARENT_SCOPE)
     set(_kes_company "${_company}" PARENT_SCOPE)
     set(_kes_version "${_version}" PARENT_SCOPE)
+    set(_kes_project_file "${project_file}" PARENT_SCOPE)
+    # First folder of EntityDefPaths (';'-separated, relative to the .kproject), "editor" when unset
+    string(REPLACE "\\" "/" _entity_defs "${_entity_defs}")
+    set(_entity_dir "editor")
+    if(_entity_defs)
+        list(GET _entity_defs 0 _entity_dir)
+        string(STRIP "${_entity_dir}" _entity_dir)
+        if(_entity_dir STREQUAL "")
+            set(_entity_dir "editor")
+        endif()
+    endif()
+    set(_kes_entity_dir "${_entity_dir}" PARENT_SCOPE)
 endfunction()
 
 function(kes_add_game target)
-    cmake_parse_arguments(ARG "NO_PACKAGE" "CONTENT_DIR;CONFIG_DIR;GDK_DIR;PROJECT_FILE" "EXTRA_CONTENT_DIRS" ${ARGN})
+    cmake_parse_arguments(ARG "NO_PACKAGE" "CONTENT_DIR;CONFIG_DIR;GDK_DIR;PROJECT_FILE;ENTITY_SOURCE_DIR" "EXTRA_CONTENT_DIRS" ${ARGN})
     if(NOT ARG_CONTENT_DIR)
         message(FATAL_ERROR "kes_add_game(${target}): CONTENT_DIR is required")
     endif()
@@ -183,6 +198,22 @@ function(kes_add_game target)
     set(KES_PROJECT_NAME "${_kes_name}")
     set(KES_PROJECT_PUBLISHER "${_kes_company}")
     set(KES_PROJECT_VERSION "${_kes_version}")
+
+    # <target>_dec: <project>/<EntityDefPaths>/<name>.dec; engine headers only resolve base classes
+    if(NOT ARG_ENTITY_SOURCE_DIR)
+        set(ARG_ENTITY_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    endif()
+    if(_kes_project_file AND EXISTS "${ARG_ENTITY_SOURCE_DIR}" AND TARGET dec-gen)
+        get_filename_component(_project_dir "${_kes_project_file}" DIRECTORY)
+        string(TOLOWER "${_kes_name}" _dec_name)
+        set(_dec_file "${_project_dir}/${_kes_entity_dir}/${_dec_name}.dec")
+        add_custom_target(${target}_dec
+            COMMAND dec-gen --out "${_dec_file}" --group "${_kes_name}" --ref "${CMAKE_SOURCE_DIR}/engine"
+                --regenerate "build the ${target}_dec target"
+                "${ARG_ENTITY_SOURCE_DIR}"
+            COMMENT "Generating ${_kes_name}'s entity definitions (${_dec_name}.dec)"
+            VERBATIM)
+    endif()
 
     set(_engine_assets "${CMAKE_SOURCE_DIR}/engine/assets")
     set(_exe_dir "$<TARGET_FILE_DIR:${target}>")
