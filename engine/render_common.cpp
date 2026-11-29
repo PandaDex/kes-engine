@@ -5,8 +5,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include "asset_system.h"
+#include "logger.h"
 #include "profiler.h"
 #include "scene.h"
+#include "texture_cook.h"
+#include "texture_file.h"
 
 namespace render
 {
@@ -453,16 +457,24 @@ namespace render
         }
     }
 
-    // Bins local lights into the cluster grid, in order until kMaxClusterLights.
-    // View space comes from the camera's own view matrix so it matches what the
-    // shader derives from uViewProj and the camera forward.
+    struct ClusterSphere
+    {
+        Vector3 center;
+        float radius = 0.0f;
+    };
+
+    // Bins local lights and decals into the cluster grid, lights in order until
+    // kMaxClusterLights. Decals are already culled and in blend order; one
+    // that touches no cluster keeps its slot. View space comes from the
+    // camera's own view matrix so it matches what the shader derives from
+    // uViewProj and the camera forward.
     static void BuildClusters(FrameSetup& out, const CameraViewData& camera, const std::vector<ClusterCandidate>& candidates,
-        std::vector<const Light*>& outSources)
+        const std::vector<ClusterSphere>& decalSpheres, std::vector<const Light*>& outSources)
     {
         KES_ZONE_FN(RENDER);
         out.clusterLights.clear();
         outSources.clear();
-        out.clusterGrid.assign(static_cast<size_t>(kClusterCount), 0u);
+        out.clusterGrid.assign(static_cast<size_t>(kClusterCount) * 2, 0u);
         const float nearZ = kCameraNearPlane;
         const float farZ = kCameraFarPlane;
         const float sliceScale = static_cast<float>(kClusterZ) / std::log(farZ / nearZ);
@@ -471,7 +483,7 @@ namespace render
         out.scene.clusterParams[2] = static_cast<float>(kClusterZ);
         out.scene.clusterDepth[0] = nearZ;
         out.scene.clusterDepth[1] = sliceScale;
-        if (candidates.empty())
+        if (candidates.empty() && decalSpheres.empty())
             return;
 
         const float* v = camera.view;
@@ -484,26 +496,19 @@ namespace render
 
         struct Range
         {
-            int x0, x1, y0, y1, z0, z1;
+            int x0 = 0, x1 = -1, y0 = 0, y1 = -1, z0 = 0, z1 = -1; // empty by default
         };
-        std::vector<Range> ranges;
-        ranges.reserve(std::min<size_t>(candidates.size(), kMaxClusterLights));
-        out.clusterLights.reserve(ranges.capacity());
-        for (const ClusterCandidate& candidate : candidates)
+        auto computeRange = [&](const Vector3& p, float r, Range& range)
         {
-            if (out.clusterLights.size() >= static_cast<size_t>(kMaxClusterLights))
-                break;
-            const Vector3& p = candidate.center;
-            const float r = candidate.radius;
             if (r <= 0.0f || !SphereInFrustum(out.frustum, p, r))
-                continue;
+                return false;
             const float vx = p.x * v[0] + p.y * v[4] + p.z * v[8] + v[12];
             const float vy = p.x * v[1] + p.y * v[5] + p.z * v[9] + v[13];
             const float vz = p.x * v[2] + p.y * v[6] + p.z * v[10] + v[14];
             const float zMin = std::max(vz - r, nearZ);
             const float zMax = vz + r;
             if (zMax < nearZ || zMin > farZ)
-                continue;
+                return false;
 
             // x/z and y/z are monotonic in each variable for z > 0, so the
             // box corners bound the projected sphere.
@@ -522,53 +527,160 @@ namespace render
                 }
             }
             if (nx1 < -1.0f || nx0 > 1.0f || ny1 < -1.0f || ny0 > 1.0f)
-                continue;
+                return false;
+            range = { tile(nx0, kClusterX), tile(nx1, kClusterX), tile(ny0, kClusterY), tile(ny1, kClusterY), slice(zMin), slice(zMax) };
+            return true;
+        };
 
-            ranges.push_back({ tile(nx0, kClusterX), tile(nx1, kClusterX), tile(ny0, kClusterY), tile(ny1, kClusterY), slice(zMin), slice(zMax) });
+        std::vector<Range> lightRanges;
+        lightRanges.reserve(std::min<size_t>(candidates.size(), kMaxClusterLights));
+        out.clusterLights.reserve(lightRanges.capacity());
+        for (const ClusterCandidate& candidate : candidates)
+        {
+            if (out.clusterLights.size() >= static_cast<size_t>(kMaxClusterLights))
+                break;
+            Range range;
+            if (!computeRange(candidate.center, candidate.radius, range))
+                continue;
+            lightRanges.push_back(range);
             out.clusterLights.push_back(candidate.gpu);
             outSources.push_back(candidate.source);
         }
         out.scene.clusterParams[3] = static_cast<float>(out.clusterLights.size());
-        if (out.clusterLights.empty())
+
+        std::vector<Range> decalRanges(decalSpheres.size());
+        for (size_t i = 0; i < decalSpheres.size(); ++i)
+            computeRange(decalSpheres[i].center, decalSpheres[i].radius, decalRanges[i]);
+        if (lightRanges.empty() && decalSpheres.empty())
             return;
 
-        std::vector<uint32_t> counts(static_cast<size_t>(kClusterCount), 0u);
-        for (const Range& range : ranges)
-            for (int z = range.z0; z <= range.z1; ++z)
-                for (int y = range.y0; y <= range.y1; ++y)
-                    for (int x = range.x0; x <= range.x1; ++x)
-                    {
-                        uint32_t& count = counts[static_cast<size_t>((z * kClusterY + y) * kClusterX + x)];
-                        count = std::min(count + 1u, kMaxLightsPerCluster);
-                    }
+        // Headers: lights at [0, kClusterCount), decals at [kClusterCount, 2 * kClusterCount).
+        std::vector<uint32_t> counts(static_cast<size_t>(kClusterCount) * 2, 0u);
+        auto countRanges = [&](const std::vector<Range>& ranges, size_t base, uint32_t limit)
+        {
+            for (const Range& range : ranges)
+                for (int z = range.z0; z <= range.z1; ++z)
+                    for (int y = range.y0; y <= range.y1; ++y)
+                        for (int x = range.x0; x <= range.x1; ++x)
+                        {
+                            uint32_t& count = counts[base + static_cast<size_t>((z * kClusterY + y) * kClusterX + x)];
+                            count = std::min(count + 1u, limit);
+                        }
+        };
+        countRanges(lightRanges, 0, kMaxLightsPerCluster);
+        countRanges(decalRanges, kClusterCount, kMaxDecalsPerCluster);
 
         uint32_t offset = 0;
-        for (int c = 0; c < kClusterCount; ++c)
+        for (size_t c = 0; c < counts.size(); ++c)
         {
-            uint32_t count = counts[static_cast<size_t>(c)];
+            uint32_t count = counts[c];
             if (offset + count > static_cast<uint32_t>(kMaxClusterIndices))
                 count = static_cast<uint32_t>(kMaxClusterIndices) - offset;
-            out.clusterGrid[static_cast<size_t>(c)] = offset << 8; // count is filled in below
-            counts[static_cast<size_t>(c)] = count; // capacity
+            out.clusterGrid[c] = offset << 8; // count is filled in below
+            counts[c] = count; // capacity
             offset += count;
         }
-        out.clusterGrid.resize(static_cast<size_t>(kClusterCount) + offset, 0u);
+        out.clusterGrid.resize(counts.size() + offset, 0u);
 
         uint32_t* grid = out.clusterGrid.data();
-        for (uint32_t li = 0; li < static_cast<uint32_t>(ranges.size()); ++li)
+        const size_t indexBase = counts.size();
+        auto fillRanges = [&](const std::vector<Range>& ranges, size_t base)
         {
-            const Range& range = ranges[li];
-            for (int z = range.z0; z <= range.z1; ++z)
-                for (int y = range.y0; y <= range.y1; ++y)
-                    for (int x = range.x0; x <= range.x1; ++x)
-                    {
-                        const size_t c = static_cast<size_t>((z * kClusterY + y) * kClusterX + x);
-                        const uint32_t filled = grid[c] & 0xFFu;
-                        if (filled >= counts[c])
-                            continue;
-                        grid[kClusterCount + (grid[c] >> 8) + filled] = li;
-                        grid[c] += 1u;
-                    }
+            for (uint32_t li = 0; li < static_cast<uint32_t>(ranges.size()); ++li)
+            {
+                const Range& range = ranges[li];
+                for (int z = range.z0; z <= range.z1; ++z)
+                    for (int y = range.y0; y <= range.y1; ++y)
+                        for (int x = range.x0; x <= range.x1; ++x)
+                        {
+                            const size_t c = base + static_cast<size_t>((z * kClusterY + y) * kClusterX + x);
+                            const uint32_t filled = grid[c] & 0xFFu;
+                            if (filled >= counts[c])
+                                continue;
+                            grid[indexBase + (grid[c] >> 8) + filled] = li;
+                            grid[c] += 1u;
+                        }
+            }
+        };
+        fillRanges(lightRanges, 0);
+        fillRanges(decalRanges, kClusterCount);
+    }
+
+    // Visible decals in blend order (sortOrder, then creation) with their
+    // box-space transforms. Material values come later in UpdateDecals.
+    static void GatherDecals(FrameSetup& out, const Scene& scene, const Vector3& eye, std::vector<ClusterSphere>& outSpheres)
+    {
+        out.decals.clear();
+        out.decalMaterials.clear();
+        outSpheres.clear();
+        struct Candidate
+        {
+            const Decal* decal;
+            float opacity;
+        };
+        std::vector<Candidate> visible;
+        for (const Decal& decal : scene.GetDecals())
+        {
+            if (!decal.active || decal.material == 0 || decal.color[3] <= 0.0f)
+                continue;
+            const Vector3& size = decal.transform.scale;
+            if (std::fabs(size.x) < 1e-4f || std::fabs(size.y) < 1e-4f || std::fabs(size.z) < 1e-4f)
+                continue;
+            const float radius = Vector3Length(Vector3(std::fabs(size.x), std::fabs(size.y), std::fabs(size.z))) * 0.5f;
+            if (!SphereInFrustum(out.frustum, decal.transform.position, radius))
+                continue;
+            float opacity = std::min(decal.color[3], 1.0f);
+            if (decal.fadeDistance > 0.0f)
+            {
+                // Linear fade over the last quarter of the distance.
+                const float distance = Vector3Length(decal.transform.position - eye);
+                opacity *= std::clamp((decal.fadeDistance - distance) / (decal.fadeDistance * 0.25f), 0.0f, 1.0f);
+            }
+            if (opacity <= 0.0f)
+                continue;
+            visible.push_back({ &decal, opacity });
+        }
+        std::stable_sort(visible.begin(), visible.end(), [](const Candidate& a, const Candidate& b)
+            { return a.decal->sortOrder != b.decal->sortOrder ? a.decal->sortOrder < b.decal->sortOrder : a.decal->id < b.decal->id; });
+        if (visible.size() > static_cast<size_t>(kMaxClusterDecals))
+            visible.resize(static_cast<size_t>(kMaxClusterDecals));
+
+        out.decals.reserve(visible.size());
+        out.decalMaterials.reserve(visible.size());
+        outSpheres.reserve(visible.size());
+        for (const Candidate& candidate : visible)
+        {
+            const Decal& decal = *candidate.decal;
+            const Transform& t = decal.transform;
+            // Roll about the projection axis first, then pitch and yaw. Pitch is
+            // negated so the z axis is Vector3DirectionFromRotation, as for lights.
+            const Matrix4 basis = MatrixMultiply(MatrixMultiply(RotationZ(t.rotation.z), RotationX(-t.rotation.x)), RotationY(t.rotation.y));
+            const float half[3] = { std::fabs(t.scale.x) * 0.5f, std::fabs(t.scale.y) * 0.5f, std::fabs(t.scale.z) * 0.5f };
+            GPUDecal gpu = {};
+            for (int i = 0; i < 3; ++i)
+            {
+                const Vector3 axis(basis.m[i * 4], basis.m[i * 4 + 1], basis.m[i * 4 + 2]);
+                gpu.axis[i][0] = axis.x / half[i];
+                gpu.axis[i][1] = axis.y / half[i];
+                gpu.axis[i][2] = axis.z / half[i];
+                gpu.axis[i][3] = -Vector3Dot(axis, t.position) / half[i];
+            }
+            gpu.color[0] = decal.color[0];
+            gpu.color[1] = decal.color[1];
+            gpu.color[2] = decal.color[2];
+            gpu.color[3] = candidate.opacity;
+            gpu.emissive[3] = decal.normalStrength;
+            gpu.params[2] = static_cast<float>(decal.channels & DecalChannel_All);
+            gpu.params[3] = 1.0f / std::max(decal.depthFade, 1e-3f);
+            const float startAngle = std::clamp(decal.angleFadeStart, 0.0f, 179.0f);
+            const float endAngle = std::clamp(std::max(decal.angleFadeEnd, startAngle + 0.5f), 0.5f, 180.0f);
+            const float cosStart = std::cos(startAngle * kPi / 180.0f);
+            const float cosEnd = std::cos(endAngle * kPi / 180.0f);
+            gpu.fade[0] = 1.0f / (cosStart - cosEnd);
+            gpu.fade[1] = -cosEnd * gpu.fade[0];
+            out.decals.push_back(gpu);
+            out.decalMaterials.push_back(decal.material);
+            outSpheres.push_back({ t.position, Vector3Length(Vector3(half[0], half[1], half[2])) });
         }
     }
 
@@ -1125,8 +1237,13 @@ namespace render
             c.gpu.params[2] = -1.0f;
             clustered.push_back(c);
         }
+        std::vector<ClusterSphere> decalSpheres;
+        GatherDecals(out, scene, eye, decalSpheres);
+        cb.decalParams[0] = static_cast<float>(out.decals.size());
+        cb.decalParams[1] = static_cast<float>(kDecalAtlasMips - 1);
+        cb.decalParams[2] = static_cast<float>(kDecalAtlasSize);
         std::vector<const Light*> clusterSources;
-        BuildClusters(out, cameraData, clustered, clusterSources);
+        BuildClusters(out, cameraData, clustered, decalSpheres, clusterSources);
         AssignLocalShadows(out, clusterSources, eye, cameraData.projection[5]);
         if (out.shadows.cascadeCount > 0)
         {

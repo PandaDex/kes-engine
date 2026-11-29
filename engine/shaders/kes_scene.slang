@@ -47,6 +47,7 @@ cbuffer SceneCB : register(b0)
     float4 uDofParams;             // x = focus distance (m), y = focus range (m), z = max blur radius (px), w = 1 on
     float4 uTaaParams;             // xy = this frame's jitter in uv, z = 1 TAA on, w = 1 history valid
     float4 uMotionBlurParams;      // x = intensity (shutter fraction), y = max length (uv), z = 1 on
+    float4 uDecalParams;           // x = decal count, y = deepest decal atlas mip, z = atlas size in texels
 };
 
 bool KesScreenReflectionsEnabled()

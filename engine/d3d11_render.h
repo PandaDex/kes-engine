@@ -328,6 +328,9 @@ namespace kes::d3d11
         ID3D11ShaderResourceView* clusterLightSRV = nullptr;
         ID3D11Buffer* clusterGridBuffer = nullptr;
         ID3D11ShaderResourceView* clusterGridSRV = nullptr;
+        ID3D11Buffer* decalBuffer = nullptr;
+        ID3D11ShaderResourceView* decalSRV = nullptr;
+        GPUTexture decalAtlas[render::DecalAtlas_Count] = {}; // created with the first decal texture
     };
 
     bool RendererInit(Renderer& renderer, SDL_Window* window, const AppConfig& config);

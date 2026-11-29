@@ -34,6 +34,8 @@ class SkinnedModelEntity : public Entity
     K_KEY(AnimGraph, animgraph, Label="Animation Graph", Help="Animation graph asset (.ag)")
     K_KEY(AnimClip, animation, Label="Animation Clip", Help="Clip to play without a graph (.kanim)")
     K_KEY(Collider, choices, Label="Collider", Default="", Help="Collider fitted to the mesh bounds.", Choices={ "" : "None", "Box" : "Box", "Sphere" : "Sphere" })
+    K_KEY(ReceiveDecals, choices, Label="Receive Decals", Default="", Help="Default: models without bones receive decals, animated ones don't.",
+          Choices={ "" : "Default", "1" : "Yes", "0" : "No" })
 
 public:
     void Start() override;
@@ -98,6 +100,7 @@ private:
     uint32_t objectId = 0;
     OccluderMode occluder = OccluderMode::Auto;
     bool occlusionCulled = true;
+    int receiveDecals = -1; // -1: only models without bones
     std::string colliderShape;
     ColliderHandle collider = 0;
     RigidBodyDesc body = MakeStaticDesc();

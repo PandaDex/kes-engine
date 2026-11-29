@@ -352,11 +352,14 @@ namespace kes::vk
         uint32_t width = 0;
         uint32_t height = 0;
         VkDeviceSize offset = 0;
+        int32_t x = 0; // texels into the level
+        int32_t y = 0;
     };
 
     // Copies `bytes` into the image's regions and leaves it in SHADER_READ_ONLY_OPTIMAL.
+    // From UNDEFINED the rest of the image is undefined; pass SHADER_READ_ONLY_OPTIMAL to keep it.
     static bool UploadImage(Renderer& r, VkImage image, const void* bytes, VkDeviceSize size, const std::vector<UploadRegion>& regions,
-        uint32_t levels, uint32_t layers)
+        uint32_t levels, uint32_t layers, VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED)
     {
         VkBuffer stagingBuffer = VK_NULL_HANDLE;
         VmaAllocation stagingMemory = VK_NULL_HANDLE;
@@ -374,7 +377,7 @@ namespace kes::vk
             return false;
         }
 
-        TransitionImageLayout(cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, levels, layers);
+        TransitionImageLayout(cmd, image, oldLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, levels, layers);
         std::vector<VkBufferImageCopy> copies;
         copies.reserve(regions.size());
         for (const UploadRegion& region : regions)
@@ -385,6 +388,7 @@ namespace kes::vk
             copy.imageSubresource.mipLevel = region.level;
             copy.imageSubresource.baseArrayLayer = region.layer;
             copy.imageSubresource.layerCount = 1;
+            copy.imageOffset = { region.x, region.y, 0 };
             copy.imageExtent = { region.width, region.height, 1 };
             copies.push_back(copy);
         }
@@ -1200,8 +1204,9 @@ namespace kes::vk
 
     static bool CreateDescriptorSetLayouts(Renderer& r)
     {
-        // set 0 for mesh pipelines: SceneCB (fixed), ModelCB (dynamic), MaterialCB (dynamic)
-        VkDescriptorSetLayoutBinding bindings[5] = {};
+        // set 0 for mesh pipelines: SceneCB (fixed), ModelCB (dynamic), MaterialCB (dynamic),
+        // cluster lights, cluster grid, decals
+        VkDescriptorSetLayoutBinding bindings[6] = {};
         bindings[0].binding = 0;
         bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         bindings[0].descriptorCount = 1;
@@ -1216,14 +1221,14 @@ namespace kes::vk
         bindings[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
         VkDescriptorSetLayoutCreateInfo uboLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-        for (uint32_t i = 3; i < 5; ++i)
+        for (uint32_t i = 3; i < 6; ++i)
         {
-            bindings[i].binding = i; // cluster lights, cluster grid
+            bindings[i].binding = i;
             bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             bindings[i].descriptorCount = 1;
             bindings[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         }
-        uboLayoutInfo.bindingCount = 5;
+        uboLayoutInfo.bindingCount = 6;
         uboLayoutInfo.pBindings = bindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &uboLayoutInfo, nullptr, &r.uboSetLayout), "vkCreateDescriptorSetLayout (ubo)", false);
 
@@ -1243,7 +1248,7 @@ namespace kes::vk
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &materialLayoutInfo, nullptr, &r.materialSetLayout), "vkCreateDescriptorSetLayout (material)", false);
 
         // set 2: environment cube, cascade + local shadow arrays, linear + compare samplers.
-        VkDescriptorSetLayoutBinding globalBindings[7] = {};
+        VkDescriptorSetLayoutBinding globalBindings[10] = {};
         for (uint32_t i = 0; i < 3; ++i)
         {
             globalBindings[i].binding = i;
@@ -1265,8 +1270,13 @@ namespace kes::vk
         globalBindings[5].binding = 5; // screen-space lighting
         globalBindings[6] = globalBindings[0];
         globalBindings[6].binding = 6; // screen-space reflections
+        for (uint32_t i = 7; i < 10; ++i)
+        {
+            globalBindings[i] = globalBindings[0];
+            globalBindings[i].binding = i; // decal atlases
+        }
         VkDescriptorSetLayoutCreateInfo globalLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-        globalLayoutInfo.bindingCount = 7;
+        globalLayoutInfo.bindingCount = 10;
         globalLayoutInfo.pBindings = globalBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &globalLayoutInfo, nullptr, &r.globalSetLayout), "vkCreateDescriptorSetLayout (global)", false);
 
@@ -1405,10 +1415,10 @@ namespace kes::vk
         poolSizes[0] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8 };
         poolSizes[1] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8 };
         poolSizes[2] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384 };
-        poolSizes[3] = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64 };
+        poolSizes[3] = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 80 };
         poolSizes[4] = { VK_DESCRIPTOR_TYPE_SAMPLER, 16 };
         poolSizes[5] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8 }; // CMAA2
-        poolSizes[6] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32 + 2 * kMaxFramesInFlight }; // CMAA2, eye adaptation, tonemap, clusters
+        poolSizes[6] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32 + 3 * kMaxFramesInFlight }; // CMAA2, eye adaptation, tonemap, clusters, decals
 
         VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
         poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -1523,7 +1533,10 @@ namespace kes::vk
         images[3] = { VK_NULL_HANDLE, r.ssl.view ? r.ssl.view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         images[4] = { VK_NULL_HANDLE, r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         images[5] = { VK_NULL_HANDLE, r.ssrColor.view ? r.ssrColor.view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet writes[10] = {};
+        VkDescriptorImageInfo decalImages[render::DecalAtlas_Count] = {};
+        for (int i = 0; i < render::DecalAtlas_Count; ++i)
+            decalImages[i] = { VK_NULL_HANDLE, r.decalAtlas[i].view ? r.decalAtlas[i].view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkWriteDescriptorSet writes[16] = {};
         uint32_t count = 0;
         for (VkDescriptorSet set : { r.globalDescriptorSet, r.globalNoSslDescriptorSet })
         {
@@ -1543,6 +1556,13 @@ namespace kes::vk
                 else
                     write.pImageInfo = withSsl ? &images[5] : &images[4];
             }
+            VkWriteDescriptorSet& write = writes[count++];
+            write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = set;
+            write.dstBinding = 7;
+            write.descriptorCount = render::DecalAtlas_Count;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            write.pImageInfo = decalImages;
         }
         vkUpdateDescriptorSets(r.device, count, writes, 0, nullptr);
         r.globalSetDirty = false;
@@ -3400,14 +3420,18 @@ namespace kes::vk
 
             const VkDeviceSize lightBytes = sizeof(render::GPULight) * render::kMaxClusterLights;
             const VkDeviceSize gridBytes = sizeof(uint32_t) * render::kClusterGridUints;
+            const VkDeviceSize decalBytes = sizeof(render::GPUDecal) * render::kMaxClusterDecals;
             if (!EnsureStreamBuffer(r, frame.clusterLights, lightBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
-                !EnsureStreamBuffer(r, frame.clusterGrid, gridBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+                !EnsureStreamBuffer(r, frame.clusterGrid, gridBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+                !EnsureStreamBuffer(r, frame.decals, decalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
                 return false;
             std::memset(frame.clusterLights.mapped, 0, static_cast<size_t>(frame.clusterLights.size));
             std::memset(frame.clusterGrid.mapped, 0, static_cast<size_t>(frame.clusterGrid.size));
-            VkDescriptorBufferInfo clusterInfos[2] = { { frame.clusterLights.buffer, 0, lightBytes }, { frame.clusterGrid.buffer, 0, gridBytes } };
-            VkWriteDescriptorSet clusterWrites[2] = {};
-            for (uint32_t i = 0; i < 2; ++i)
+            std::memset(frame.decals.mapped, 0, static_cast<size_t>(frame.decals.size));
+            VkDescriptorBufferInfo clusterInfos[3] = { { frame.clusterLights.buffer, 0, lightBytes }, { frame.clusterGrid.buffer, 0, gridBytes },
+                { frame.decals.buffer, 0, decalBytes } };
+            VkWriteDescriptorSet clusterWrites[3] = {};
+            for (uint32_t i = 0; i < 3; ++i)
             {
                 clusterWrites[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
                 clusterWrites[i].dstSet = frame.uboDescriptorSet;
@@ -3416,7 +3440,7 @@ namespace kes::vk
                 clusterWrites[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 clusterWrites[i].pBufferInfo = &clusterInfos[i];
             }
-            vkUpdateDescriptorSets(r.device, 2, clusterWrites, 0, nullptr);
+            vkUpdateDescriptorSets(r.device, 3, clusterWrites, 0, nullptr);
         }
         return true;
     }
@@ -3579,6 +3603,76 @@ namespace kes::vk
                 vkFreeDescriptorSets(r.device, r.descriptorPool, 1, &entry.set);
         }
         r.gpuMaterialSets.clear();
+    }
+
+    static VkFormat DecalAtlasVkFormat(int layer, bool blockCompressed)
+    {
+        if (!blockCompressed)
+            return render::DecalAtlasSrgb(layer) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        switch (layer)
+        {
+        case render::DecalAtlas_Base: return VK_FORMAT_BC7_SRGB_BLOCK;
+        case render::DecalAtlas_Normal: return VK_FORMAT_BC5_UNORM_BLOCK;
+        default: return VK_FORMAT_BC7_UNORM_BLOCK;
+        }
+    }
+
+    // Copies new decal tiles into the atlases (created on first use). Only
+    // called while nothing is in flight.
+    static void UploadDecalTiles(Renderer& r)
+    {
+        render::DecalAtlas& atlas = r.frame.decalAtlas;
+        if (atlas.uploads.empty())
+            return;
+        KES_ZONE_FN(RENDER);
+        bool created = false;
+        for (const render::DecalTileUpload& upload : atlas.uploads)
+        {
+            const int layer = upload.layer;
+            GPUTexture& texture = r.decalAtlas[layer];
+            const VkFormat format = DecalAtlasVkFormat(layer, atlas.blockCompressed);
+            bool fresh = false;
+            if (!texture.view)
+            {
+                ImageDesc desc;
+                desc.width = desc.height = static_cast<uint32_t>(render::kDecalAtlasSize);
+                desc.mipLevels = static_cast<uint32_t>(render::kDecalAtlasMips);
+                desc.format = format;
+                desc.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+                if (!CreateImage(r, desc, texture.image, texture.memory))
+                {
+                    EngineLogf("Decal atlas image creation failed");
+                    continue;
+                }
+                texture.view = CreateImageView(r, texture.image, format, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 0, 1, desc.mipLevels);
+                if (!texture.view)
+                {
+                    DestroyGPUTexture(r, texture);
+                    continue;
+                }
+                fresh = created = true;
+            }
+            std::vector<uint8_t> bytes;
+            std::vector<UploadRegion> regions;
+            for (size_t mip = 0; mip < upload.mips.size(); ++mip)
+            {
+                const render::MipLevel& level = upload.mips[mip];
+                UploadRegion region;
+                region.level = static_cast<uint32_t>(mip);
+                region.width = level.width;
+                region.height = level.height;
+                region.offset = bytes.size();
+                region.x = upload.x >> mip;
+                region.y = upload.y >> mip;
+                regions.push_back(region);
+                bytes.insert(bytes.end(), level.pixels.begin(), level.pixels.end());
+            }
+            UploadImage(r, texture.image, bytes.data(), bytes.size(), regions, static_cast<uint32_t>(render::kDecalAtlasMips), 1,
+                fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        atlas.uploads.clear();
+        if (created)
+            UpdateGlobalDescriptorSet(r);
     }
 
     static bool UploadEnvironment(Renderer& r)
@@ -3917,6 +4011,7 @@ namespace kes::vk
     {
         KES_ZONE_FN(RENDER);
         render::InvalidateShadowCache(r.frame.shadowCache);
+        render::InvalidateDecalAtlas(r.frame.decalAtlas);
         // Nothing here may be in flight: callers only invoke this outside of an
         // active frame (asset-generation change, or full shutdown).
         DestroyMaterialSets(r);
@@ -4152,7 +4247,8 @@ namespace kes::vk
         return offsetof(render::ModelCBData, skinMatrices) + static_cast<VkDeviceSize>(skinMatrixCount) * 16u * sizeof(float);
     }
 
-    static VkDeviceSize WriteModelConstants(Renderer& r, const Matrix4& wvp, const Matrix4& world, const float* skinMatrices, uint32_t skinMatrixCount)
+    static VkDeviceSize WriteModelConstants(Renderer& r, const Matrix4& wvp, const Matrix4& world, const float* skinMatrices, uint32_t skinMatrixCount,
+        bool receiveDecals = true)
     {
         GPUDynamicRingBuffer& ring = r.frames[r.frameIndex].modelCBRing;
         const VkDeviceSize offset = AcquireDynamicSlot(ring, ModelConstantsSize(skinMatrixCount));
@@ -4161,7 +4257,7 @@ namespace kes::vk
         std::memcpy(dst + offsetof(render::ModelCBData, world), world.m, sizeof(world.m));
         if (skinMatrices && skinMatrixCount > 0)
             std::memcpy(dst + offsetof(render::ModelCBData, skinMatrices), skinMatrices, skinMatrixCount * 16u * sizeof(float));
-        const float skinInfo[4] = { skinMatrixCount > 0 ? 1.0f : 0.0f, static_cast<float>(skinMatrixCount), 0.0f, 0.0f };
+        const float skinInfo[4] = { skinMatrixCount > 0 ? 1.0f : 0.0f, static_cast<float>(skinMatrixCount), receiveDecals ? 0.0f : 1.0f, 0.0f };
         std::memcpy(dst + offsetof(render::ModelCBData, skinInfo), skinInfo, sizeof(skinInfo));
         return offset;
     }
@@ -4416,7 +4512,7 @@ namespace kes::vk
         const Matrix4 worldViewProj = render::MatrixMultiply(item.world, viewProj);
         const uint32_t matrixCount = item.skinned ? std::min<uint32_t>(obj.skinMatrixCount, SceneObject::MaxSkinMatrices) : 0u;
         const VkDeviceSize modelOffset = WriteModelConstants(r, worldViewProj, item.world,
-            item.skinned ? obj.skinMatrices.data() : nullptr, matrixCount);
+            item.skinned ? obj.skinMatrices.data() : nullptr, matrixCount, obj.receiveDecals);
         DrawGPUMesh(r, state, *item.mesh, item.firstIndex, item.indexCount, modelOffset);
     }
 
@@ -4546,6 +4642,8 @@ namespace kes::vk
             vkCmdSetViewport(r.commandBuffer, 0, 1, &viewport);
             const VkRect2D scissor = { { 0, 0 }, passBegin.renderArea.extent };
             vkCmdSetScissor(r.commandBuffer, 0, 1, &scissor);
+            // Decals change the prepass normals too: their atlases and the linear sampler are in set 2.
+            vkCmdBindDescriptorSets(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r.meshPipelineLayout, 2, 1, &r.globalNoSslDescriptorSet, 0, nullptr);
             DrawState state;
             for (const DrawItem& item : r.opaqueDrawItems)
                 DrawSceneObject(r, state, item, r.frame.viewProj, r.frame.frustum, assets, MeshPass::Prepass, false, false);
@@ -4779,6 +4877,14 @@ namespace kes::vk
 
         const float aspect = static_cast<float>(r.renderWidth) / static_cast<float>(r.renderHeight);
         render::BuildFrameSetup(r.frame, scene, camera, sceneObj, aspect, r.options);
+        r.frame.decalAtlas.blockCompressed = r.bcSupported;
+        render::UpdateDecals(r.frame, assets);
+        if (!r.frame.decalAtlas.uploads.empty() && !r.frameActive)
+        {
+            KES_ZONE(RENDER, "Decal atlas upload (device wait idle)");
+            vkDeviceWaitIdle(r.device); // other tiles of the atlas may be sampled
+            UploadDecalTiles(r);
+        }
         render::ApplyEnvironment(r.environment, r.frame.scene);
         float unjitteredViewProj[16];
         std::memcpy(unjitteredViewProj, r.frame.scene.viewProj, sizeof(unjitteredViewProj));
@@ -4818,6 +4924,13 @@ namespace kes::vk
             std::memcpy(frame.clusterLights.mapped, r.frame.clusterLights.data(), r.frame.clusterLights.size() * sizeof(render::GPULight));
             std::memcpy(frame.clusterGrid.mapped, r.frame.clusterGrid.data(), r.frame.clusterGrid.size() * sizeof(uint32_t));
         }
+        else if (!r.frame.decals.empty())
+        {
+            FrameResources& frame = r.frames[r.frameIndex];
+            std::memcpy(frame.clusterGrid.mapped, r.frame.clusterGrid.data(), r.frame.clusterGrid.size() * sizeof(uint32_t));
+        }
+        if (!r.frame.decals.empty())
+            std::memcpy(r.frames[r.frameIndex].decals.mapped, r.frame.decals.data(), r.frame.decals.size() * sizeof(render::GPUDecal));
 
         // Draw lists (shared by shadow and scene passes).
         std::vector<DrawItem>& opaqueItems = r.opaqueDrawItems;
@@ -5343,6 +5456,8 @@ namespace kes::vk
 
         DestroyGPUTexture(r, r.whiteTexture);
         DestroyGPUTexture(r, r.environmentMap);
+        for (GPUTexture& atlas : r.decalAtlas)
+            DestroyGPUTexture(r, atlas);
         r.environment.key = 0;
         DestroyShadowArray(r, r.cascadeShadows);
         DestroyShadowArray(r, r.localShadows);
@@ -5356,6 +5471,7 @@ namespace kes::vk
             DestroyStreamBuffer(r, frame.uiIndices);
             DestroyStreamBuffer(r, frame.clusterLights);
             DestroyStreamBuffer(r, frame.clusterGrid);
+            DestroyStreamBuffer(r, frame.decals);
             DestroyStreamBuffer(r, frame.particleVertices);
             DestroyStreamBuffer(r, frame.particleIndices);
             if (frame.inFlightFence)

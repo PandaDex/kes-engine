@@ -159,6 +159,19 @@ Particles (sprites and ribbons) are drawn after the transparent meshes with `par
 - **Shadow caching:** atlas tiles are kept between frames. A light's tiles are drawn again only when the light changes, or when a shadow caster in its range moves, appears or goes away (redraws caused by casters are limited to 16 tiles a frame, oldest first; new and moved lights are always drawn at once). A still scene draws no local shadow maps at all. Tiles of lights out of view stay until the space is needed. Animated models count as moving every frame they animate.
 - **Filtering and bias:** 3×3 hardware PCF, slope-scaled depth bias, and a normal offset against acne.
 
+## Decals
+
+Decals are box projections in the clustered path. They are binned into the same froxel grid as the local lights: up to 1024 visible decals a frame and 255 per cluster. Opaque lit surfaces blend the decals of their cluster into the material surface before lighting, in `KesMaterialSurface` (`KesApplyDecals`), so lights, AO, SSR and the depth prepass all see the decal's color, normal and roughness. Transparent and unlit materials get none.
+
+- **`DecalEntity`:** `Material` is a regular `.mat`. Its base texture's alpha is the mask for every channel, tinted by `BaseColor` × `Color`. Its normal map is applied in the decal's own frame: x right, y up as seen from the projector. Its metallicRoughness texture (G roughness, B metallic) scales `Metallic` / `Roughness`, and `Emissive` × `EmissiveIntensity` is added. The occlusion and emissive textures are not used.
+- **Box:** `Size` is the box in meters: width, height, and depth along the projection. The decal projects along the entity's direction (`Vector3DirectionFromRotation`, like a spot light: pitch −90 points down). Roll turns the image.
+- **Fading:** surfaces turned away from the projection fade out between `AngleFadeStart` and `AngleFadeEnd` degrees. `DepthFade` fades the front and back of the box. `FadeDistance` fades the decal out with camera distance over its last quarter.
+- **Order and channels:** higher `SortOrder` draws over lower; equal ones keep creation order. `AffectBaseColor` / `AffectNormal` / `AffectSurface` / `AffectEmissive` switch channels off, for example a wet patch that only changes roughness.
+- **Receivers:** `SceneObject::receiveDecals`. Models take it from `ReceiveDecals`, which defaults to on for models without bones and off for animated ones, so characters walking through a decal box don't pick it up.
+- **Code:** `Scene::CreateDecal` / `FindDecal` / `RemoveDecal`.
+
+The textures are copied into three 4096² atlases (BC7 sRGB base color, BC5 normal, BC7 metallicRoughness; RGBA8 where BC isn't supported), created with the first decal texture. Tiles are square powers of two from 64 to 1024, with 5 mips. A cooked square `.ktex` in the matching format (Default, NormalMap or Masks group) is copied block for block. Anything else is decoded, resampled and re-encoded when it's first seen, which costs a moment at load. When an atlas is full, tiles not used this frame are evicted, least recently used first, and a new texture may get a smaller tile.
+
 ## Ambient light and reflections
 
 Ambient light comes from the sky, an image-based environment rebuilt only when the sky changes:

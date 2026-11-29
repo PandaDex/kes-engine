@@ -80,11 +80,44 @@ const Light* Scene::FindLight(uint32_t id) const
     return nullptr;
 }
 
+uint32_t Scene::CreateDecal(const Decal& decal)
+{
+    Decal copy = decal;
+    copy.id = nextDecalId++;
+    decals.push_back(copy);
+    return copy.id;
+}
+
+bool Scene::RemoveDecal(uint32_t id)
+{
+    const auto it = std::find_if(decals.begin(), decals.end(), [id](const Decal& d) { return d.id == id; });
+    if (it == decals.end())
+        return false;
+    decals.erase(it);
+    return true;
+}
+
+Decal* Scene::FindDecal(uint32_t id)
+{
+    for (Decal& decal : decals)
+    {
+        if (decal.id == id)
+            return &decal;
+    }
+    return nullptr;
+}
+
+const Decal* Scene::FindDecal(uint32_t id) const
+{
+    return const_cast<Scene*>(this)->FindDecal(id);
+}
+
 void Scene::Clear()
 {
     objects.clear();
     objectIndices.clear();
     lights.clear();
+    decals.clear();
     sky = {};
     fog = {};
     submittedPostProcessLayers.clear();
@@ -93,6 +126,7 @@ void Scene::Clear()
     ++exposureResetSerial;
     nextObjectId = 1;
     nextLightId = 1;
+    nextDecalId = 1;
 }
 
 PostProcessSettings ResolvePostProcessLayers(const PostProcessSettings& base, const PostProcessLayer* const* layers, size_t count)

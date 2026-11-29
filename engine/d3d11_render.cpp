@@ -1283,7 +1283,8 @@ namespace kes::d3d11
     static bool CreateClusterBuffers(Renderer& r)
     {
         if (CreateDynamicStructuredBuffer(r, render::kMaxClusterLights, sizeof(render::GPULight), &r.clusterLightBuffer, &r.clusterLightSRV) &&
-            CreateDynamicStructuredBuffer(r, render::kClusterGridUints, sizeof(uint32_t), &r.clusterGridBuffer, &r.clusterGridSRV))
+            CreateDynamicStructuredBuffer(r, render::kClusterGridUints, sizeof(uint32_t), &r.clusterGridBuffer, &r.clusterGridSRV) &&
+            CreateDynamicStructuredBuffer(r, render::kMaxClusterDecals, sizeof(render::GPUDecal), &r.decalBuffer, &r.decalSRV))
             return true;
         EngineLog("Create cluster light buffers failed");
         return false;
@@ -1428,6 +1429,53 @@ namespace kes::d3d11
             return false;
         }
         return true;
+    }
+
+    // Copies new decal tiles into the atlases (created on first use).
+    static void UploadDecalTiles(Renderer& r)
+    {
+        render::DecalAtlas& atlas = r.frame.decalAtlas;
+        for (const render::DecalTileUpload& upload : atlas.uploads)
+        {
+            const int layer = upload.layer;
+            GPUTexture& texture = r.decalAtlas[layer];
+            const TexturePixelFormat pixelFormat = render::DecalAtlasFormat(layer, atlas.blockCompressed);
+            if (!texture.texture)
+            {
+                D3D11_TEXTURE2D_DESC desc = {};
+                desc.Width = desc.Height = static_cast<UINT>(render::kDecalAtlasSize);
+                desc.MipLevels = static_cast<UINT>(render::kDecalAtlasMips);
+                desc.ArraySize = 1;
+                desc.Format = pixelFormat == TexturePixelFormat::RGBA8 ? (render::DecalAtlasSrgb(layer) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM)
+                    : layer == render::DecalAtlas_Base ? DXGI_FORMAT_BC7_UNORM_SRGB
+                    : layer == render::DecalAtlas_Normal ? DXGI_FORMAT_BC5_UNORM : DXGI_FORMAT_BC7_UNORM;
+                desc.SampleDesc.Count = 1;
+                desc.Usage = D3D11_USAGE_DEFAULT;
+                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                HRESULT hr = r.device->CreateTexture2D(&desc, nullptr, &texture.texture);
+                if (SUCCEEDED(hr))
+                    hr = r.device->CreateShaderResourceView(texture.texture, nullptr, &texture.srv);
+                if (FAILED(hr))
+                {
+                    EngineLogf("Create decal atlas failed: 0x%08X", static_cast<unsigned>(hr));
+                    DestroyGPUTexture(texture);
+                    continue;
+                }
+            }
+            for (size_t mip = 0; mip < upload.mips.size(); ++mip)
+            {
+                const render::MipLevel& level = upload.mips[mip];
+                D3D11_BOX box = {};
+                box.left = static_cast<UINT>(upload.x >> mip);
+                box.top = static_cast<UINT>(upload.y >> mip);
+                box.right = box.left + level.width;
+                box.bottom = box.top + level.height;
+                box.back = 1;
+                r.context->UpdateSubresource(texture.texture, static_cast<UINT>(mip), &box, level.pixels.data(),
+                    TextureRowPitch(pixelFormat, level.width), 0);
+            }
+        }
+        atlas.uploads.clear();
     }
 
     static bool CreateWhiteTexture(Renderer& r)
@@ -1729,6 +1777,7 @@ namespace kes::d3d11
 
     static void DestroyRendererAssetCaches(Renderer& r)
     {
+        render::InvalidateDecalAtlas(r.frame.decalAtlas);
         KES_ZONE_FN(RENDER);
         render::InvalidateShadowCache(r.frame.shadowCache);
         for (auto& pair : r.gpuTextures)
@@ -1984,7 +2033,8 @@ namespace kes::d3d11
     // Writes the model constants the shader reads (matrices, skin info, used skin
     // matrices) instead of the whole 8 KB block. The rest of the discarded buffer
     // is undefined, which is fine: the shader only reads skin matrices < count.
-    static void UpdateModelConstants(Renderer& r, const Matrix4& wvp, const Matrix4& world, const float* skinMatrices, uint32_t skinMatrixCount)
+    static void UpdateModelConstants(Renderer& r, const Matrix4& wvp, const Matrix4& world, const float* skinMatrices, uint32_t skinMatrixCount,
+        bool receiveDecals = true)
     {
         D3D11_MAPPED_SUBRESOURCE mapped = {};
         if (FAILED(r.context->Map(r.modelCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -1994,7 +2044,7 @@ namespace kes::d3d11
         std::memcpy(dst + offsetof(render::ModelCBData, world), world.m, sizeof(world.m));
         if (skinMatrices && skinMatrixCount > 0)
             std::memcpy(dst + offsetof(render::ModelCBData, skinMatrices), skinMatrices, skinMatrixCount * 16u * sizeof(float));
-        const float skinInfo[4] = { skinMatrixCount > 0 ? 1.0f : 0.0f, static_cast<float>(skinMatrixCount), 0.0f, 0.0f };
+        const float skinInfo[4] = { skinMatrixCount > 0 ? 1.0f : 0.0f, static_cast<float>(skinMatrixCount), receiveDecals ? 0.0f : 1.0f, 0.0f };
         std::memcpy(dst + offsetof(render::ModelCBData, skinInfo), skinInfo, sizeof(skinInfo));
         r.context->Unmap(r.modelCB, 0);
     }
@@ -2165,7 +2215,7 @@ namespace kes::d3d11
         // own transform doesn't apply. Not culled (the bind-pose bounds don't cover the animation).
         const Matrix4 worldViewProj = render::MatrixMultiply(item.world, viewProj);
         const uint32_t matrixCount = item.skinned ? std::min<uint32_t>(obj.skinMatrixCount, SceneObject::MaxSkinMatrices) : 0u;
-        UpdateModelConstants(r, worldViewProj, item.world, item.skinned ? obj.skinMatrices.data() : nullptr, matrixCount);
+        UpdateModelConstants(r, worldViewProj, item.world, item.skinned ? obj.skinMatrices.data() : nullptr, matrixCount, obj.receiveDecals);
         DrawGPUMesh(r, state, *item.mesh, item.firstIndex, item.indexCount);
     }
 
@@ -2221,6 +2271,15 @@ namespace kes::d3d11
         r.context->Draw(3, 0);
     }
 
+    // t12 decals, t13-t15 decal atlases (the screen-space passes reuse t12-t14 for their inputs).
+    static void BindDecalResources(Renderer& r)
+    {
+        ID3D11ShaderResourceView* views[1 + render::DecalAtlas_Count] = { r.decalSRV };
+        for (int i = 0; i < render::DecalAtlas_Count; ++i)
+            views[1 + i] = r.decalAtlas[i].srv ? r.decalAtlas[i].srv : r.whiteTexture.srv;
+        r.context->PSSetShaderResources(12, 1 + render::DecalAtlas_Count, views);
+    }
+
     // Depth + normal prepass of the opaque draws, then AO / contact shadows into r.ssl.
     static void RenderScreenSpaceLighting(Renderer& r, const AssetSystem& assets)
     {
@@ -2244,10 +2303,14 @@ namespace kes::d3d11
             ctx->VSSetConstantBuffers(1, 1, &r.modelCB);
             ctx->VSSetConstantBuffers(2, 1, &r.materialCB);
             ctx->PSSetConstantBuffers(0, 1, &r.sceneCB);
+            ctx->PSSetConstantBuffers(1, 1, &r.modelCB);
             ctx->PSSetConstantBuffers(2, 1, &r.materialCB);
             ID3D11SamplerState* materialSamplers[render::kMaterialTextureCount] = { r.materialSampler, r.materialSampler, r.materialSampler,
                 r.materialSampler, r.materialSampler };
             ctx->PSSetSamplers(0, render::kMaterialTextureCount, materialSamplers);
+            ctx->PSSetSamplers(5, 1, &r.linearClampSampler);
+            ctx->PSSetShaderResources(9, 1, &r.clusterGridSRV);
+            BindDecalResources(r);
             DrawState state;
             for (const DrawItem& item : r.opaqueDrawItems)
                 DrawSceneObject(r, state, item, r.frame.viewProj, r.frame.frustum, assets, false, false, true);
@@ -2521,6 +2584,9 @@ namespace kes::d3d11
         }
 
         render::BuildFrameSetup(r.frame, scene, camera, sceneObj, aspect, r.options);
+        r.frame.decalAtlas.blockCompressed = true;
+        render::UpdateDecals(r.frame, assets);
+        UploadDecalTiles(r);
         render::ApplyEnvironment(r.environment, r.frame.scene);
         // Reflections need a history first, so the prepass and the copy run before they show.
         const bool reflectionsWanted = r.ssrRTV && render::WantsScreenReflections(sceneObj.GetPostProcess(), r.options);
@@ -2554,6 +2620,10 @@ namespace kes::d3d11
             UploadDynamic(r, r.clusterLightBuffer, r.frame.clusterLights.data(), r.frame.clusterLights.size() * sizeof(render::GPULight));
             UploadDynamic(r, r.clusterGridBuffer, r.frame.clusterGrid.data(), r.frame.clusterGrid.size() * sizeof(uint32_t));
         }
+        else if (!r.frame.decals.empty())
+            UploadDynamic(r, r.clusterGridBuffer, r.frame.clusterGrid.data(), r.frame.clusterGrid.size() * sizeof(uint32_t));
+        if (!r.frame.decals.empty())
+            UploadDynamic(r, r.decalBuffer, r.frame.decals.data(), r.frame.decals.size() * sizeof(render::GPUDecal));
 
         // Draw lists (shared by shadow and scene passes).
         std::vector<DrawItem>& opaqueItems = r.opaqueDrawItems;
@@ -2682,6 +2752,8 @@ namespace kes::d3d11
         ID3D11ShaderResourceView* screenSpace[2] = { prepass ? r.sslSRV : r.whiteTexture.srv,
             prepass && r.ssrSRV ? r.ssrSRV : r.whiteTexture.srv };
         r.context->PSSetShaderResources(10, 2, screenSpace);
+        r.context->PSSetConstantBuffers(1, 1, &r.modelCB);
+        BindDecalResources(r);
 
         const float blendFactor[4] = { 0, 0, 0, 0 };
         DrawState state;
@@ -3053,6 +3125,10 @@ namespace kes::d3d11
         r.particleVertexCapacity = r.particleIndexCapacity = 0;
         SafeRelease(r.clusterLightSRV);
         SafeRelease(r.clusterLightBuffer);
+        SafeRelease(r.decalSRV);
+        SafeRelease(r.decalBuffer);
+        for (GPUTexture& atlas : r.decalAtlas)
+            DestroyGPUTexture(atlas);
         SafeRelease(r.clusterGridSRV);
         SafeRelease(r.clusterGridBuffer);
 

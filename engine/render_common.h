@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include "camera.h"
@@ -14,8 +15,10 @@
 #include "mesh.h"
 #include "render_backend.h"
 #include "particle_sim.h"
+#include "texture_format.h"
 
 class Scene;
+class AssetSystem;
 struct SkySettings;
 struct PostProcessSettings;
 struct SceneObject;
@@ -34,17 +37,36 @@ namespace render
     constexpr int kMaterialTextureCount = 5; // base, normal, metallicRoughness, occlusion, emissive
 
     // Clustered local lights (point/spot lights of the scene, then particle
-    // lights and Scene::SubmitPointLight): a froxel grid over the view, binned
-    // on the CPU. The grid buffer starts with one header per cluster
-    // ((first index << 8) | count), the light indices follow.
+    // lights and Scene::SubmitPointLight) and decals: a froxel grid over the
+    // view, binned on the CPU. The grid buffer starts with one light header per
+    // cluster ((first index << 8) | count), then one decal header per cluster;
+    // the light and decal indices follow.
     constexpr int kClusterX = 16;
     constexpr int kClusterY = 9;
     constexpr int kClusterZ = 24;
     constexpr int kClusterCount = kClusterX * kClusterY * kClusterZ;
     constexpr int kMaxClusterLights = 4096;
+    constexpr int kMaxClusterDecals = 1024;
     constexpr int kMaxClusterIndices = 256 * 1024;
-    constexpr int kClusterGridUints = kClusterCount + kMaxClusterIndices;
+    constexpr int kClusterGridUints = 2 * kClusterCount + kMaxClusterIndices;
     constexpr uint32_t kMaxLightsPerCluster = 255;
+    constexpr uint32_t kMaxDecalsPerCluster = 255;
+
+    // Decal textures are copied into three atlases (base color, normal,
+    // metallicRoughness): square power-of-two tiles aligned to their size, so
+    // every atlas mip holds the same tiles' mips. Mips stop at 4 texels for the
+    // smallest tile (one BC block).
+    constexpr int kDecalAtlasSize = 4096;
+    constexpr int kMinDecalTile = 64;
+    constexpr int kMaxDecalTile = 1024;
+    constexpr int kDecalAtlasMips = 5;
+    enum DecalAtlasLayer
+    {
+        DecalAtlas_Base, // BC7 sRGB
+        DecalAtlas_Normal, // BC5
+        DecalAtlas_Mask, // BC7, G = roughness, B = metallic
+        DecalAtlas_Count,
+    };
 
     // Row-major, multiplied as mul(vector, matrix) like the shaders.
     struct Matrix4
@@ -58,6 +80,22 @@ namespace render
     Matrix4 MatrixPerspectiveFovLH(float fovY, float aspect, float zn, float zf);
     Vector3 TransformPoint(const Matrix4& m, const Vector3& p, float* outW = nullptr);
 
+    // Mip chain for an RGBA8 image. sRGB images are filtered in linear space,
+    // normal maps are renormalized. levels[0] is a copy of the source.
+    struct MipLevel
+    {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        std::vector<uint8_t> pixels;
+    };
+    enum class TextureUsage
+    {
+        Color, // sRGB (base color, emissive)
+        Linear, // data (metallic/roughness, occlusion)
+        Normal,
+    };
+    void GenerateMips(const uint8_t* rgba, uint32_t width, uint32_t height, TextureUsage usage, std::vector<MipLevel>& outLevels);
+
     // GPU layouts, std140 / HLSL cbuffer compatible (float4 granularity).
     struct GPULight
     {
@@ -66,6 +104,18 @@ namespace render
         float direction[4]; // xyz = direction the light travels, w = spot outer cos
         float params[4]; // x = type (0 dir, 1 point, 2 spot), y = spot inner cos,
         // z = shadow: directional 1 = sun cascades, local first slice; -1 none
+    };
+
+    struct GPUDecal
+    {
+        float axis[3][4]; // world -> box space (-1..1): local[i] = dot(axis[i].xyz, p) + axis[i].w; z is the projection
+        float baseRect[4]; // atlas uv: xy = scale, zw = offset; x = 0: no texture
+        float normalRect[4];
+        float maskRect[4];
+        float color[4]; // linear base color, a = opacity
+        float emissive[4]; // rgb, w = normal strength
+        float params[4]; // x = metallic, y = roughness, z = DecalChannels, w = 1 / depth fade
+        float fade[4]; // x, y = angle fade: saturate(dot(n, -projection) * x + y)
     };
 
     struct SceneCBData
@@ -97,6 +147,7 @@ namespace render
         float dofParams[4]; // x = focus distance, y = focus range, z = max blur radius in pixels, w = 1 on
         float taaParams[4]; // xy = jitter in uv, z = 1 TAA on, w = 1 history valid
         float motionBlurParams[4]; // x = intensity, y = max length in uv, z = 1 on
+        float decalParams[4]; // x = decal count, y = deepest atlas mip, z = atlas size in texels
     };
 
     struct MaterialCBData
@@ -208,9 +259,11 @@ namespace render
     static_assert(offsetof(SceneCBData, clusterParams) == 11104, "SceneCB layout");
     static_assert(offsetof(SceneCBData, invViewProj) == 11136, "SceneCB layout");
     static_assert(offsetof(SceneCBData, prevViewProj) == 11264, "SceneCB layout");
-    static_assert(sizeof(SceneCBData) == 11392, "SceneCB layout");
+    static_assert(offsetof(SceneCBData, decalParams) == 11392, "SceneCB layout");
+    static_assert(sizeof(SceneCBData) == 11408, "SceneCB layout");
     static_assert(sizeof(SceneCBData) <= 16384, "SceneCB must fit Vulkan's minimum maxUniformBufferRange");
     static_assert(sizeof(GPULight) == 64, "GPULight layout");
+    static_assert(sizeof(GPUDecal) == 160, "GPUDecal layout");
     static_assert(offsetof(ModelCBData, skinInfo) == 128, "ModelCB layout");
     static_assert(offsetof(ModelCBData, skinMatrices) == 144, "ModelCB layout");
     static_assert(sizeof(MaterialCBData) == 64, "MaterialCB layout");
@@ -297,6 +350,40 @@ namespace render
     Frustum ExtractFrustum(const Matrix4& viewProj);
     bool SphereInFrustum(const Frustum& frustum, const Vector3& center, float radius);
 
+    // A tile for the backend to copy into a decal atlas: every atlas mip at
+    // (x >> mip, y >> mip), in the format of DecalAtlasFormat.
+    struct DecalTileUpload
+    {
+        int layer = 0;
+        int x = 0, y = 0, size = 0; // mip 0 texels
+        std::vector<MipLevel> mips; // kDecalAtlasMips
+    };
+
+    // Decal atlas allocation, kept across frames. Tiles are loaded on first use
+    // and stay until their space is needed by a texture of this frame.
+    struct DecalAtlas
+    {
+        struct Entry
+        {
+            bool valid = false; // false: failed to load or doesn't fit, not retried
+            int x = 0, y = 0, size = 0;
+            uint64_t lastUsedFrame = 0;
+        };
+        bool blockCompressed = true; // else every layer is RGBA8
+        uint64_t frame = 0;
+        std::vector<uint8_t> cells[DecalAtlas_Count]; // kMinDecalTile cells, 1 = used
+        std::unordered_map<std::string, Entry> entries[DecalAtlas_Count]; // by texture path
+        std::vector<DecalTileUpload> uploads; // filled by UpdateDecals; the backend copies and clears them
+    };
+    TexturePixelFormat DecalAtlasFormat(int layer, bool blockCompressed);
+    inline bool DecalAtlasSrgb(int layer) { return layer == DecalAtlas_Base; }
+    // Forgets every tile (assets reloaded); the backend keeps its images.
+    void InvalidateDecalAtlas(DecalAtlas& atlas);
+    // Square power-of-two tile of a texture in the atlas format of `layer`
+    // (kDecalAtlasMips levels). Copies blocks when the texture already has that
+    // format and size, else decodes, resamples and re-encodes.
+    bool BuildDecalTile(const TextureFileData& texture, int layer, int size, bool blockCompressed, std::vector<MipLevel>& outMips);
+
     // Everything a backend needs to render one frame of the scene.
     struct FrameSetup
     {
@@ -307,7 +394,10 @@ namespace render
         ShadowConfig shadows;
         std::vector<GPULight> clusterLights; // at most kMaxClusterLights
         std::vector<uint32_t> clusterGrid; // headers + used indices, at most kClusterGridUints
+        std::vector<GPUDecal> decals; // in blend order, at most kMaxClusterDecals
+        std::vector<MaterialHandle> decalMaterials; // per decal
         ShadowAtlasCache shadowCache; // kept across frames
+        DecalAtlas decalAtlas; // kept across frames
     };
     void BuildFrameSetup(FrameSetup& out, const SceneState& state, const Camera& camera, const Scene& scene,
         float aspect, const GraphicsOptions& options);
@@ -315,6 +405,10 @@ namespace render
     // appends the local shadow tiles to draw this frame to out.shadowViews.
     // The backend must draw every view it appends.
     void UpdateLocalShadows(FrameSetup& out, const std::vector<ShadowCaster>& casters);
+    // After BuildFrameSetup: fills the decals' material values and atlas rects,
+    // loading new textures into the atlas (DecalAtlas::uploads). Decals whose
+    // material is missing get zero opacity.
+    void UpdateDecals(FrameSetup& out, const AssetSystem& assets);
 
     // Casters from a backend's opaque draw items (one per object). Skinned
     // objects have no bounds here, so they get a generous sphere at their origin.
@@ -373,22 +467,6 @@ namespace render
     void BuildEnvironment(const SceneState& state, const Scene& scene, EnvironmentMaps& out);
     // Copies the SH coefficients into the scene constants.
     void ApplyEnvironment(const EnvironmentMaps& environment, SceneCBData& scene);
-
-    // Mip chain for an RGBA8 image. sRGB images are filtered in linear space,
-    // normal maps are renormalized. levels[0] is a copy of the source.
-    struct MipLevel
-    {
-        uint32_t width = 0;
-        uint32_t height = 0;
-        std::vector<uint8_t> pixels;
-    };
-    enum class TextureUsage
-    {
-        Color, // sRGB (base color, emissive)
-        Linear, // data (metallic/roughness, occlusion)
-        Normal,
-    };
-    void GenerateMips(const uint8_t* rgba, uint32_t width, uint32_t height, TextureUsage usage, std::vector<MipLevel>& outLevels);
 
     // Local-space bounding sphere of a vertex stream (positions as 3 floats at `stride` bytes).
     void ComputeBoundingSphere(const void* vertices, size_t count, size_t stride, Vector3& outCenter, float& outRadius);

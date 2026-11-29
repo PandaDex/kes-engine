@@ -54,6 +54,7 @@ struct SceneObject
     int forcedLod = -1; // >= 0: always this LOD instead of picking by screen size
     OccluderMode occluder = OccluderMode::Auto;
     bool occlusionCulled = true;
+    bool receiveDecals = true;
 };
 
 struct Light
@@ -69,6 +70,38 @@ struct Light
     // The first shadowed directional light gets the sun cascades; spot and
     // point lights get tiles in the local shadow atlas (nearest to the camera first).
     bool castShadows = false;
+};
+
+enum DecalChannels : uint32_t
+{
+    DecalChannel_BaseColor = 1u << 0,
+    DecalChannel_Normal = 1u << 1,
+    DecalChannel_Surface = 1u << 2, // metallic + roughness
+    DecalChannel_Emissive = 1u << 3,
+    DecalChannel_All = 0xFu,
+};
+
+// Box-projected decal on opaque lit surfaces, drawn from a .mat material
+// (base color + alpha, normal and metallicRoughness textures and values).
+// The box is centered on transform.position, transform.scale is its size in
+// meters (x width, y height, z depth) and it projects along
+// Vector3DirectionFromRotation(transform.rotation), like a spot light; roll
+// turns the image. Decals overlapping on a surface blend by sortOrder, then id.
+struct Decal
+{
+    uint32_t id = 0;
+    Transform transform;
+    MaterialHandle material = 0;
+    float color[4] = { 1.0f, 1.0f, 1.0f, 1.0f }; // tint, a = opacity
+    float normalStrength = 1.0f;
+    // Surfaces turned away from the projection fade out between these angles (degrees).
+    float angleFadeStart = 60.0f;
+    float angleFadeEnd = 80.0f;
+    float depthFade = 0.25f; // share of the box depth faded out at its front and back
+    float fadeDistance = 0.0f; // camera distance where it has faded out, 0 = never
+    int32_t sortOrder = 0;
+    uint32_t channels = DecalChannel_All;
+    bool active = true;
 };
 
 struct SkySettings
@@ -272,6 +305,12 @@ public:
     Light* FindLight(uint32_t id);
     const Light* FindLight(uint32_t id) const;
 
+    uint32_t CreateDecal(const Decal& decal);
+    bool RemoveDecal(uint32_t id);
+    Decal* FindDecal(uint32_t id);
+    const Decal* FindDecal(uint32_t id) const;
+    const std::vector<Decal>& GetDecals() const { return decals; }
+
     // Order isn't stable: removing an object moves the last one into its place.
     std::vector<SceneObject>& GetObjects() { return objects; }
     const std::vector<SceneObject>& GetObjects() const { return objects; }
@@ -342,6 +381,7 @@ private:
     std::vector<SceneObject> objects;
     std::unordered_map<uint32_t, size_t> objectIndices; // id -> index in objects
     std::vector<Light> lights;
+    std::vector<Decal> decals;
     SkySettings sky;
     FogSettings fog;
     PostProcessSettings postProcessDefaults;
@@ -355,4 +395,5 @@ private:
     EntityManager* entityManager = nullptr;
     uint32_t nextObjectId = 1;
     uint32_t nextLightId = 1;
+    uint32_t nextDecalId = 1;
 };

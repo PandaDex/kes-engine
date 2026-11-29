@@ -271,6 +271,13 @@ bool SkinnedModelEntity::ApplyProperty(const std::string& name, const std::strin
         return true;
     }
 
+    if (name == "ReceiveDecals")
+    {
+        const std::string text = entityprops::Trim(value);
+        receiveDecals = text.empty() ? -1 : entityprops::ParseBool(text, true) ? 1 : 0;
+        return true;
+    }
+
     if (name == "Occluder" || name == "OcclusionCulled")
     {
         if (name == "Occluder")
@@ -531,6 +538,7 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
 
     const KModelData* model = game->assets->GetModel(object->model);
     object->skinMatrixCount = 0;
+    object->receiveDecals = receiveDecals >= 0 ? receiveDecals != 0 : object->skinMatrixCount == 0;
     if (!model)
         return;
 
@@ -604,6 +612,7 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
         return;
 
     object->skinMatrixCount = (uint32_t)std::min<size_t>(model->bones.size(), SceneObject::MaxSkinMatrices);
+    object->receiveDecals = receiveDecals >= 0 ? receiveDecals != 0 : object->skinMatrixCount == 0;
     object->skinMatrices.assign(skinMatricesScratch.begin(), skinMatricesScratch.begin() + (size_t)object->skinMatrixCount * 16);
 }
 
@@ -694,6 +703,7 @@ void SkinnedModelEntity::UpdateChildParts(const KModelData& model, const std::ve
         object->transform.position = { part.world[12], part.world[13], part.world[14] };
 
         object->skinMatrixCount = 0;
+        object->receiveDecals = receiveDecals >= 0 ? receiveDecals != 0 : object->skinMatrixCount == 0;
         if (!EvaluateChildAnimation(part, *childModel, dt))
             continue;
         BuildAnimationWorldMatrices(*childModel, part.pose, part.nodeWorld);
@@ -701,6 +711,7 @@ void SkinnedModelEntity::UpdateChildParts(const KModelData& model, const std::ve
             continue;
         object->model = part.model;
         object->skinMatrixCount = (uint32_t)std::min<size_t>(childModel->bones.size(), SceneObject::MaxSkinMatrices);
+        object->receiveDecals = receiveDecals >= 0 ? receiveDecals != 0 : object->skinMatrixCount == 0;
         object->skinMatrices.assign(part.skin.begin(), part.skin.begin() + (size_t)object->skinMatrixCount * 16);
     }
 }

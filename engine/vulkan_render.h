@@ -178,6 +178,7 @@ namespace kes::vk
         // Clustered point lights (set 0 bindings 3, 4), fixed size, host visible.
         GPUStreamBuffer clusterLights;
         GPUStreamBuffer clusterGrid;
+        GPUStreamBuffer decals;
         GPUStreamBuffer particleVertices;
         GPUStreamBuffer particleIndices;
     };
@@ -258,6 +259,7 @@ namespace kes::vk
         std::vector<render::ShadowCaster> shadowCasters; // per-frame scratch
         GPUShadowArray dummyShadows; // 1x1, bound when shadows are off
         GPUTexture environmentMap = {};
+        GPUTexture decalAtlas[render::DecalAtlas_Count] = {}; // created with the first decal texture
         render::EnvironmentMaps environment;
         render::FrameSetup frame;
         VkDescriptorSet globalDescriptorSet = VK_NULL_HANDLE; // set 2, screen-space lighting at binding 5

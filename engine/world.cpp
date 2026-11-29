@@ -11,6 +11,7 @@
 #include "ent_audio_source.h"
 #include "ent_brush.h"
 #include "ent_camera.h"
+#include "ent_decal.h"
 #include "ent_skinned_model.h"
 #include "camera.h"
 #include "engine_configuration.h"
@@ -502,6 +503,7 @@ void World::RegisterBuiltInEntityClasses()
     RegisterBuiltInEntityClass<LogicRelayEntity>(entityFactories, "LogicRelayEntity");
     RegisterBuiltInEntityClass<LogicAutoEntity>(entityFactories, "LogicAutoEntity");
     RegisterBuiltInEntityClass<ParticleSystemEntity>(entityFactories, "ParticleSystemEntity");
+    RegisterBuiltInEntityClass<DecalEntity>(entityFactories, "DecalEntity");
 
     entityFactories.Register(kBuiltInPlayerClassName,
         [](EntityManager& manager, GameContext& context) -> Entity*

@@ -217,7 +217,7 @@ TEST_CASE("particles: cluster binning puts a light into the clusters it touches"
     const int cluster = (static_cast<int>(slice) * render::kClusterY + render::kClusterY / 2) * render::kClusterX + render::kClusterX / 2;
     const uint32_t header = frame.clusterGrid[static_cast<size_t>(cluster)];
     CHECK((header & 0xFFu) == 1u);
-    CHECK(frame.clusterGrid[render::kClusterCount + (header >> 8)] == 0u);
+    CHECK(frame.clusterGrid[2 * render::kClusterCount + (header >> 8)] == 0u); // indices after the light and decal headers
     // A corner cluster close to the camera doesn't see it.
     CHECK((frame.clusterGrid[0] & 0xFFu) == 0u);
 }

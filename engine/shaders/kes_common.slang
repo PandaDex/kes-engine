@@ -6,10 +6,11 @@
 // both D3D (register) and Vulkan (vk::binding) so the same source compiles to
 // DXBC and SPIR-V without per-backend edits.
 //
-//   set 0  b0 SceneCB, b1 ModelCB, b2 MaterialCB, t8 clustered local lights, t9 cluster grid
+//   set 0  b0 SceneCB, b1 ModelCB, b2 MaterialCB, t8 clustered local lights, t9 cluster grid, t12 decals
 //   set 1  t0-t4 material textures (base, normal, metallicRoughness, occlusion, emissive)
 //   set 2  t5 environment cube, t6 sun cascades, t7 local shadow atlas, s5 linear clamp, s6 shadow compare,
-//          t10 screen-space lighting (r = AO, g = sun contact shadow), t11 screen-space reflections
+//          t10 screen-space lighting (r = AO, g = sun contact shadow), t11 screen-space reflections,
+//          t13-t15 decal atlases (base color, normal, metallicRoughness)
 //
 // Matrices are row-major and multiplied as mul(vector, matrix). Lighting is in
 // linear HDR; the tonemap pass (blit.slang) maps it to the display.
@@ -23,7 +24,7 @@ cbuffer ModelCB : register(b1)
 {
     row_major float4x4 uWorldViewProj;
     row_major float4x4 uWorld;
-    float4 uSkinInfo;    // x = skinned
+    float4 uSkinInfo;    // x = skinned, z = 1 no decals
     row_major float4x4 uSkinMatrices[128];
 };
 
@@ -55,12 +56,19 @@ bool KesMaterialHas(uint flag)
     return (uMaterialFlags.x & flag) != 0u;
 }
 
-// Clustered point and spot lights (render_common.cpp BuildClusters). The grid
-// starts with a header per cluster: (first index << 8) | count.
+// Clustered point and spot lights and decals (render_common.cpp BuildClusters).
+// The grid starts with a light header per cluster, then a decal header per
+// cluster, each (first index << 8) | count; the indices follow.
 [[vk::binding(3, 0)]] StructuredBuffer<GPULight> uClusterLights : register(t8);
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uClusterGrid : register(t9);
 
-uint KesClusterHeader(float3 worldPos)
+uint KesClusterCount()
+{
+    int3 dims = int3(uClusterParams.xyz);
+    return uint(dims.x * dims.y * dims.z);
+}
+
+uint KesClusterIndex(float3 worldPos)
 {
     int3 dims = int3(uClusterParams.xyz);
     float4 clip = mul(float4(worldPos, 1.0), uViewProj);
@@ -69,13 +77,17 @@ uint KesClusterHeader(float3 worldPos)
     int x = clamp(int(floor((ndc.x * 0.5 + 0.5) * dims.x)), 0, dims.x - 1);
     int y = clamp(int(floor((ndc.y * 0.5 + 0.5) * dims.y)), 0, dims.y - 1);
     int z = clamp(int(floor(log(max(viewZ, uClusterDepth.x) / uClusterDepth.x) * uClusterDepth.y)), 0, dims.z - 1);
-    return uClusterGrid[(z * dims.y + y) * dims.x + x];
+    return uint((z * dims.y + y) * dims.x + x);
+}
+
+uint KesClusterHeader(float3 worldPos)
+{
+    return uClusterGrid[KesClusterIndex(worldPos)];
 }
 
 uint KesClusterLightIndex(uint header, uint i)
 {
-    int3 dims = int3(uClusterParams.xyz);
-    return uClusterGrid[uint(dims.x * dims.y * dims.z) + (header >> 8) + i];
+    return uClusterGrid[KesClusterCount() * 2u + (header >> 8) + i];
 }
 
 // Same falloff as the regular point lights.
@@ -120,6 +132,10 @@ float KesLightAttenuation(GPULight light, float3 worldPos, out float3 l)
 [[vk::binding(4, 2)]] SamplerComparisonState uShadowSampler : register(s6);
 [[vk::binding(5, 2)]] Texture2D<float4> uScreenLighting : register(t10);
 [[vk::binding(6, 2)]] Texture2D<float4> uScreenReflections : register(t11);
+
+[[vk::binding(7, 2)]] Texture2D<float4> uDecalBaseAtlas : register(t13);
+[[vk::binding(8, 2)]] Texture2D<float4> uDecalNormalAtlas : register(t14);
+[[vk::binding(9, 2)]] Texture2D<float4> uDecalMaskAtlas : register(t15);
 
 // Screen-space reflection of the opaque surface at this pixel: rgb radiance, a = weight.
 float4 KesScreenReflection(float3 worldPos)
@@ -393,6 +409,121 @@ float3 KesTangentNormal(SurfaceInput s, float3 tangentNormal)
     return KesPerturbNormal(KesGeometricNormal(s), s.worldPosition, s.uv, normalize(tangentNormal));
 }
 
+// Decals (render::GPUDecal): box projections blended into the surface in
+// sort order. The base texture's alpha masks every channel.
+struct GPUDecal
+{
+    float4 axis[3];    // world -> box space (-1..1), z = projection
+    float4 baseRect;   // atlas uv: xy = scale, zw = offset; x = 0: none
+    float4 normalRect;
+    float4 maskRect;
+    float4 color;      // linear base color, a = opacity
+    float4 emissive;   // rgb, w = normal strength
+    float4 params;     // x = metallic, y = roughness, z = channels, w = 1 / depth fade
+    float4 fade;       // xy = angle fade scale, bias
+};
+
+[[vk::binding(5, 0)]] StructuredBuffer<GPUDecal> uDecals : register(t12);
+
+static const uint kDecalChannelBaseColor = 1u;
+static const uint kDecalChannelNormal = 2u;
+static const uint kDecalChannelSurface = 4u;
+static const uint kDecalChannelEmissive = 8u;
+
+uint KesClusterDecalHeader(float3 worldPos)
+{
+    return uClusterGrid[KesClusterCount() + KesClusterIndex(worldPos)];
+}
+
+uint KesClusterDecalIndex(uint header, uint i)
+{
+    return uClusterGrid[KesClusterCount() * 2u + (header >> 8) + i];
+}
+
+// Explicit lod from the uv footprint, clamped inside the tile at that mip so
+// neighbouring tiles never bleed in.
+float4 KesSampleDecalAtlas(Texture2D<float4> atlas, float4 rect, float2 uv, float2 uvDx, float2 uvDy)
+{
+    float atlasSize = uDecalParams.z;
+    float footprint = max(length(uvDx), length(uvDy)) * rect.x * atlasSize;
+    float lod = clamp(log2(max(footprint, 1e-6)), 0.0, uDecalParams.y);
+    float margin = 0.5 * exp2(ceil(lod)) / atlasSize;
+    float2 p = clamp(uv * rect.xy + rect.zw, rect.zw + margin, rect.zw + rect.xy - margin);
+    return atlas.SampleLevel(uLinearClampSampler, p, lod);
+}
+
+float3 KesSafeNormalize(float3 v, float3 fallback)
+{
+    float len2 = dot(v, v);
+    return len2 > 1e-8 ? v * rsqrt(len2) : fallback;
+}
+
+void KesApplyDecals(SurfaceInput s, inout KesSurface m)
+{
+    if (uDecalParams.x < 0.5 || uSkinInfo.z > 0.5 || KesMaterialHas(kMaterialFlagTransparent))
+        return;
+    float3 dpdx = ddx(s.worldPosition);
+    float3 dpdy = ddy(s.worldPosition);
+    float3 geometricNormal = KesGeometricNormal(s);
+    uint header = KesClusterDecalHeader(s.worldPosition);
+    uint count = header & 0xFFu;
+    for (uint i = 0; i < count; i++)
+    {
+        GPUDecal d = uDecals[KesClusterDecalIndex(header, i)];
+        float4 p = float4(s.worldPosition, 1.0);
+        float3 local = float3(dot(d.axis[0], p), dot(d.axis[1], p), dot(d.axis[2], p));
+        if (any(abs(local) > 1.0))
+            continue;
+        float3 forward = normalize(d.axis[2].xyz);
+        float alpha = d.color.a * saturate(dot(geometricNormal, -forward) * d.fade.x + d.fade.y) * saturate((1.0 - abs(local.z)) * d.params.w);
+        if (alpha <= 0.0)
+            continue;
+
+        float2 uv = float2(local.x * 0.5 + 0.5, 0.5 - local.y * 0.5);
+        float2 uvDx = float2(dot(d.axis[0].xyz, dpdx), -dot(d.axis[1].xyz, dpdx)) * 0.5;
+        float2 uvDy = float2(dot(d.axis[0].xyz, dpdy), -dot(d.axis[1].xyz, dpdy)) * 0.5;
+        float3 baseColor = d.color.rgb;
+        if (d.baseRect.x > 0.0)
+        {
+            float4 texel = KesSampleDecalAtlas(uDecalBaseAtlas, d.baseRect, uv, uvDx, uvDy);
+            baseColor *= texel.rgb;
+            alpha *= texel.a;
+        }
+        if (alpha <= 0.001)
+            continue;
+
+        uint channels = uint(d.params.z + 0.5);
+        if ((channels & kDecalChannelBaseColor) != 0u)
+            m.baseColor = lerp(m.baseColor, baseColor, alpha);
+        if ((channels & kDecalChannelNormal) != 0u)
+        {
+            float3 tangentNormal = KesUnpackNormal(KesSampleDecalAtlas(uDecalNormalAtlas, d.normalRect, uv, uvDx, uvDy).xy);
+            tangentNormal.xy *= d.emissive.w;
+            // The decal's x / y axes projected onto the surface.
+            float3 n = m.normal;
+            float3 t = KesSafeNormalize(d.axis[0].xyz - n * dot(n, d.axis[0].xyz), float3(1.0, 0.0, 0.0));
+            float3 b = KesSafeNormalize(d.axis[1].xyz - n * dot(n, d.axis[1].xyz), cross(n, t));
+            float3 decalNormal = normalize(t * tangentNormal.x + b * tangentNormal.y + n * tangentNormal.z);
+            m.normal = normalize(lerp(m.normal, decalNormal, alpha));
+        }
+        if ((channels & kDecalChannelSurface) != 0u)
+        {
+            float metallic = d.params.x;
+            float roughness = d.params.y;
+            if (d.maskRect.x > 0.0)
+            {
+                float4 mr = KesSampleDecalAtlas(uDecalMaskAtlas, d.maskRect, uv, uvDx, uvDy);
+                roughness *= mr.g;
+                metallic *= mr.b;
+            }
+            m.metallic = lerp(m.metallic, metallic, alpha);
+            m.roughness = lerp(m.roughness, roughness, alpha);
+        }
+        if ((channels & kDecalChannelEmissive) != 0u)
+            m.emissive += d.emissive.rgb * alpha;
+    }
+}
+
 KesSurface KesMaterialSurface(SurfaceInput s)
 {
     float4 baseColor = uBaseColor * s.vertexColor;
@@ -426,6 +557,7 @@ KesSurface KesMaterialSurface(SurfaceInput s)
         }
         if (KesMaterialHas(kMaterialFlagHasOcclusion))
             m.occlusion = lerp(1.0, uOcclusionTexture.Sample(s.uv).r, uPbr.w);
+        KesApplyDecals(s, m);
     }
     return m;
 }
