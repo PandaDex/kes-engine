@@ -40,7 +40,7 @@ void AudioSourceEntity::Play()
 
     Stop();
     voiceId = spatial
-        ? game->audio->Play3D(Position, attenuation, soundFile.c_str(), volume, pitch, loop, bus)
+        ? game->audio->Play3D(Position, attenuation, soundFile.c_str(), volume, pitch, loop, bus, spatialOptions)
         : game->audio->Play2D(soundFile.c_str(), volume, pitch, loop, bus);
 }
 
@@ -107,6 +107,18 @@ bool AudioSourceEntity::ApplyProperty(const std::string& name, const std::string
             if (busName == AudioBusName(static_cast<AudioBus>(index)))
                 bus = static_cast<AudioBus>(index);
         }
+        return true;
+    }
+
+    if (name == "Occlusion")
+    {
+        spatialOptions.occlusion = entityprops::ParseBool(value, spatialOptions.occlusion);
+        return true;
+    }
+
+    if (name == "Reflections")
+    {
+        spatialOptions.reflections = entityprops::ParseBool(value, spatialOptions.reflections);
         return true;
     }
 

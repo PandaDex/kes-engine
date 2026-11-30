@@ -20,6 +20,10 @@ function(bundle_runtime_libs target)
         get_property(_sdl3_dir GLOBAL PROPERTY KES_SDL3_LIBRARY_DIR)
         # Shared libraries built here (engine, RmlUi, Tracy) are found through these.
         set(_lib_dirs "${_sdl3_dir}")
+        get_property(_steamaudio_dir GLOBAL PROPERTY KES_STEAM_AUDIO_LIBRARY_DIR)
+        if(_steamaudio_dir)
+            string(APPEND _lib_dirs "|${_steamaudio_dir}")
+        endif()
         foreach(_lib IN ITEMS engine rmlui_core rmlui_debugger TracyClient)
             if(TARGET ${_lib})
                 get_target_property(_lib_type ${_lib} TYPE)
@@ -75,6 +79,7 @@ include(KesPhysics)     # Box3D (collision and rigid bodies, engine/collision_wo
 include(KesMeshOptimizer) # meshoptimizer (LOD generation, engine/kmodel_lod.cpp)
 include(KesCompressonator) # CMP_Core (BC texture encode/decode)
 include(KesOcclusion)   # Masked Occlusion Culling (engine/occlusion_culler.cpp), x86-64
+include(KesSteamAudio)  # KES_STEAM_AUDIO: HRTF, occlusion, reflections (engine/spatial_audio.cpp)
 
 # Debug hotkeys (F1-F4 render/input toggles, F7 UI reload, F8 RmlUi inspector)
 # and the RmlUi debugger. On for development builds; the package-* presets turn

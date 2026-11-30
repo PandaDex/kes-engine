@@ -63,6 +63,8 @@ int main(int argc, char* argv[])
     {
         if (it->rfind("--lods=", 0) == 0)
             modelOptions.autoLodCount = std::clamp(std::atoi(it->c_str() + 7), 0, 8);
+        else if (it->rfind("--anim-dir=", 0) == 0)
+            modelOptions.animationDir = it->substr(11);
         else if (it->rfind("--group=", 0) == 0)
             textureOptions.group = it->substr(8);
         else if (it->rfind("--texture-groups=", 0) == 0)
@@ -76,10 +78,11 @@ int main(int argc, char* argv[])
     }
     if (args.size() < 1 || args.size() > 2)
     {
-        std::cout << "Usage: model-importer [-assetpath <content-root>] [--pcm] [--no-mesh] [--no-anims] [--lods=N]\n"
+        std::cout << "Usage: model-importer [-assetpath <content-root>] [--pcm] [--no-mesh] [--no-anims] [--lods=N] [--anim-dir=<dir>]\n"
                      "                      [--group=<texture group>] [--texture-groups=<TextureGroups.ini>] <input> [output]\n"
                      "  --no-mesh   write only the .kanim clips; if <output> exists they are matched to its nodes by name\n"
                      "  --no-anims  write only the .kmodel\n"
+                     "  --anim-dir  folder for the .kanim clips (default: next to the .kmodel)\n"
                      "  --lods=N    generate N LODs (0 removes them); a re-import without it keeps the existing setting\n"
                      "  --group     texture group; without it a re-import keeps the texture's settings and a new\n"
                      "              texture's group comes from its name (_n -> WorldNormalMap, _orm -> WorldMasks, ...)\n";

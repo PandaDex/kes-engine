@@ -3,6 +3,7 @@
 #include "entity.h"
 #include "map_script.h"
 #include "scene.h"
+#include "spatial_audio.h"
 
 // Solid map entity that renders its brushes and (optionally) collides with them.
 // The map editor's equivalent of Source's func_brush: use it for geometry that
@@ -45,11 +46,13 @@ public:
 
 private:
     void SyncTransforms();
+    void SyncAcoustics();
     void OnDestroy() override;
 
     MapEntityGeometry geometry;
     std::vector<uint32_t> objectIds;
     std::vector<ColliderHandle> colliders;
+    AcousticInstanceId acousticInstance = 0; // blocks and reflects sound while visible and solid
     bool visible = true;
     bool solid = true;
     bool started = false;

@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 #include "engine_types.h"
+#include "spatial_audio.h"
 
 using AudioVoiceId = uint32_t;
 
@@ -55,6 +56,7 @@ struct AudioStreamDesc
     bool spatial = false;
     Vector3 position = {};
     float attenuation = 1.0f;
+    SpatialSourceOptions spatialOptions = { true, false };
 };
 
 struct AudioPcmQueue
@@ -101,6 +103,8 @@ struct AudioVoice
 
     bool isStream = false;
     AudioPcmQueue pcm;
+
+    SpatialSourceId spatialSource = 0;
 };
 
 class AudioSystem
@@ -117,7 +121,7 @@ public:
     AudioVoiceId Play2D(const char* soundFile, float volume = 1.0f, float pitch = 1.0f, bool loop = false,
         AudioBus bus = AudioBus::Effects);
     AudioVoiceId Play3D(const Vector3& location, float attenuation, const char* soundFile, float volume = 1.0f,
-        float pitch = 1.0f, bool loop = false, AudioBus bus = AudioBus::Effects);
+        float pitch = 1.0f, bool loop = false, AudioBus bus = AudioBus::Effects, const SpatialSourceOptions& spatialOptions = {});
     AudioVoiceId PlayUi(const char* soundFile, float volume = 1.0f);
     AudioVoiceId PlayMusic(const char* soundFile, float volume = 1.0f, bool loop = true, float fadeSeconds = 1.0f);
     void StopMusic(float fadeSeconds = 1.0f);
@@ -148,9 +152,25 @@ public:
     bool HasOutput() const { return stream != nullptr; }
     size_t GetVoiceCount() const;
 
+    // Steam Audio (KES_STEAM_AUDIO): HRTF, occlusion and transmission through
+    // physics materials, reflections. Settings given before Init decide what
+    // the spatializer is created with; afterwards only the live ones apply.
+    void SetSpatialAudioSettings(const SpatialAudioSettings& settings);
+    const SpatialAudioSettings& GetSpatialAudioSettings() const { return spatialSettings; }
+    bool IsSpatialAudioActive() const { return spatial.IsActive(); }
+    void SetAcousticGeometry(const std::vector<AcousticMesh>& meshes);
+    AcousticInstanceId AddAcousticInstance(const std::vector<AcousticMesh>& meshes, const Vector3& position, const Vector3& rotation);
+    void SetAcousticInstanceTransform(AcousticInstanceId id, const Vector3& position, const Vector3& rotation);
+    void SetAcousticInstanceEnabled(AcousticInstanceId id, bool enabled);
+    void RemoveAcousticInstance(AcousticInstanceId id);
+    void ClearAcousticGeometry();
+    SpatialAudio& GetSpatialAudio() { return spatial; }
+
     static constexpr size_t kMaxVoices = 256;
     static constexpr size_t kMaxMixedVoices = 64;
     static constexpr float kStreamMinSeconds = 8.0f;
+    // The mixer runs in fixed blocks (Steam Audio's frame size).
+    static constexpr int kBlockFrames = 512;
 
 private:
     static void SDLAudioCallback(void* userdata, SDL_AudioStream* stream, int additionalAmount, int totalAmount);
@@ -161,6 +181,14 @@ private:
     void AdvanceVoice(AudioVoice& voice, double frames, float seconds);
     bool ReadFrame(AudioVoice& voice, int frame, float& left, float& right);
     void MixStreamVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount);
+    void MixSpatialVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount);
+    template<typename Sink>
+    void RenderClip(AudioVoice& voice, int frameCount, Sink&& sink);
+    template<typename Sink>
+    void RenderStream(AudioVoice& voice, int frameCount, Sink&& sink);
+    bool UsesSpatializer(const AudioVoice& voice) const;
+    float VoiceLoudness(const AudioVoice& voice, const float gains[2]) const;
+    void ReleaseVoiceSpatial(AudioVoice& voice);
     void AdvanceStream(AudioVoice& voice, double frames);
     double GetVoiceStep(const AudioVoice& voice) const;
     template<typename T>
@@ -173,7 +201,9 @@ private:
 private:
     SDL_AudioStream* stream = nullptr;
     SDL_AudioSpec deviceSpec = {};
-    std::vector<float> mixBuffer;
+    std::vector<float> mixBuffer; // one block, audio thread only
+    int mixBufferRead = kBlockFrames;
+    std::vector<float> monoScratch;
     std::vector<size_t> mixOrder;
     std::vector<float> mixGains;
     bool paused = false;
@@ -185,4 +215,8 @@ private:
     AudioVoiceId nextVoiceId = 1;
     AudioVoiceId musicVoice = 0;
     SDL_Mutex* mutex = nullptr;
+
+    SpatialAudio spatial;
+    SpatialAudioSettings spatialSettings;
+    std::vector<SpatialAudio::SourceUpdate> spatialUpdates;
 };

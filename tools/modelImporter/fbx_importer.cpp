@@ -175,8 +175,16 @@ bool ImportFbxToKModel(const std::string& inputPath, const std::string& outputPa
     namespace fs = std::filesystem;
 
     const std::string converter = FindFBX2glTFExecutable();
-    const fs::path outputModelPath(outputPath);
-    const fs::path tempOutputPath = outputModelPath.parent_path() / (outputModelPath.stem().string() + ".fbx2gltf_tmp.glb");
+    std::error_code ec;
+    const fs::path tempDirectory = fs::temp_directory_path(ec) / "kes-model-import";
+    fs::create_directories(tempDirectory, ec);
+    if (ec)
+    {
+        error = "Can't create a temp folder for the FBX conversion: " + ec.message();
+        return false;
+    }
+    const fs::path tempOutputPath = tempDirectory /
+        (fs::path(inputPath).stem().string() + "_" + std::to_string(GetCurrentProcessId()) + ".glb");
 
     if (!RunFBX2glTF(converter, inputPath, tempOutputPath.string(), error))
         return false;
@@ -195,7 +203,10 @@ bool ImportFbxToKModel(const std::string& inputPath, const std::string& outputPa
         return false;
     }
 
-    const bool imported = ImportGltfToKModel(convertedGlbPath.string(), outputPath, error, options);
-    fs::remove(convertedGlbPath);
+    ModelImportOptions convertedOptions = options;
+    if (convertedOptions.originalSource.empty())
+        convertedOptions.originalSource = inputPath;
+    const bool imported = ImportGltfToKModel(convertedGlbPath.string(), outputPath, error, convertedOptions);
+    fs::remove(convertedGlbPath, ec);
     return imported;
 }

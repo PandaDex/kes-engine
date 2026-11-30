@@ -137,6 +137,11 @@ public:
     float GetMasterVolume() const { return m_masterVolume; }
     void SetAudioBusVolume(AudioBus bus, float volume);
     float GetAudioBusVolume(AudioBus bus) const;
+    // Steam Audio, applied live: binaural HRTF (headphones) or speaker panning, and reflections.
+    void SetHeadphoneSpatialization(bool enabled);
+    bool GetHeadphoneSpatialization() const { return m_headphoneSpatialization; }
+    void SetAudioReflections(bool enabled);
+    bool GetAudioReflections() const { return m_audioReflections; }
     void ApplyAudioSettings();
 
     // Player consent to upload crash reports (docs/crash-reporting.md). Off until
@@ -253,6 +258,8 @@ private:
     std::string m_language = "auto"; // Language
     float m_masterVolume = 1.0f; // MasterVolume
     float m_busVolumes[static_cast<size_t>(AudioBus::Count)] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f }; // <Bus>Volume
+    bool m_headphoneSpatialization = true; // bHeadphoneSpatialization
+    bool m_audioReflections = true; // bAudioReflections
 
     std::string m_appliedLanguage;
     bool m_languageApplied = false;

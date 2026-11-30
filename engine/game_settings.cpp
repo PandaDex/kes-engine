@@ -119,6 +119,18 @@ void GameSettings::SetMasterVolume(float volume)
     ApplyAudioSettings();
 }
 
+void GameSettings::SetHeadphoneSpatialization(bool enabled)
+{
+    m_headphoneSpatialization = enabled;
+    ApplyAudioSettings();
+}
+
+void GameSettings::SetAudioReflections(bool enabled)
+{
+    m_audioReflections = enabled;
+    ApplyAudioSettings();
+}
+
 void GameSettings::SetAudioBusVolume(AudioBus bus, float volume)
 {
     if (bus >= AudioBus::Count)
@@ -146,6 +158,10 @@ void GameSettings::ApplyAudioSettings()
     m_audio->SetMasterVolume(m_masterVolume);
     for (size_t bus = 0; bus < static_cast<size_t>(AudioBus::Count); ++bus)
         m_audio->SetBusVolume(static_cast<AudioBus>(bus), m_busVolumes[bus]);
+    SpatialAudioSettings spatial = m_audio->GetSpatialAudioSettings();
+    spatial.hrtf = m_headphoneSpatialization;
+    spatial.reflections = m_audioReflections;
+    m_audio->SetSpatialAudioSettings(spatial);
 }
 
 const AppConfig& GameSettings::Defaults() const
@@ -394,6 +410,8 @@ void GameSettings::SetToDefaults()
     m_crashReportUpload = false;
     m_language = "auto";
     m_masterVolume = 1.0f;
+    m_headphoneSpatialization = true;
+    m_audioReflections = true;
     std::fill(std::begin(m_busVolumes), std::end(m_busVolumes), 1.0f);
     m_shadowQuality = ShadowQuality::High;
     m_msaaSamples = 4;
@@ -521,6 +539,8 @@ void GameSettings::ReadFromIni(const IniFile& ini)
     m_masterVolume = ini.GetFloat(kSection, "MasterVolume", m_masterVolume);
     for (size_t bus = 0; bus < static_cast<size_t>(AudioBus::Count); ++bus)
         m_busVolumes[bus] = ini.GetFloat(kSection, std::string(AudioBusName(static_cast<AudioBus>(bus))) + "Volume", m_busVolumes[bus]);
+    m_headphoneSpatialization = ini.GetBool(kSection, "bHeadphoneSpatialization", m_headphoneSpatialization);
+    m_audioReflections = ini.GetBool(kSection, "bAudioReflections", m_audioReflections);
 
     RendererBackend renderer = m_preferredRenderer;
     const std::string rendererName = ini.GetString(kSection, "PreferredRenderer", RendererBackendName(m_preferredRenderer));
@@ -564,6 +584,8 @@ void GameSettings::WriteToIni(IniFile& ini) const
     ini.SetFloat(kSection, "MasterVolume", m_masterVolume);
     for (size_t bus = 0; bus < static_cast<size_t>(AudioBus::Count); ++bus)
         ini.SetFloat(kSection, std::string(AudioBusName(static_cast<AudioBus>(bus))) + "Volume", m_busVolumes[bus]);
+    ini.SetBool(kSection, "bHeadphoneSpatialization", m_headphoneSpatialization);
+    ini.SetBool(kSection, "bAudioReflections", m_audioReflections);
     ini.SetString(kSection, "PreferredRenderer", RendererBackendName(m_preferredRenderer));
 }
 

@@ -124,6 +124,6 @@ Edit > Remove Unused Graphs deletes graphs no parameter uses any more.
 | `engine/particle_world.*` | `ParticleWorld`: the world's systems, asset cache, scene render data |
 | `engine/ent_particle_system.*` | `ParticleSystemEntity` |
 | `engine/shaders/particle.slang` | sprite and ribbon shader |
-| `tools/forgeMapEditor/src/modules/particles` | the editor tab |
+| `tools/kes-editor/src/modules/particles` | the editor tab |
 
 The simulation files depend only on `text_block_file` and the math types, so the KES Editor compiles them directly (`forge_engine` in the editor's CMakeLists).

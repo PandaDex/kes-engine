@@ -1,5 +1,7 @@
 #include "ent_brush.h"
 #include <algorithm>
+#include "asset_system.h"
+#include "audio_system.h"
 #include "collision_world.h"
 #include "entity_property_utils.h"
 #include "game_context.h"
@@ -30,6 +32,18 @@ void BrushEntity::Start()
             object.occlusionCulled = occlusionCulled;
             objectIds.push_back(game->scene->CreateObject(object));
         }
+    }
+
+    if (game->audio && game->assets && game->audio->IsSpatialAudioActive())
+    {
+        std::vector<AcousticMesh> acoustic;
+        for (const MapEntityGeometry::Mesh& mesh : geometry.meshes)
+        {
+            if (const MeshData* data = game->assets->GetMesh(mesh.mesh))
+                acoustic.push_back(MakeAcousticMesh(*data, game->assets->GetMaterialPhysics(mesh.material)));
+        }
+        acousticInstance = game->audio->AddAcousticInstance(acoustic, Position, {});
+        game->audio->SetAcousticInstanceEnabled(acousticInstance, visible && solid);
     }
 
     if (game->collision && IsDynamic() && !geometry.hulls.empty())
@@ -68,7 +82,17 @@ void BrushEntity::Update(float dt)
                 object->transform.rotation = Rotation;
             }
         }
+        SyncAcoustics();
     }
+}
+
+void BrushEntity::SyncAcoustics()
+{
+    if (!started || !game || !game->audio || acousticInstance == 0)
+        return;
+    // Static brushes keep their editor rotation in the geometry, like the scene objects.
+    game->audio->SetAcousticInstanceTransform(acousticInstance, Position, IsDynamic() ? Rotation : Vector3{});
+    game->audio->SetAcousticInstanceEnabled(acousticInstance, visible && solid);
 }
 
 bool BrushEntity::OwnsCollider(ColliderHandle handle) const
@@ -128,6 +152,7 @@ void BrushEntity::SetVisible(bool value)
         if (SceneObject* object = game->scene->FindObject(id))
             object->active = visible;
     }
+    SyncAcoustics();
 }
 
 void BrushEntity::SetSolid(bool value)
@@ -137,6 +162,7 @@ void BrushEntity::SetSolid(bool value)
         return;
     for (ColliderHandle handle : colliders)
         game->collision->SetActive(handle, solid);
+    SyncAcoustics();
 }
 
 void BrushEntity::SyncTransforms()
@@ -156,6 +182,7 @@ void BrushEntity::SyncTransforms()
         for (ColliderHandle handle : colliders)
             game->collision->SetPosition(handle, Position);
     }
+    SyncAcoustics();
 }
 
 void BrushEntity::OnDestroy()
@@ -172,6 +199,9 @@ void BrushEntity::OnDestroy()
         for (ColliderHandle handle : colliders)
             game->collision->Remove(handle);
     }
+    if (game->audio && acousticInstance != 0)
+        game->audio->RemoveAcousticInstance(acousticInstance);
+    acousticInstance = 0;
     objectIds.clear();
     colliders.clear();
 }

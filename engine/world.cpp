@@ -322,6 +322,7 @@ void World::ClearLevelState()
     particles.Clear();
     mapScript.Clear();
     collision.Clear();
+    audio.ClearAcousticGeometry();
     scene.Clear();
     gameContext.activeCameraEntityId = 0; // the camera entity is gone
     SyncContext();
@@ -355,17 +356,24 @@ void World::InstantiateMap(const CompiledMap& map)
         return index < materials.size() ? materials[index] : getDefaultMaterial();
     };
 
-    // World geometry and collision.
+    // World geometry, collision and the acoustic scene (physics materials of the faces).
+    const bool acoustics = audio.IsSpatialAudioActive();
+    std::vector<AcousticMesh> acousticMeshes;
     for (const MapMesh& mesh : map.meshes)
     {
         if (mesh.entity >= 0 || mesh.indices.empty())
             continue;
         SceneObject object = {};
-        object.mesh = assets.CreateMesh(ConvertMesh(mesh));
+        MeshData converted = ConvertMesh(mesh);
         object.material = materialFor(mesh.material);
+        if (acoustics)
+            acousticMeshes.push_back(MakeAcousticMesh(converted, assets.GetMaterialPhysics(object.material)));
+        object.mesh = assets.CreateMesh(std::move(converted));
         object.transform.scale = { 1.0f, 1.0f, 1.0f };
         scene.CreateObject(object);
     }
+    if (acoustics)
+        audio.SetAcousticGeometry(acousticMeshes);
     for (const MapBrush& brush : map.brushes)
     {
         if (brush.entity >= 0 || brush.planes.empty())

@@ -8,7 +8,7 @@
 	path = external/freetype
 	url = https://github.com/freetype/freetype.git
 [submodule "tools/forgeMapEditor"]
-	path = tools/forgeMapEditor
+	path = tools/kes-editor
 	url = https://github.com/PandaDex/kes-forge
 	branch = master
 [submodule "external/sentry-native"]

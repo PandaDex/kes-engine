@@ -580,12 +580,15 @@ namespace
     }
 
     static bool SaveAnimations(const cgltf_data& data, const std::string& inputPath, const std::string& outputPath,
-                               bool animationsOnly, const KModelData* target, size_t& outSaved, std::string& error)
+                               const std::string& animationDir, bool animationsOnly, const KModelData* target,
+                               size_t& outSaved, std::string& error)
     {
         namespace fs = std::filesystem;
 
         const fs::path modelPath(outputPath);
-        const fs::path outputDirectory = modelPath.parent_path();
+        const fs::path outputDirectory = animationDir.empty() ? modelPath.parent_path() : fs::path(animationDir);
+        std::error_code ec;
+        fs::create_directories(outputDirectory, ec);
         const std::string modelStem = modelPath.stem().string();
         std::unordered_map<std::string, size_t> clipNameUseCount;
         size_t droppedTracks = 0;
@@ -631,6 +634,7 @@ namespace
 
 bool ImportGltfToKModel(const std::string& inputPath, const std::string& outputPath, std::string& error, const ModelImportOptions& options)
 {
+    const std::string sourcePath = options.originalSource.empty() ? inputPath : options.originalSource;
     cgltf_options parseOptions = {};
     cgltf_data* data = nullptr;
     cgltf_result result = cgltf_parse_file(&parseOptions, inputPath.c_str(), &data);
@@ -666,7 +670,7 @@ bool ImportGltfToKModel(const std::string& inputPath, const std::string& outputP
         }
 
         KModelData model = {};
-        model.sourcePath = std::filesystem::path(inputPath).filename().string();   // shipped with the game
+        model.sourcePath = std::filesystem::path(sourcePath).filename().string();   // shipped with the game
 
         ImportNodes(*data, model);
         ImportBones(*data, model);
@@ -700,7 +704,7 @@ bool ImportGltfToKModel(const std::string& inputPath, const std::string& outputP
 
     size_t savedClips = 0;
     const cgltf_size sourceClips = data->animations_count;
-    const bool saved = SaveAnimations(*data, inputPath, outputPath, !options.mesh, retarget ? &existing : nullptr, savedClips, error);
+    const bool saved = SaveAnimations(*data, sourcePath, outputPath, options.animationDir, !options.mesh, retarget ? &existing : nullptr, savedClips, error);
     cgltf_free(data);
     if (saved && !options.mesh && savedClips == 0)
     {

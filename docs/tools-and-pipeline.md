@@ -175,7 +175,7 @@ Note: with Visual Studio generators, the first build after adding or removing a 
 
 ## Shader Graph
 
-Shader Graph is a node editor for Slang shaders with a live material preview. It is an editor tab in the KES Editor (source in `tools/forgeMapEditor/src/modules/shaderGraph`): **File > New > Shader Graph**, or open a `.slangnodes` or `.mat`.
+Shader Graph is a node editor for Slang shaders with a live material preview. It is an editor tab in the KES Editor (source in `tools/kes-editor/src/modules/shaderGraph`): **File > New > Shader Graph**, or open a `.slangnodes` or `.mat`.
 
 **Shader > Export Material** writes `materials/<name>.mat` and, when the graph drives the surface, `shaders/<name>.shader` and `shaders/<name>.slang` under the project's content folder. The shader is compiled by the next game build like any other. Graph sources (`.slangnodes`) are left out of paks.
 
@@ -204,16 +204,16 @@ In the Animation Graph tab, double-click a State Machine node to edit its states
 
 The UI Preview renders the document with RmlUi like the game: fonts and `DensityScale` from the project's `config/DefaultUi.ini`, `/engine/...` paths from the engine's assets, `#Key` text from the chosen `.po`. It reloads when the document, any style sheet, template or image it loads, the config or the `.po` changes. Pick a game resolution (scaled to fit) or Fit; F5 reloads. RmlUi warnings and errors go to the Problems dock. `onclick` actions only show their name in the status bar, and data models are not bound (the game registers them in code), so `data-*` bindings stay empty.
 
-Editors are modules in `tools/forgeMapEditor/src/modules`, registered in `modules/BuiltinModules.cpp`. A module is an `EditorModule` (the extensions it opens) plus an `EditorTab` (a `QMainWindow` with its own docks); see `src/framework/EditorModule.h` and `EditorTab.h`. The graph editors share `src/framework/graph`. Module tests are built as `forge_<name>_test`.
+Editors are modules in `tools/kes-editor/src/modules`, registered in `modules/BuiltinModules.cpp`. A module is an `EditorModule` (the extensions it opens) plus an `EditorTab` (a `QMainWindow` with its own docks); see `src/framework/EditorModule.h` and `EditorTab.h`. The graph editors share `src/framework/graph`. Module tests are built as `forge_<name>_test`.
 
 ## Map Editor
 
-The KES Editor (`tools/forgeMapEditor`, `kes-editor.exe`) is a Qt 6 brush editor in the style of Hammer. It produces the maps the engine loads.
+The KES Editor (`tools/kes-editor`, `kes-editor.exe`) is a Qt 6 brush editor in the style of Hammer. It produces the maps the engine loads.
 
 Build it with Qt 6.4+ (it isn't part of the engine build):
 
 ```txt
-cmake -S tools/forgeMapEditor -B out/build/forge -DCMAKE_PREFIX_PATH=<Qt>/msvc2022_64
+cmake -S tools/kes-editor -B out/build/forge -DCMAKE_PREFIX_PATH=<Qt>/msvc2022_64
 cmake --build out/build/forge --config Release
 ```
 
@@ -239,7 +239,7 @@ The KES Editor also imports, creates and opens every other asset type:
 - **Browse**: the Asset Browser's path bar shows the current folder as breadcrumbs; click a folder to go there, click the `›` after it for its subfolders, or click the empty part of the bar to type a path (`content/textures/env`). Back/forward: the arrow buttons, Alt+Left/Right or the mouse side buttons; Alt+Up goes to the parent. Right-click a folder (tree or grid) > *Set Color* to colour it; colours are per user and per project (stored in the editor's settings, not in the content) and follow renames and moves. Textures show their image as the thumbnail, materials their colour/texture; the slider in the bottom bar sets the tile size.
 - **Open**: double-click an asset (or right-click > Open in ...) to open it: maps, materials, shader graphs, models, animation graphs, input maps and `.po` files in an editor tab (see [KES Editor tabs](#kes-editor-tabs)); otherwise in the program set for its type: `.rml`/`.rcss`/shaders in VS Code with the game folder (the one holding `content/`) as the workspace (or Notepad), images and sounds in the system default app. Assets > Launch starts any of those programs on its own.
 
-Extensions claimed by an editor module always open in the editor. For the rest, the type-to-program table is `kAssetEditors` in `tools/forgeMapEditor/src/assets/AssetTypeMap.cpp` (`{"extension", "program"}`), next to the folders searched for the programs and the import rules. Templates are in `src/assets/AssetTemplates.cpp`. A program the editor can't find is asked for once and remembered.
+Extensions claimed by an editor module always open in the editor. For the rest, the type-to-program table is `kAssetEditors` in `tools/kes-editor/src/assets/AssetTypeMap.cpp` (`{"extension", "program"}`), next to the folders searched for the programs and the import rules. Templates are in `src/assets/AssetTemplates.cpp`. A program the editor can't find is asked for once and remembered.
 
 Materials are the engine's own `.mat` files under the content folder. The editor shows their `BaseColor` and `BaseTexture` (`.ktex`, `.bmp`, `.png`, `.jpg`) in the 3D view, so what you see matches the game.
 

@@ -60,6 +60,10 @@ bool AudioSystem::Init()
     voices.reserve(kMaxVoices);
     mixOrder.reserve(kMaxVoices);
     mixGains.reserve(kMaxVoices * 2);
+    mixBuffer.assign(static_cast<size_t>(kBlockFrames) * 2, 0.0f);
+    mixBufferRead = kBlockFrames;
+    monoScratch.assign(static_cast<size_t>(kBlockFrames), 0.0f);
+    spatialUpdates.reserve(kMaxVoices);
 
     // The mixer works in one fixed format; SDL converts to whatever the
     // hardware wants. Resident clips are converted to this format when loaded.
@@ -72,6 +76,10 @@ bool AudioSystem::Init()
         EngineLogf("No audio output (%s); continuing without sound.", SDL_GetError());
         return true;
     }
+
+    // Before the device starts pulling blocks.
+    if (spatialSettings.enabled && !spatial.Init(deviceSpec.freq, kBlockFrames, spatialSettings) && SpatialAudio::IsCompiledIn())
+        EngineLog("Spatial audio unavailable; 3D sounds use stereo panning.");
 
     if (!SDL_ResumeAudioStreamDevice(stream))
         EngineLogf("SDL_ResumeAudioStreamDevice failed: %s", SDL_GetError());
@@ -89,6 +97,7 @@ void AudioSystem::Shutdown()
         SDL_DestroyAudioStream(stream);
         stream = nullptr;
     }
+    spatial.Shutdown();
     paused = false;
     musicVoice = 0;
 
@@ -114,7 +123,74 @@ void AudioSystem::Update(float dt)
     CleanupVoices();
     if (musicVoice != 0 && !FindVoice(musicVoice))
         musicVoice = 0;
+    spatialUpdates.clear();
+    for (const AudioVoice& voice : voices)
+    {
+        if (voice.spatialSource != 0)
+            spatialUpdates.push_back({ voice.spatialSource, voice.position, voice.attenuation });
+    }
+    const AudioListener currentListener = listener;
     SDL_UnlockMutex(mutex);
+
+    spatial.Simulate(currentListener, spatialUpdates, dt);
+}
+
+void AudioSystem::SetSpatialAudioSettings(const SpatialAudioSettings& settings)
+{
+    if (mutex)
+        SDL_LockMutex(mutex);
+    spatialSettings = settings;
+    spatial.SetSettings(settings);
+    if (mutex)
+        SDL_UnlockMutex(mutex);
+}
+
+void AudioSystem::SetAcousticGeometry(const std::vector<AcousticMesh>& meshes)
+{
+    spatial.SetStaticGeometry(meshes);
+}
+
+AcousticInstanceId AudioSystem::AddAcousticInstance(const std::vector<AcousticMesh>& meshes, const Vector3& position, const Vector3& rotation)
+{
+    return spatial.AddInstance(meshes, position, rotation);
+}
+
+void AudioSystem::SetAcousticInstanceTransform(AcousticInstanceId id, const Vector3& position, const Vector3& rotation)
+{
+    spatial.SetInstanceTransform(id, position, rotation);
+}
+
+void AudioSystem::SetAcousticInstanceEnabled(AcousticInstanceId id, bool enabled)
+{
+    spatial.SetInstanceEnabled(id, enabled);
+}
+
+void AudioSystem::RemoveAcousticInstance(AcousticInstanceId id)
+{
+    spatial.RemoveInstance(id);
+}
+
+void AudioSystem::ClearAcousticGeometry()
+{
+    spatial.ClearGeometry();
+}
+
+bool AudioSystem::UsesSpatializer(const AudioVoice& voice) const
+{
+    return voice.spatial && voice.spatialSource != 0;
+}
+
+float AudioSystem::VoiceLoudness(const AudioVoice& voice, const float gains[2]) const
+{
+    // Spatialized voices carry the direct-path gain in [0] and the dry gain (reflections) in [1].
+    return UsesSpatializer(voice) ? gains[0] : (std::max)(gains[0], gains[1]);
+}
+
+void AudioSystem::ReleaseVoiceSpatial(AudioVoice& voice)
+{
+    if (voice.spatialSource != 0)
+        spatial.ReleaseSource(voice.spatialSource);
+    voice.spatialSource = 0;
 }
 
 void AudioSystem::SetListener(const AudioListener& newListener)
@@ -147,6 +223,8 @@ void AudioSystem::StopAll()
     if (!mutex)
         return;
     SDL_LockMutex(mutex);
+    for (AudioVoice& voice : voices)
+        ReleaseVoiceSpatial(voice);
     voices.clear();
     musicVoice = 0;
     SDL_UnlockMutex(mutex);
@@ -209,7 +287,7 @@ AudioVoiceId AudioSystem::AddVoice(AudioVoice voice)
     float gains[2] = {};
     ComputeVoiceGains(voice, gains);
     voice.fadeGain = fadeGain;
-    voice.loudness = (std::max)(gains[0], gains[1]);
+    voice.loudness = VoiceLoudness(voice, gains);
     bool added = true;
     if (voices.size() < kMaxVoices)
     {
@@ -227,8 +305,13 @@ AudioVoiceId AudioSystem::AddVoice(AudioVoice voice)
         }
         added = quietest && quietest->loudness < voice.loudness;
         if (added)
+        {
+            ReleaseVoiceSpatial(*quietest);
             *quietest = std::move(voice);
+        }
     }
+    if (!added)
+        ReleaseVoiceSpatial(voice);
     SDL_UnlockMutex(mutex);
     if (!added)
         EngineLogf("Audio voice limit (%zu) reached; sound skipped.", kMaxVoices);
@@ -259,7 +342,7 @@ AudioVoiceId AudioSystem::Play2D(const char* soundFile, float volume, float pitc
 }
 
 AudioVoiceId AudioSystem::Play3D(const Vector3& location, float attenuation, const char* soundFile, float volume, float pitch,
-    bool loop, AudioBus bus)
+    bool loop, AudioBus bus, const SpatialSourceOptions& spatialOptions)
 {
     if (!stream || !mutex)
         return 0;
@@ -277,6 +360,7 @@ AudioVoiceId AudioSystem::Play3D(const Vector3& location, float attenuation, con
     voice.position = location;
     voice.bus = bus;
     voice.ignoresPause = bus == AudioBus::Ui;
+    voice.spatialSource = spatial.AcquireSource(spatialOptions);
     return AddVoice(std::move(voice));
 }
 
@@ -293,6 +377,8 @@ AudioVoiceId AudioSystem::PlayStream(const AudioStreamDesc& desc)
     voice.spatial = desc.spatial;
     voice.position = desc.position;
     voice.attenuation = desc.attenuation;
+    if (desc.spatial)
+        voice.spatialSource = spatial.AcquireSource(desc.spatialOptions);
 
     AudioPcmQueue& pcm = voice.pcm;
     const auto toFrames = [&](float seconds)
@@ -520,15 +606,23 @@ void AudioSystem::SDLAudioCallback(void* userdata, SDL_AudioStream* stream, int 
         return;
 
     const int frameBytes = static_cast<int>(sizeof(float)) * 2;
-    const int frameCount = (additionalAmount + frameBytes - 1) / frameBytes;
-    std::vector<float>& buffer = self->mixBuffer; // only touched on this thread
-    buffer.assign(static_cast<size_t>(frameCount) * 2, 0.0f);
-
-    SDL_LockMutex(self->mutex);
-    self->MixAudio(buffer.data(), frameCount);
-    SDL_UnlockMutex(self->mutex);
-
-    SDL_PutAudioStreamData(stream, buffer.data(), frameCount * frameBytes);
+    int framesNeeded = (additionalAmount + frameBytes - 1) / frameBytes;
+    std::vector<float>& block = self->mixBuffer; // only touched on this thread
+    while (framesNeeded > 0)
+    {
+        if (self->mixBufferRead >= kBlockFrames)
+        {
+            std::fill(block.begin(), block.end(), 0.0f);
+            SDL_LockMutex(self->mutex);
+            self->MixAudio(block.data(), kBlockFrames);
+            SDL_UnlockMutex(self->mutex);
+            self->mixBufferRead = 0;
+        }
+        const int count = (std::min)(framesNeeded, kBlockFrames - self->mixBufferRead);
+        SDL_PutAudioStreamData(stream, block.data() + static_cast<size_t>(self->mixBufferRead) * 2, count * frameBytes);
+        self->mixBufferRead += count;
+        framesNeeded -= count;
+    }
 }
 
 void AudioSystem::ComputeVoiceGains(const AudioVoice& voice, float outGains[2]) const
@@ -541,6 +635,11 @@ void AudioSystem::ComputeVoiceGains(const AudioVoice& voice, float outGains[2]) 
         return;
 
     const float distanceGain = ComputeDistanceGain(Vector3Length(voice.position - listener.position), voice.attenuation);
+    if (UsesSpatializer(voice))
+    {
+        outGains[0] = base * distanceGain;
+        return;
+    }
     const float pan = ComputeStereoPan(listener, voice.position);
     outGains[0] *= distanceGain * (pan <= 0.0f ? 1.0f : 1.0f - pan);
     outGains[1] *= distanceGain * (pan >= 0.0f ? 1.0f : 1.0f + pan);
@@ -604,7 +703,8 @@ void AudioSystem::AdvanceStream(AudioVoice& voice, double frames)
     }
 }
 
-void AudioSystem::MixStreamVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount)
+template<typename Sink>
+void AudioSystem::RenderStream(AudioVoice& voice, int frameCount, Sink&& sink)
 {
     AudioPcmQueue& pcm = voice.pcm;
     const double end = static_cast<double>(pcm.writeFrame);
@@ -614,17 +714,10 @@ void AudioSystem::MixStreamVoice(AudioVoice& voice, const float targetGains[2], 
     // forward so the delay never keeps growing.
     if (end - pcm.readFrame > static_cast<double>(pcm.maxLatencyFrames))
         pcm.readFrame = end - static_cast<double>(pcm.prebufferFrames);
-
-    const float startLeft = voice.gainApplied ? voice.appliedGain[0] : targetGains[0];
-    const float startRight = voice.gainApplied ? voice.appliedGain[1] : targetGains[1];
-    voice.appliedGain[0] = targetGains[0];
-    voice.appliedGain[1] = targetGains[1];
-    voice.gainApplied = true;
     if (pcm.buffering)
         return;
 
     const double step = GetVoiceStep(voice);
-    const float inverseCount = 1.0f / static_cast<float>(frameCount);
     const size_t channels = static_cast<size_t>(pcm.channels);
     for (int frame = 0; frame < frameCount; ++frame)
     {
@@ -639,12 +732,25 @@ void AudioSystem::MixStreamVoice(AudioVoice& voice, const float targetGains[2], 
         const float t = static_cast<float>(pcm.readFrame - static_cast<double>(index));
         const float left = a[0] + (b[0] - a[0]) * t;
         const float right = channels > 1 ? a[1] + (b[1] - a[1]) * t : left;
+        sink(frame, left, right);
+        pcm.readFrame += step;
+    }
+}
 
+void AudioSystem::MixStreamVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount)
+{
+    const float startLeft = voice.gainApplied ? voice.appliedGain[0] : targetGains[0];
+    const float startRight = voice.gainApplied ? voice.appliedGain[1] : targetGains[1];
+    voice.appliedGain[0] = targetGains[0];
+    voice.appliedGain[1] = targetGains[1];
+    voice.gainApplied = true;
+    const float inverseCount = 1.0f / static_cast<float>(frameCount);
+    RenderStream(voice, frameCount, [&](int frame, float left, float right)
+    {
         const float ramp = static_cast<float>(frame + 1) * inverseCount;
         outSamples[static_cast<size_t>(frame) * 2 + 0] += left * (startLeft + (targetGains[0] - startLeft) * ramp);
         outSamples[static_cast<size_t>(frame) * 2 + 1] += right * (startRight + (targetGains[1] - startRight) * ramp);
-        pcm.readFrame += step;
-    }
+    });
 }
 
 void AudioSystem::AdvanceVoice(AudioVoice& voice, double frames, float seconds)
@@ -666,16 +772,11 @@ void AudioSystem::AdvanceVoice(AudioVoice& voice, double frames, float seconds)
     }
 }
 
-void AudioSystem::MixVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount)
+template<typename Sink>
+void AudioSystem::RenderClip(AudioVoice& voice, int frameCount, Sink&& sink)
 {
     const AudioClip& clip = *voice.clip;
     const double step = (std::max)(voice.pitch, 0.01f) * static_cast<double>(clip.sampleRate) / deviceSpec.freq;
-    // Gains ramp across the buffer: a moving 3D sound or a volume change
-    // would otherwise jump between buffers and click.
-    const float startLeft = voice.gainApplied ? voice.appliedGain[0] : targetGains[0];
-    const float startRight = voice.gainApplied ? voice.appliedGain[1] : targetGains[1];
-    const float inverseCount = 1.0f / static_cast<float>(frameCount);
-
     for (int frame = 0; frame < frameCount; ++frame)
     {
         int index = static_cast<int>(voice.samplePosition);
@@ -700,14 +801,42 @@ void AudioSystem::MixVoice(AudioVoice& voice, const float targetGains[2], float*
             break;
         }
         const float t = static_cast<float>(voice.samplePosition - index);
-        const float ramp = static_cast<float>(frame + 1) * inverseCount;
-        const float leftGain = startLeft + (targetGains[0] - startLeft) * ramp;
-        const float rightGain = startRight + (targetGains[1] - startRight) * ramp;
-        outSamples[static_cast<size_t>(frame) * 2 + 0] += (l0 + (l1 - l0) * t) * leftGain;
-        outSamples[static_cast<size_t>(frame) * 2 + 1] += (r0 + (r1 - r0) * t) * rightGain;
+        sink(frame, l0 + (l1 - l0) * t, r0 + (r1 - r0) * t);
         voice.samplePosition += step;
     }
+}
 
+void AudioSystem::MixVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount)
+{
+    // Gains ramp across the buffer: a moving 3D sound or a volume change
+    // would otherwise jump between buffers and click.
+    const float startLeft = voice.gainApplied ? voice.appliedGain[0] : targetGains[0];
+    const float startRight = voice.gainApplied ? voice.appliedGain[1] : targetGains[1];
+    const float inverseCount = 1.0f / static_cast<float>(frameCount);
+    RenderClip(voice, frameCount, [&](int frame, float left, float right)
+    {
+        const float ramp = static_cast<float>(frame + 1) * inverseCount;
+        outSamples[static_cast<size_t>(frame) * 2 + 0] += left * (startLeft + (targetGains[0] - startLeft) * ramp);
+        outSamples[static_cast<size_t>(frame) * 2 + 1] += right * (startRight + (targetGains[1] - startRight) * ramp);
+    });
+    voice.appliedGain[0] = targetGains[0];
+    voice.appliedGain[1] = targetGains[1];
+    voice.gainApplied = true;
+}
+
+void AudioSystem::MixSpatialVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount)
+{
+    float* mono = monoScratch.data();
+    std::fill(mono, mono + frameCount, 0.0f);
+    auto toMono = [mono](int frame, float left, float right) { mono[frame] = (left + right) * 0.5f; };
+    if (voice.isStream)
+        RenderStream(voice, frameCount, toMono);
+    else
+        RenderClip(voice, frameCount, toMono);
+
+    const float direct[2] = { voice.gainApplied ? voice.appliedGain[0] : targetGains[0], targetGains[0] };
+    const float dry[2] = { voice.gainApplied ? voice.appliedGain[1] : targetGains[1], targetGains[1] };
+    spatial.Process(voice.spatialSource, mono, frameCount, direct, dry, voice.position, listener, outSamples);
     voice.appliedGain[0] = targetGains[0];
     voice.appliedGain[1] = targetGains[1];
     voice.gainApplied = true;
@@ -740,8 +869,8 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
 
         float* gains = &mixGains[i * 2];
         ComputeVoiceGains(voice, gains);
-        voice.loudness = (std::max)(gains[0], gains[1]);
-        const bool wasAudible = voice.gainApplied && (std::max)(voice.appliedGain[0], voice.appliedGain[1]) > kSilentGain;
+        voice.loudness = VoiceLoudness(voice, gains);
+        const bool wasAudible = voice.gainApplied && VoiceLoudness(voice, voice.appliedGain) > kSilentGain;
         if (voice.loudness > kSilentGain || wasAudible) // a voice going silent still ramps down
             mixOrder.push_back(i);
         else
@@ -771,7 +900,9 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
     for (size_t index : mixOrder)
     {
         AudioVoice& voice = voices[index];
-        if (voice.isStream)
+        if (UsesSpatializer(voice) && frameCount == spatial.GetFrameSize())
+            MixSpatialVoice(voice, &mixGains[index * 2], outSamples, frameCount);
+        else if (voice.isStream)
             MixStreamVoice(voice, &mixGains[index * 2], outSamples, frameCount);
         else
             MixVoice(voice, &mixGains[index * 2], outSamples, frameCount);
@@ -779,6 +910,8 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
             voice.playing = false;
     }
     KES_ZONE_VALUE(AUDIO, static_cast<int64_t>(mixOrder.size()));
+    if (spatial.IsActive() && !paused)
+        spatial.EndBlock(listener, outSamples, frameCount);
 
     const int sampleCount = frameCount * 2;
     for (int i = 0; i < sampleCount; ++i)
@@ -897,6 +1030,11 @@ const AudioVoice* AudioSystem::FindVoice(AudioVoiceId id) const
 
 void AudioSystem::CleanupVoices()
 {
+    for (AudioVoice& voice : voices)
+    {
+        if (!voice.playing)
+            ReleaseVoiceSpatial(voice);
+    }
     voices.erase(
         std::remove_if(
             voices.begin(),

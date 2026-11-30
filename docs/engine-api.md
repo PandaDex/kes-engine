@@ -148,6 +148,7 @@ Display helpers in `window.h`: `GetDisplayCount()`, `GetDesktopResolution(displa
 | Look controls | `SetMouseSensitivity`, `SetGamepadLookSensitivity` (multipliers, 0.05-10), `SetLookYInverted`; used live by the default player |
 | Resolution scale | `SetResolutionScaleValue(percent)` / `SetResolutionScaleNormalized(0..1)`, scales the internal render resolution (`AppConfig::renderWidth/Height`) |
 | Renderer | `SetPreferredRenderer`, takes effect on the next launch |
+| Spatial audio | `SetHeadphoneSpatialization` (HRTF for headphones, off = speaker panning), `SetAudioReflections`; applied live (`bHeadphoneSpatialization`, `bAudioReflections`) |
 
 Applying and saving follows the Unreal flow:
 
@@ -215,7 +216,7 @@ Use this when you want map files to spawn your own entity classes by name.
 
 The editor learns an entity's keys, inputs and outputs from `.dec` files. These are generated from markup in the entity's header (`engine/reflection.h`; the macros compile to nothing) by `dec-gen`, on demand:
 
-- `cmake --build <build> --target engine_dec` writes the engine's classes to `tools/forgeMapEditor/entities/kes.dec`.
+- `cmake --build <build> --target engine_dec` writes the engine's classes to `tools/kes-editor/entities/kes.dec`.
 - `cmake --build <build> --target <game>_dec` writes a game's classes (headers under `<game dir>/src`, or `ENTITY_SOURCE_DIR` of `kes_add_game`) to `<project>/<first EntityDefPaths folder, default editor>/<project name>.dec`, with `@Group "<project name>"`. Engine headers are scanned for C++ base classes only, so a game class derived from `SkinnedModelEntity` gets `base(SkinnedModelEntity)`.
 
 Files are only rewritten when they change, and nothing is written for a game without markup.
@@ -530,7 +531,7 @@ This is a runtime scene representation, not a full authored scene graph editor A
 Important functions:
 
 - `AudioVoiceId Play2D(const char* soundFile, float volume = 1.0f, float pitch = 1.0f, bool loop = false, AudioBus bus = AudioBus::Effects);`
-- `AudioVoiceId Play3D(const Vector3& location, float attenuation, const char* soundFile, float volume = 1.0f, float pitch = 1.0f, bool loop = false, AudioBus bus = AudioBus::Effects);`
+- `AudioVoiceId Play3D(const Vector3& location, float attenuation, const char* soundFile, float volume = 1.0f, float pitch = 1.0f, bool loop = false, AudioBus bus = AudioBus::Effects, const SpatialSourceOptions& spatialOptions = {});` (`occlusion`, `reflections`, both on by default)
 - `AudioVoiceId PlayUi(const char* soundFile, float volume = 1.0f);` keeps playing while paused (Ui bus)
 - `AudioVoiceId PlayMusic(const char* soundFile, float volume = 1.0f, bool loop = true, float fadeSeconds = 1.0f);` one track at a time, crossfaded; keeps playing while paused. `StopMusic(fadeSeconds)`.
 - `void StopVoice(AudioVoiceId id, float fadeSeconds = 0.0f);`, `void FadeVoice(AudioVoiceId id, float gain, float seconds);`
@@ -543,11 +544,25 @@ Current behavior:
 
 - resident clips are decoded and converted to the mixer format (float stereo, 48 kHz) on load. QOA clips of 8 s or more (`kStreamMinSeconds`) and all music stay compressed in memory and are decoded while they play (about a tenth of the memory).
 - mixes on SDL's audio thread (an `SDL_AudioStream` bound to the default playback device), with interpolated resampling for pitch and other sample rates. Gain changes ramp across each buffer, so moving 3D sounds and volume changes don't click.
-- 3D gain is `1 / (1 + distance * attenuation)`, faded to exactly 0 where that falls under 1% (`ComputeDistanceGain`), plus stereo pan from the listener
+- 3D gain is `1 / (1 + distance * attenuation)`, faded to exactly 0 where that falls under 1% (`ComputeDistanceGain`). With Steam Audio the direction comes from the HRTF (see below), otherwise from a stereo pan.
+- the mixer works in 512-frame blocks (`kBlockFrames`, about 11 ms), Steam Audio's frame size
 - up to `kMaxVoices` (256) voices exist at once; the loudest `kMaxMixedVoices` (64) are mixed each buffer and the rest keep their place silently. When the list is full, a new sound replaces the quietest non-looping voice if it is louder; otherwise the play call returns 0.
 - without an output device (headless machine, no sound card), it runs silent instead of failing startup
 
-`AudioSourceEntity` takes a `Bus` property (`Effects`, `Music`, `Ambient`, `Voice`, `Ui`).
+`AudioSourceEntity` takes a `Bus` property (`Effects`, `Music`, `Ambient`, `Voice`, `Ui`), and `Occlusion` / `Reflections` (on by default).
+
+### Spatial audio (Steam Audio)
+
+With `KES_STEAM_AUDIO` (on when the SDK is in `external/steamaudio`), 3D voices go through Steam Audio (`engine/spatial_audio.h`):
+
+- direction: binaural HRTF, or speaker panning when `SpatialAudioSettings::hrtf` is off
+- occlusion and transmission: rays from the listener to the source against the level's geometry. Transmission per frequency band comes from the physics material (`.physmat`) of the surface's material, so a brick wall muffles less than concrete.
+- air absorption over distance
+- reflections: real-time ray-traced reverb on a simulation thread (every `reflectionInterval`, 0.1 s), absorption and scattering from the physics materials. It is rendered as one ambisonic mix for every source and decoded with the HRTF. Up to `SpatialAudio::kMaxReflectionSources` (32) voices get reflections; the rest get the direct path only.
+
+The acoustic scene is built from the map: `World::LoadMap` gives the world's render meshes to `SetAcousticGeometry`, and each `BrushEntity` adds its meshes as an instance that follows the entity and drops out while it is hidden or not solid (an open door). Faces without a physics material use Steam Audio's generic material. Game code can add its own with `AddAcousticInstance(meshes, position, rotation)`, `SetAcousticInstanceTransform`, `SetAcousticInstanceEnabled` and `RemoveAcousticInstance` (`MakeAcousticMesh(meshData, physicsMaterial)` builds a mesh).
+
+`SetSpatialAudioSettings(SpatialAudioSettings)` before `Init` chooses what is created (`enabled`, reflection rays, bounces, duration, order, occlusion samples and radius, threads); afterwards only `hrtf`, `occlusion`, `transmission`, `airAbsorption`, `reflections` and `reflectionGain` change live. When Steam Audio is off, missing or fails to start, 3D sounds use the stereo panner. 2D sounds, UI and music never go through it.
 
 ## `UiSystem`
 

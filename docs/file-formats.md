@@ -96,7 +96,7 @@ Project
 
 ## Maps: `.fmap` and `.fmapc`
 
-Maps are built in the KES Editor (`tools/forgeMapEditor`), a Hammer-style brush editor.
+Maps are built in the KES Editor (`tools/kes-editor`), a Hammer-style brush editor.
 
 - `.fmap`: the editable source map (JSON). Keep it next to the compiled map; it isn't packaged.
 - `.fmapc`: the compiled map the engine loads (`World::LoadMap`, `map_file.h`). Build it with **F9** in the editor or `kes-editor --compile in.fmap out.fmapc`.
@@ -124,7 +124,7 @@ How the engine instantiates a map:
 - solid entities also receive `Size` (their bounds) and `ApplyMapGeometry` (meshes and hulls); `BrushEntity` renders and collides with them
 - each entity keeps its editor GUID (`Entity::GetGuid`); MapScript links are registered after every entity exists (see [engine-api.md](engine-api.md#mapscript))
 
-The engine's entity classes are declared for the editor in `tools/forgeMapEditor/entities/kes.dec`, generated from the entity headers by `dec-gen` (the `engine_dec` target; see "Editor definitions" in [engine-api.md](engine-api.md#editor-definitions-dec-from-the-headers)). `base.dec` next to it, with the shared base classes (`Targetname`, `Angles`, `EnableDisable`, `Kill`, `RigidBody`, `Occlusion`), is written by hand.
+The engine's entity classes are declared for the editor in `tools/kes-editor/entities/kes.dec`, generated from the entity headers by `dec-gen` (the `engine_dec` target; see "Editor definitions" in [engine-api.md](engine-api.md#editor-definitions-dec-from-the-headers)). `base.dec` next to it, with the shared base classes (`Targetname`, `Angles`, `EnableDisable`, `Kill`, `RigidBody`, `Occlusion`), is written by hand.
 
 ## Shader Descriptor Files: `.shader`
 
@@ -208,7 +208,7 @@ Link {
 
 ## Physics Material Files: `.physmat`
 
-How a surface behaves physically. A material points at one with `PhysicsMaterial = "physics/brick.physmat"`, so every surface with that material shares it. The acoustic values are Steam Audio's material values, in three frequency bands (about 400 Hz, 2.5 kHz and 15 kHz), ready for the Steam Audio integration; nothing reads them yet.
+How a surface behaves physically. A material points at one with `PhysicsMaterial = "physics/brick.physmat"`, so every surface with that material shares it. The acoustic values are Steam Audio's material values, in three frequency bands (about 400 Hz, 2.5 kHz and 15 kHz). The spatial audio uses them for the level's surfaces: absorption and scattering shape reflections, transmission sets how much sound gets through a wall (see `AudioSystem` in [engine-api.md](engine-api.md#spatial-audio-steam-audio)).
 
 ```txt
 PhysicsMaterial {

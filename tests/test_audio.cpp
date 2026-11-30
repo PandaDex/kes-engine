@@ -28,7 +28,9 @@ namespace
         return path;
     }
 
-    ChannelEnergy Capture(const kestest::TempDir& dir, const std::function<void(AudioSystem&)>& play)
+    // The stereo panner unless `spatial` asks for Steam Audio.
+    ChannelEnergy Capture(const kestest::TempDir& dir, const std::function<void(AudioSystem&)>& play,
+        const SpatialAudioSettings* spatial = nullptr)
     {
         const std::string output = dir.File("output.raw");
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "disk");
@@ -37,6 +39,9 @@ namespace
 
         SDL_AudioSpec spec = {};
         AudioSystem audio;
+        SpatialAudioSettings settings;
+        settings.enabled = false;
+        audio.SetSpatialAudioSettings(spatial ? *spatial : settings);
         REQUIRE(audio.Init());
         REQUIRE(audio.HasOutput());
         REQUIRE(SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr));
@@ -110,6 +115,36 @@ TEST_CASE("audio: a sound to the right plays in the right channel")
     const ChannelEnergy left = play({ -4.0f, 0.0f, 0.0f });
     CHECK(left.left > 1.0);
     CHECK(left.right < left.left * 0.01);
+}
+
+TEST_CASE("audio: Steam Audio spatializes 3D sounds through the mixer")
+{
+    if (!SpatialAudio::IsCompiledIn())
+        return;
+    kestest::TempDir dir;
+    const std::string tone = WriteTone(dir);
+    SpatialAudioSettings spatial;
+    spatial.reflections = false;
+    const auto play = [&](const Vector3& position)
+    {
+        return Capture(dir, [&](AudioSystem& audio)
+        {
+            REQUIRE(audio.IsSpatialAudioActive());
+            CHECK(audio.Play3D(position, 0.05f, tone.c_str()) != 0);
+            for (int frame = 0; frame < 25; ++frame)
+            {
+                audio.Update(0.02f);
+                SDL_Delay(20);
+            }
+        }, &spatial);
+    };
+
+    const ChannelEnergy right = play({ 4.0f, 0.0f, 0.0f });
+    CHECK(right.right > 1.0);
+    CHECK(right.right > right.left * 2.0);
+    const ChannelEnergy left = play({ -4.0f, 0.0f, 0.0f });
+    CHECK(left.left > 1.0);
+    CHECK(left.left > left.right * 2.0);
 }
 
 TEST_CASE("audio: pausing holds game sounds but not UI sounds")

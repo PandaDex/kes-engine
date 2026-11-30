@@ -10,6 +10,10 @@ struct ModelImportOptions
     // Generated LODs: -1 keeps what the existing .kmodel had, 0 none, n that many (halving each).
     // Meshes named <name>_LOD<n> in the source are used instead when there are any.
     int autoLodCount = -1;
+    // Where the .kanim clips go; empty = next to the .kmodel.
+    std::string animationDir;
+    // The file the user picked, when the importer reads a converted copy of it (FBX -> temp .glb).
+    std::string originalSource;
 };
 
 bool CanImportModelSource(const std::string& path);

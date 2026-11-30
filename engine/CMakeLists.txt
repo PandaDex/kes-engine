@@ -168,6 +168,8 @@ add_library(engine ${_kes_engine_type}
     "collision_world.cpp"
     "audio_system.h"
     "audio_system.cpp"
+    "spatial_audio.h"
+    "spatial_audio.cpp"
     "ui_system.h"
     "ui_system.cpp"
     "platform/platform.h"
@@ -216,6 +218,12 @@ if(KES_HAS_MOC)
     target_link_libraries(engine PRIVATE MaskedOcclusionCulling)
 endif()
 set_source_files_properties("occlusion_culler.cpp" PROPERTIES COMPILE_DEFINITIONS "KES_HAS_MOC=${KES_HAS_MOC}")
+
+# Spatial audio (KES_STEAM_AUDIO, cmake/KesSteamAudio.cmake)
+if(KES_STEAM_AUDIO)
+    target_link_libraries(engine PRIVATE SteamAudio::phonon)
+endif()
+set_source_files_properties("spatial_audio.cpp" PROPERTIES COMPILE_DEFINITIONS "KES_HAS_STEAM_AUDIO=$<BOOL:${KES_STEAM_AUDIO}>")
 
 # Crash reporting (KES_CRASH_REPORTER, cmake/KesCrash.cmake)
 kes_target_crash_reporter(engine)

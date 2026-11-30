@@ -1,4 +1,4 @@
-# On demand: engine_dec -> tools/forgeMapEditor/entities/kes.dec, <game>_dec via kes_add_game.
+# On demand: engine_dec -> tools/kes-editor/entities/kes.dec, <game>_dec via kes_add_game.
 
 add_library(dec-gen-core STATIC "dec_gen.h" "dec_gen.cpp")
 target_include_directories(dec-gen-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -10,7 +10,7 @@ target_link_libraries(dec-gen PRIVATE dec-gen-core)
 set_property(TARGET dec-gen PROPERTY CXX_STANDARD 20)
 kes_target_warnings(dec-gen)
 
-set(KES_ENGINE_DEC_FILE "${CMAKE_SOURCE_DIR}/tools/forgeMapEditor/entities/kes.dec"
+set(KES_ENGINE_DEC_FILE "${CMAKE_SOURCE_DIR}/tools/kes-editor/entities/kes.dec"
     CACHE FILEPATH "Where engine_dec writes the engine's entity definitions")
 add_custom_target(engine_dec
     COMMAND dec-gen --out "${KES_ENGINE_DEC_FILE}" --group Engine --include base.dec

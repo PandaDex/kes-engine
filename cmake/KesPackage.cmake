@@ -82,6 +82,7 @@ set(KES_GDK_MSA_APP_ID    "PleaseChangeMe" CACHE STRING "GDK MSAAppId from Partn
 set(KES_GDK_TITLE_ID      "FFFFFFFF"      CACHE STRING "GDK TitleId from Partner Center")
 
 set(_KES_PACKAGE_STAGE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/KesPackageStage.cmake")
+get_filename_component(_KES_LEGAL_NOTICES "${CMAKE_CURRENT_LIST_DIR}/../external/thirdpartylegalnotices.txt" ABSOLUTE)
 
 function(_kes_read_project_value file key out)
     set(_value "")
@@ -217,6 +218,7 @@ function(kes_add_game target)
 
     set(_engine_assets "${CMAKE_SOURCE_DIR}/engine/assets")
     set(_exe_dir "$<TARGET_FILE_DIR:${target}>")
+    set(_legal_notices "${_KES_LEGAL_NOTICES}")
 
     #  Shaders: everything under CONTENT_DIR/**.slang
     kes_add_slang_shaders(${target}_shaders
@@ -253,6 +255,7 @@ function(kes_add_game target)
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "$<TARGET_PROPERTY:${target}_shaders,KES_SHADER_OUTPUT_DIR>" "${_exe_dir}/content"
         ${_config_commands}
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_legal_notices}" "${_exe_dir}"
         COMMENT "Copying content and config for ${target}"
         VERBATIM)
     add_dependencies(${target}_content engine_shaders ${target}_shaders)
@@ -289,6 +292,7 @@ function(kes_add_game target)
     if(ARG_NO_PACKAGE)
         return()
     endif()
+    list(APPEND _platform_files "${_legal_notices}")
 
     # kes_package 
     set(_format "${KES_PACKAGE_FORMAT_${KES_PLATFORM_ID}}")

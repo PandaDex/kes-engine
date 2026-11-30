@@ -48,6 +48,10 @@ Windows: `powershell -ExecutionPolicy Bypass -File external/download_external.ps
 Linux: `./external/download_external.sh` <br/>
 To publish new binaries, upload `external.zip` to a release tagged `external-v<N>` and put `<N>` in `external/external_version`.
 
+## Steam Audio
+
+Spatial audio uses the prebuilt Steam Audio SDK (4.8). Unpack `steamaudio_<version>.zip` from https://github.com/ValveSoftware/steam-audio/releases into `external/steamaudio`, so `external/steamaudio/include/phonon.h` and `external/steamaudio/lib/windows-x64/` (or `linux-x64/`) exist. CMake turns `KES_STEAM_AUDIO` on when it finds it and copies `phonon.dll` / `libphonon.so` next to the executables and into packages. Without it, 3D sounds use stereo panning.
+
 ## Tests
 
 Unit tests are in `tests/` and don't need a GPU or a window. Build the `kes_tests` target, then run `ctest --test-dir <build folder> -C Debug --output-on-failure`, or run `kes_tests` directly with part of a test name to filter (`kes_tests pak`). <br/>
