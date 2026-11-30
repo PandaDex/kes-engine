@@ -90,8 +90,21 @@ shopt -s nullglob dotglob
 entries=("$EXTRACT_DIR"/*)
 [ ${#entries[@]} -gt 0 ] || die "archive is empty: $ARCHIVE"
 
+# Folders that also hold files tracked in git: only their subfolders from the archive are replaced.
+MERGE_DIRS=(steamaudio)
+
 for entry in "${entries[@]}"; do
     name="$(basename "$entry")"
+    if [[ " ${MERGE_DIRS[*]} " == *" $name "* ]] && [ -d "$entry" ]; then
+        mkdir -p "$EXTERNAL_DIR/$name"
+        for sub in "$entry"/*; do
+            sub_name="$(basename "$sub")"
+            rm -rf "${EXTERNAL_DIR:?}/$name/$sub_name"
+            mv "$sub" "$EXTERNAL_DIR/$name/$sub_name"
+            echo "  installed external/$name/$sub_name"
+        done
+        continue
+    fi
     rm -rf "${EXTERNAL_DIR:?}/$name"
     mv "$entry" "$EXTERNAL_DIR/$name"
     echo "  installed external/$name"

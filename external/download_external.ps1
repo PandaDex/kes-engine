@@ -85,8 +85,23 @@ try {
         throw "Archive is empty: $ArchivePath"
     }
 
+    # Folders that also hold files tracked in git: only their subfolders from the archive are replaced.
+    $MergeDirs = @('steamaudio')
+
     foreach ($entry in $entries) {
         $target = Join-Path $ExternalDir $entry.Name
+        if ($entry.PSIsContainer -and $MergeDirs -contains $entry.Name) {
+            New-Item -ItemType Directory -Force -Path $target | Out-Null
+            foreach ($sub in Get-ChildItem -Path $entry.FullName) {
+                $subTarget = Join-Path $target $sub.Name
+                if (Test-Path $subTarget) {
+                    Remove-Item -Recurse -Force $subTarget
+                }
+                Move-Item -Path $sub.FullName -Destination $subTarget
+                Write-Host "  installed external/$($entry.Name)/$($sub.Name)"
+            }
+            continue
+        }
         if (Test-Path $target) {
             Remove-Item -Recurse -Force $target
         }
