@@ -9,6 +9,7 @@ add_library(model-import-core STATIC
     "model_import_api.cpp"
     "sound_import_api.cpp"
     "texture_import_api.cpp"
+    "environment_import_api.cpp"
     "obj_importer.cpp"
 )
 

@@ -24,7 +24,7 @@ cbuffer SceneCB : register(b0)
     float4 uCameraPosition;
     float4 uCameraForward;
     float4 uAmbientSH[9];          // irradiance / pi
-    float4 uEnvironmentParams;     // x = specular mip count, y = intensity, z = time in seconds
+    float4 uEnvironmentParams;     // x = specular mip count, y = intensity, z = time in seconds, w = rotation (radians about +Y)
     float4 uLightCounts;           // x = directional light count
     GPULight uLights[kMaxDirectionalLights];
     float4 uFogColor;

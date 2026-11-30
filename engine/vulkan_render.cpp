@@ -1331,15 +1331,17 @@ namespace kes::vk
         exposureLayoutInfo.pBindings = exposureBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &exposureLayoutInfo, nullptr, &r.exposureSetLayout), "vkCreateDescriptorSetLayout (exposure)", false);
 
-        // set 0 for the sky pipeline: SkyCB only.
-        VkDescriptorSetLayoutBinding skyBinding = {};
-        skyBinding.binding = 0;
-        skyBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        skyBinding.descriptorCount = 1;
-        skyBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        // set 0 for the sky pipeline: SkyCB, sky cube (the environment cube when there is none).
+        VkDescriptorSetLayoutBinding skyBindings[2] = {};
+        skyBindings[0].binding = 0;
+        skyBindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        skyBindings[0].descriptorCount = 1;
+        skyBindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        skyBindings[1] = texBinding;
+        skyBindings[1].binding = 1;
         VkDescriptorSetLayoutCreateInfo skyLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-        skyLayoutInfo.bindingCount = 1;
-        skyLayoutInfo.pBindings = &skyBinding;
+        skyLayoutInfo.bindingCount = 2;
+        skyLayoutInfo.pBindings = skyBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &skyLayoutInfo, nullptr, &r.skySetLayout), "vkCreateDescriptorSetLayout (sky)", false);
 
         return true;
@@ -3675,6 +3677,82 @@ namespace kes::vk
             UpdateGlobalDescriptorSet(r);
     }
 
+    // Points every frame's sky set at the sky cube, or the environment cube
+    // without one. Only called while no frame is in flight.
+    static void UpdateSkyImageBindings(Renderer& r)
+    {
+        const VkImageView view = r.skyCube.view ? r.skyCube.view : r.environmentMap.view;
+        if (!view)
+            return;
+        VkDescriptorImageInfo image = { r.linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        std::vector<VkWriteDescriptorSet> writes;
+        for (const FrameResources& frame : r.frames)
+        {
+            if (!frame.skyDescriptorSet)
+                continue;
+            VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+            write.dstSet = frame.skyDescriptorSet;
+            write.dstBinding = 1;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &image;
+            writes.push_back(write);
+        }
+        vkUpdateDescriptorSets(r.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+
+    static bool UploadSkyCube(Renderer& r, const EnvironmentFileData& env)
+    {
+        DestroyGPUTexture(r, r.skyCube);
+        const bool bc = env.skyFormat == EnvironmentSkyFormat::BC6H && r.bcSupported;
+
+        std::vector<uint8_t> decodedBytes;
+        std::vector<UploadRegion> regions;
+        const uint8_t* bytes = env.sky.data();
+        VkDeviceSize byteCount = env.sky.size();
+        if (env.skyFormat == EnvironmentSkyFormat::RGBA16F || bc)
+        {
+            for (uint32_t face = 0; face < 6; ++face)
+                for (uint32_t mip = 0; mip < env.skyMipCount; ++mip)
+                {
+                    const uint32_t size = std::max(env.skyFaceSize >> mip, 1u);
+                    regions.push_back({ mip, face, size, size, EnvironmentSkyOffset(env, face, mip) });
+                }
+        }
+        else
+        {
+            std::vector<uint16_t> texels;
+            for (uint32_t face = 0; face < 6; ++face)
+                for (uint32_t mip = 0; mip < env.skyMipCount; ++mip)
+                {
+                    const uint32_t size = std::max(env.skyFaceSize >> mip, 1u);
+                    DecodeEnvironmentSkyMip(env, face, mip, texels);
+                    regions.push_back({ mip, face, size, size, decodedBytes.size() });
+                    const uint8_t* data = reinterpret_cast<const uint8_t*>(texels.data());
+                    decodedBytes.insert(decodedBytes.end(), data, data + texels.size() * sizeof(uint16_t));
+                }
+            bytes = decodedBytes.data();
+            byteCount = decodedBytes.size();
+        }
+
+        ImageDesc desc;
+        desc.width = desc.height = env.skyFaceSize;
+        desc.mipLevels = env.skyMipCount;
+        desc.layers = 6;
+        desc.format = bc ? VK_FORMAT_BC6H_UFLOAT_BLOCK : VK_FORMAT_R16G16B16A16_SFLOAT;
+        desc.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        desc.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+        if (!CreateImage(r, desc, r.skyCube.image, r.skyCube.memory) ||
+            !UploadImage(r, r.skyCube.image, bytes, byteCount, regions, desc.mipLevels, 6))
+        {
+            EngineLogf("Create sky cube failed");
+            DestroyGPUTexture(r, r.skyCube);
+            return false;
+        }
+        r.skyCube.view = CreateImageView(r, r.skyCube.image, desc.format, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_CUBE, 0, 6, desc.mipLevels);
+        return r.skyCube.view != VK_NULL_HANDLE;
+    }
+
     static bool UploadEnvironment(Renderer& r)
     {
         DestroyGPUTexture(r, r.environmentMap);
@@ -4342,7 +4420,7 @@ namespace kes::vk
             return;
 
         const float aspect = static_cast<float>(r.renderWidth) / static_cast<float>(r.renderHeight);
-        const render::SkyCBData skyCB = render::BuildSkyConstants(sceneObj.GetSky(), camera, aspect);
+        const render::SkyCBData skyCB = render::BuildSkyConstants(sceneObj.GetSky(), camera, aspect, r.skyCube.view != VK_NULL_HANDLE);
         std::memcpy(r.frames[r.frameIndex].skyCBMapped, &skyCB, sizeof(skyCB));
 
         vkCmdBindPipeline(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r.skyPipeline);
@@ -4859,13 +4937,26 @@ namespace kes::vk
             return; // targets unavailable (window minimized); retry next frame
 
         // Ambient environment, rebuilt when the sky (or flat ambient) changes.
-        const uint64_t environmentKey = render::EnvironmentKey(scene, sceneObj);
-        if (!r.frameActive && (environmentKey != r.environment.key || !r.environmentMap.view))
+        const uint64_t environmentKey = render::EnvironmentKey(scene, sceneObj, assets);
+        const uint64_t skyCubeKey = render::SkyCubeKey(sceneObj, assets);
+        const bool rebuildEnvironment = environmentKey != r.environment.key || !r.environmentMap.view;
+        if (!r.frameActive && (rebuildEnvironment || skyCubeKey != r.skyCubeKey))
         {
             KES_ZONE(RENDER, "Build environment");
-            vkDeviceWaitIdle(r.device); // the old cube may still be sampled
-            render::BuildEnvironment(scene, sceneObj, r.environment);
-            UploadEnvironment(r);
+            vkDeviceWaitIdle(r.device); // the old cubes may still be sampled
+            if (rebuildEnvironment)
+            {
+                render::BuildEnvironment(scene, sceneObj, assets, r.environment);
+                UploadEnvironment(r);
+            }
+            if (skyCubeKey != r.skyCubeKey)
+            {
+                r.skyCubeKey = skyCubeKey;
+                DestroyGPUTexture(r, r.skyCube);
+                if (const EnvironmentFileData* file = render::ActiveEnvironmentFile(sceneObj, assets))
+                    UploadSkyCube(r, *file);
+            }
+            UpdateSkyImageBindings(r);
         }
         if (!r.environmentMap.view)
             return;
@@ -4885,7 +4976,7 @@ namespace kes::vk
             vkDeviceWaitIdle(r.device); // other tiles of the atlas may be sampled
             UploadDecalTiles(r);
         }
-        render::ApplyEnvironment(r.environment, r.frame.scene);
+        render::ApplyEnvironment(r.environment, sceneObj, r.frame.scene);
         float unjitteredViewProj[16];
         std::memcpy(unjitteredViewProj, r.frame.scene.viewProj, sizeof(unjitteredViewProj));
         const bool taaActive = r.options.postAntiAliasing == PostAntiAliasing::TAA && r.taaDescriptorSet && r.dofFramebuffer;
@@ -5456,6 +5547,8 @@ namespace kes::vk
 
         DestroyGPUTexture(r, r.whiteTexture);
         DestroyGPUTexture(r, r.environmentMap);
+        DestroyGPUTexture(r, r.skyCube);
+        r.skyCubeKey = 0;
         for (GPUTexture& atlas : r.decalAtlas)
             DestroyGPUTexture(r, atlas);
         r.environment.key = 0;

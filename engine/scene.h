@@ -115,6 +115,9 @@ struct SkySettings
     float sunIntensity = 1.15f;
     float horizonExponent = 1.6f;
     float ambientIntensity = 1.0f; // scales the sky's ambient light and reflections
+    uint32_t environment = 0; // EnvironmentHandle of a .kenv; 0 = the gradient
+    float environmentRotation = 0.0f; // degrees about +Y
+    float skyIntensity = 1.0f; // background brightness of the .kenv sky
     bool active = false;
     uint64_t ownerEntityId = 0;
 };

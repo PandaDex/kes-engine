@@ -27,7 +27,7 @@ Examples:
 - `meshes/startup.kmodel`
 - `materials/startup.mat`
 - `textures/ui/logo.ktex`
-- `sounds/ambience/wind.ksound`
+- `sounds/ambience/wind.snd`
 
 Command-line override:
 
@@ -65,7 +65,7 @@ The editor currently recognizes these asset kinds:
 | mesh | `.kmodel` |
 | material | `.mat` |
 | texture | `.ktex` |
-| sound | `.ksound` |
+| sound | `.snd` |
 | map | `.map` |
 | prefab | `.prefab` |
 | animation clip | `.kanim` |
@@ -267,15 +267,19 @@ Supported imports:
 | --- | --- |
 | `.obj`, `.gltf`, `.glb`, `.fbx` | `.kmodel` |
 | `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tif`, `.tiff` | `.ktex` |
-| `.wav`, `.mp3`, `.ogg` | `.ksound` |
+| `.hdr` | `.kenv` |
+| `.wav`, `.mp3`, `.ogg` | `.snd` |
 
 Examples:
 
 ```txt
 model-importer source/robot.glb assets/meshes/robot.kmodel
 model-importer source/albedo.png assets/textures/albedo.ktex
-model-importer source/impact.wav assets/sounds/impact.ksound
+model-importer source/impact.wav assets/sounds/impact.snd
+model-importer --sky-size=1024 source/sunset.hdr assets/textures/environments/sunset.kenv
 ```
+
+An `.hdr` import bakes the sky cube, the reflection cube and the ambient light up front, which takes about 20 seconds for a 4K image with a Debug build of the importer. `--sky-size=N` caps the sky cube face (default 2048) and `--uncompressed-sky` stores it as RGBA16F instead of BC6H. In the KES Editor, imported `.hdr` files go to `textures/environments`; set the result as a `SkyboxEntity`'s `Environment`.
 
 ## Sound Import Notes
 
@@ -283,8 +287,8 @@ When sound is imported:
 
 - source audio is decoded first
 - mono and stereo are supported
-- runtime output is `.ksound`
-- `.ksound` stores interleaved `float32` PCM samples
+- runtime output is `.snd`
+- `.snd` stores interleaved `float32` PCM samples
 
 That means imported MP3/Ogg compression does not remain in the runtime asset.
 

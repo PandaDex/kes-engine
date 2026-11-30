@@ -283,6 +283,8 @@ namespace kes::d3d11
         GPUShadowArray localShadows; // one layer: the local shadow atlas
         std::vector<render::ShadowCaster> shadowCasters; // per-frame scratch
         GPUTexture environmentMap = {}; // RGBA16F cube with mips
+        GPUTexture skyCube = {}; // background of a .kenv sky, BC6H cube with mips
+        uint64_t skyCubeKey = 0;
         render::EnvironmentMaps environment;
         render::FrameSetup frame;
 

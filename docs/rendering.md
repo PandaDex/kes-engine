@@ -181,6 +181,18 @@ Ambient light comes from the sky, an image-based environment rebuilt only when t
 
 The source is the `SkyboxEntity` gradient (without the sun disc, which a directional light should provide), scaled by its `AmbientIntensity`. Without a sky, `SceneState::ambient` is used as a uniform environment.
 
+### HDR environments
+
+A `SkyboxEntity` with an `Environment` (`.kenv`, imported from a `.hdr`) uses it instead of the gradient. The importer bakes everything (see `.kenv` in [file-formats.md](file-formats.md)), so the runtime only uploads it:
+
+- The background samples the `.kenv` sky cube (BC6H; decoded to RGBA16F on Vulkan devices without BC), times `SkyIntensity`.
+- Ambient light and reflections use the baked SH9 and reflection cube, times `AmbientIntensity`.
+- `EnvironmentRotation` turns the whole environment about +Y, in the shader, so changing it costs nothing.
+
+The sun in an HDR image lights the scene through the ambient light and reflections, but casts no shadows. Add a directional light for the shadows, and lower its intensity or the environment's so the sun isn't counted twice.
+
+Custom `.shader` code should sample the reflection cube with `KesSampleEnvironment(direction, roughness)`, which applies the rotation. `KesAmbientIrradiance` applies it too.
+
 ## Occlusion culling
 
 `engine/occlusion_culler.h`, shared by both backends, runs once a frame before the draw lists. It uses Intel's [Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling) (`external/MaskedOcclusionCulling`), a CPU rasterizer that uses SSE, AVX2 or AVX-512, whichever the CPU has. The result is for the current frame, so objects don't pop in late.

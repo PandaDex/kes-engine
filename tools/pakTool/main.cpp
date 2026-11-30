@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "environment_file.h"
 #include "pak_file_system.h"
 #include "texture_format.h"
 
@@ -23,7 +24,7 @@ namespace
         std::cout << "Usage:\n";
         std::cout << "  Pack:   pak-tool <source-dir> <output.pak> [--encrypt <hex-key> | --generate-key]\n";
         std::cout << "  Unpack: pak-tool --unpack <input.pak> <output-dir> [--decrypt <hex-key>]\n";
-        std::cout << "  Strip:  pak-tool --strip-texture-sources <dir>   (removes editor-only source images from every .ktex)\n";
+        std::cout << "  Strip:  pak-tool --strip-texture-sources <dir>   (removes editor-only source images from every .ktex and .kenv)\n";
         std::cout << "\nExamples:\n";
         std::cout << "  pak-tool game/assets out/content/game_data0.pak\n";
         std::cout << "  pak-tool game/assets out/content/game_data0.pak --generate-key\n";
@@ -41,24 +42,43 @@ namespace
         uint64_t saved = 0;
         for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir))
         {
-            if (!entry.is_regular_file() || entry.path().extension() != ".ktex")
+            const bool isTexture = entry.path().extension() == ".ktex";
+            const bool isEnvironment = entry.path().extension() == ".kenv";
+            if (!entry.is_regular_file() || (!isTexture && !isEnvironment))
                 continue;
             std::vector<uint8_t> bytes;
             {
                 std::ifstream in(entry.path(), std::ios::binary);
                 bytes.assign(std::istreambuf_iterator<char>(in), {});
             }
-            TextureFileData texture;
             std::string error;
-            if (!ReadKTex(bytes.data(), bytes.size(), texture, &error))
-            {
-                std::cerr << "Invalid texture " << entry.path().string() << ": " << error << "\n";
-                return 1;
-            }
-            if (texture.version < 2 || texture.sourceData.empty())
-                continue;
             std::vector<uint8_t> out;
-            if (!WriteKTex(texture, out, &error, true))
+            bool written = false;
+            if (isTexture)
+            {
+                TextureFileData texture;
+                if (!ReadKTex(bytes.data(), bytes.size(), texture, &error))
+                {
+                    std::cerr << "Invalid texture " << entry.path().string() << ": " << error << "\n";
+                    return 1;
+                }
+                if (texture.version < 2 || texture.sourceData.empty())
+                    continue;
+                written = WriteKTex(texture, out, &error, true);
+            }
+            else
+            {
+                EnvironmentFileData environment;
+                if (!ReadKEnv(bytes.data(), bytes.size(), environment, &error))
+                {
+                    std::cerr << "Invalid environment " << entry.path().string() << ": " << error << "\n";
+                    return 1;
+                }
+                if (environment.sourceData.empty())
+                    continue;
+                written = WriteKEnv(environment, out, &error, true);
+            }
+            if (!written)
             {
                 std::cerr << "Failed to rewrite " << entry.path().string() << ": " << error << "\n";
                 return 1;

@@ -19,6 +19,7 @@ add_executable(kes_tests
     "test_lod.cpp"
     "test_lights.cpp"
     "test_decals.cpp"
+    "test_environment.cpp"
     "test_occlusion.cpp"
     "test_dec_gen.cpp"
     "test_physics_material.cpp"

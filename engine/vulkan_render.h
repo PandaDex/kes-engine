@@ -259,6 +259,8 @@ namespace kes::vk
         std::vector<render::ShadowCaster> shadowCasters; // per-frame scratch
         GPUShadowArray dummyShadows; // 1x1, bound when shadows are off
         GPUTexture environmentMap = {};
+        GPUTexture skyCube = {}; // background of a .kenv sky
+        uint64_t skyCubeKey = 0;
         GPUTexture decalAtlas[render::DecalAtlas_Count] = {}; // created with the first decal texture
         render::EnvironmentMaps environment;
         render::FrameSetup frame;

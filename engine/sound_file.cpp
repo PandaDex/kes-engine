@@ -16,8 +16,8 @@
 
 namespace
 {
-    constexpr uint32_t kKSoundMagic = 0x444E534Bu; // KSND
-    constexpr uint32_t kKSoundVersion = 2u; // 1: float PCM only
+    constexpr uint32_t kSndMagic = 0x444E534Bu; // KSND
+    constexpr uint32_t kSndVersion = 2u; // 1: float PCM only
 
     template<typename T>
     bool WriteValue(std::ofstream& file, const T& value)
@@ -57,15 +57,15 @@ bool LoadSoundFile(const char* path, SoundFileData& outSound, std::string* outEr
     const std::string resolvedPath = ResolveAssetPath(path);
     const std::string extension = Lowercase(std::filesystem::path(resolvedPath).extension().string());
 
-    if (extension == ".ksound")
-        return LoadKSoundFile(resolvedPath.c_str(), outSound, outError);
+    if (extension == ".snd")
+        return LoadSndFile(resolvedPath.c_str(), outSound, outError);
 
     if (outError)
-        *outError = "Unsupported sound format: " + extension + ". Import it to .ksound first.";
+        *outError = "Unsupported sound format: " + extension + ". Import it to .snd first.";
     return false;
 }
 
-bool LoadKSoundFile(const char* path, SoundFileData& outSound, std::string* outError)
+bool LoadSndFile(const char* path, SoundFileData& outSound, std::string* outError)
 {
     KES_ZONE_FN(ASSETS);
     KES_ZONE_TEXTF(ASSETS, "%s", path ? path : "<null>");
@@ -88,9 +88,9 @@ bool LoadKSoundFile(const char* path, SoundFileData& outSound, std::string* outE
     const uint32_t version = file.u32();
     if (!file.ok())
         return fail("Failed to read sound header");
-    if (magic != kKSoundMagic)
+    if (magic != kSndMagic)
         return fail("Invalid sound magic");
-    if (version < 1 || version > kKSoundVersion)
+    if (version < 1 || version > kSndVersion)
         return fail("Unsupported sound version");
 
     outSound.sourcePath = file.string();
@@ -214,7 +214,7 @@ bool DecodeSoundSamples(SoundFileData& sound, std::string* outError)
     return true;
 }
 
-bool SaveKSoundFile(const char* path, const SoundFileData& sound, std::string* outError)
+bool SaveSndFile(const char* path, const SoundFileData& sound, std::string* outError)
 {
     if (!path || !path[0])
     {
@@ -269,8 +269,8 @@ bool SaveKSoundFile(const char* path, const SoundFileData& sound, std::string* o
     }
 
     const uint32_t payloadCount = static_cast<uint32_t>(qoa ? source->encoded.size() : sound.samples.size());
-    if (!WriteValue(file, kKSoundMagic) ||
-        !WriteValue(file, kKSoundVersion) ||
+    if (!WriteValue(file, kSndMagic) ||
+        !WriteValue(file, kSndVersion) ||
         !WriteString(file, sound.sourcePath) ||
         !WriteValue(file, sound.sampleRate) ||
         !WriteValue(file, sound.channels) ||

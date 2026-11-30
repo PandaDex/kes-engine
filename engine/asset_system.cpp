@@ -351,6 +351,36 @@ const AnimBlendTreeData* AssetSystem::GetAnimBlendTree(AnimBlendTreeHandle handl
     return &blendTrees[(size_t)handle];
 }
 
+EnvironmentHandle AssetSystem::LoadEnvironment(const char* path)
+{
+    KES_ZONE_FN(ASSETS);
+    const std::string resolvedPath = ResolveAssetPath(path);
+    auto cached = environmentFiles.find(resolvedPath);
+    if (cached != environmentFiles.end())
+        return cached->second;
+
+    EnvironmentFileData environment;
+    std::string error;
+    if (!LoadKEnvFile(resolvedPath.c_str(), environment, &error))
+    {
+        EngineLogf("Failed to load environment %s: %s", resolvedPath.c_str(), error.c_str());
+        environmentFiles[resolvedPath] = 0;
+        return 0;
+    }
+
+    environments.push_back(std::move(environment));
+    const EnvironmentHandle handle = (EnvironmentHandle)(environments.size() - 1);
+    environmentFiles[resolvedPath] = handle;
+    return handle;
+}
+
+const EnvironmentFileData* AssetSystem::GetEnvironment(EnvironmentHandle handle) const
+{
+    if (handle == 0 || handle >= environments.size())
+        return nullptr;
+    return &environments[(size_t)handle];
+}
+
 void AssetSystem::Clear()
 {
     KES_ZONE_FN(ASSETS);
@@ -371,6 +401,8 @@ void AssetSystem::Clear()
     animationClipFiles.clear();
     animationGraphFiles.clear();
     blendTreeFiles.clear();
+    environments.clear();
+    environmentFiles.clear();
     meshes.resize(1);
     models.resize(1);
     shaders.resize(1);
@@ -379,4 +411,5 @@ void AssetSystem::Clear()
     animationClips.resize(1);
     animationGraphs.resize(1);
     blendTrees.resize(1);
+    environments.resize(1);
 }

@@ -10,7 +10,8 @@ The editor scans `Project.AssetRoot` recursively and classifies assets by extens
 | ----------- | -------------------------------------- | ---------------- |
 | `.kmodel`   | runtime model asset                    | binary           |
 | `.ktex`     | runtime texture asset                  | binary           |
-| `.ksound`   | runtime sound asset                    | binary           |
+| `.kenv`     | baked HDR sky environment              | binary           |
+| `.snd`   | runtime sound asset                    | binary           |
 | `.kanim`    | runtime animation clip                 | binary           |
 | `.ag`       | animation state graph                  | text block       |
 | `.mat`      | material graph and material settings   | text block       |
@@ -477,9 +478,22 @@ The importer picks a new texture's group from its name: `_n`, `_nrm`, `_normal` 
 
 Normal maps store X and Y only (BC5); shaders rebuild Z with `KesUnpackNormal`, which reads RGBA8 normal maps the same way. Compression is Compressonator's CMP_Core (`external/compressonator`). A Vulkan device without BC support gets the textures decoded to RGBA8 at load.
 
-## Sound Files: `.ksound`
+## Environment Files: `.kenv`
 
-`.ksound` is the runtime sound format.
+`.kenv` is an HDR sky, baked by the importer from an equirectangular `.hdr`: the middle of the image faces +Z, +X is to its right, and the top row is straight up. Reader and writer: `engine/environment_file.h`; baker and `.hdr` decoder: `engine/environment_bake.h`.
+
+It holds:
+
+- **Sky cube**, for the background: BC6H (unsigned) by default, RGBA16F with `--uncompressed-sky`. The face is the image width / 4, rounded down to a power of two and capped at 2048 (`--sky-size=N`), with a full mip chain.
+- **Reflection cube**: 128 pixels, 6 RGBA16F mips, GGX-prefiltered for roughness `mip / 5`, using filtered importance sampling (each sample reads the source mip that matches its solid angle, so a bright sun doesn't leave fireflies).
+- **SH9 irradiance** (/ pi, cosine-convolved), the same terms as the gradient sky.
+- The source `.hdr` (editor only). `pak-tool --strip-texture-sources` removes it from packaged builds, as it does for `.ktex`.
+
+Cube faces are stored +X -X +Y -Y +Z -Z, each with its mips largest first. A `.kenv` whose reflection cube doesn't match the engine's (128, 6 mips) is ignored with a log message; re-import it.
+
+## Sound Files: `.snd`
+
+`.snd` is the runtime sound format.
 
 Container info:
 
@@ -573,7 +587,8 @@ The importer currently converts common source formats into runtime formats:
 | ------------------------------------------------ | ---------------------- |
 | `.obj`, `.gltf`, `.glb`, `.fbx`                  | `.kmodel`              |
 | `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tif`, `.tiff` | `.ktex`                |
-| `.wav`, `.mp3`, `.ogg`                           | `.ksound`              |
+| `.hdr` (Radiance RGBE)                           | `.kenv`                |
+| `.wav`, `.mp3`, `.ogg`                           | `.snd`              |
 
 ## Format Stability
 

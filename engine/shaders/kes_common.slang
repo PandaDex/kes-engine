@@ -241,8 +241,24 @@ float3 KesEnvironmentBRDF(float3 f0, float roughness, float NoV)
     return f0 * ab.x + ab.y;
 }
 
+// World direction -> environment direction (the environment's rotation about +Y).
+float3 KesEnvironmentDirection(float3 d)
+{
+    float c = cos(uEnvironmentParams.w);
+    float s = sin(uEnvironmentParams.w);
+    return float3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+}
+
+// Prefiltered environment radiance along world direction `d`.
+float3 KesSampleEnvironment(float3 d, float roughness)
+{
+    float mip = roughness * (uEnvironmentParams.x - 1.0);
+    return uEnvironmentMap.SampleLevel(uLinearClampSampler, KesEnvironmentDirection(d), mip).rgb;
+}
+
 float3 KesAmbientIrradiance(float3 n)
 {
+    n = KesEnvironmentDirection(n);
     float3 result = uAmbientSH[0].rgb * 0.282095;
     result += uAmbientSH[1].rgb * (0.488603 * n.y);
     result += uAmbientSH[2].rgb * (0.488603 * n.z);
@@ -632,8 +648,7 @@ float4 KesShadeMaterial(SurfaceInput s, KesSurface m)
 
     // Image-based ambient: SH irradiance for diffuse, the prefiltered sky cube for reflections.
     float3 r = reflect(-v, n);
-    float mip = roughness * (uEnvironmentParams.x - 1.0);
-    float3 prefiltered = uEnvironmentMap.SampleLevel(uLinearClampSampler, r, mip).rgb * (occlusion * uEnvironmentParams.y);
+    float3 prefiltered = KesSampleEnvironment(r, roughness) * (occlusion * uEnvironmentParams.y);
     float4 reflection = KesScreenReflection(s.worldPosition);
     float3 specular = lerp(prefiltered, reflection.rgb, reflection.a) * KesEnvironmentBRDF(f0, roughness, NoV);
     float3 ambient = diffuseColor * KesAmbientIrradiance(n) * (occlusion * uEnvironmentParams.y) + specular;

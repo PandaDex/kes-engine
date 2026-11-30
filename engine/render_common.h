@@ -19,6 +19,7 @@
 
 class Scene;
 class AssetSystem;
+struct EnvironmentFileData;
 struct SkySettings;
 struct PostProcessSettings;
 struct SceneObject;
@@ -124,7 +125,7 @@ namespace render
         float cameraPosition[4]; // xyz
         float cameraForward[4]; // xyz (view depth for cascade selection)
         float ambientSH[9][4]; // irradiance / pi, pre-convolved (rgb)
-        float environmentParams[4]; // x = specular mip count, y = environment intensity, z = time in seconds
+        float environmentParams[4]; // x = specular mip count, y = environment intensity, z = time in seconds, w = rotation (radians about +Y)
         float lightCounts[4]; // x = directional light count
         GPULight lights[kMaxDirectionalLights];
         float fogColor[4];
@@ -178,6 +179,7 @@ namespace render
         float cameraUp[4];
         float projectionParams[4];
         float skyParams[4];
+        float environmentParams[4]; // x = 1 sample the sky cube, y = cos(rotation), z = sin(rotation), w = intensity
     };
 
     // present.slang and the bloom passes.
@@ -271,7 +273,8 @@ namespace render
     static_assert(sizeof(ExposureCBData) == 48, "ExposureCB layout");
 
     MaterialCBData BuildMaterialConstants(const MaterialData* material, uint32_t textureFlags);
-    SkyCBData BuildSkyConstants(const SkySettings& sky, const Camera& camera, float aspect);
+    // cubeSky: the sky cube of the scene's .kenv is bound.
+    SkyCBData BuildSkyConstants(const SkySettings& sky, const Camera& camera, float aspect, bool cubeSky = false);
 
     // Shadows
     struct ShadowConfig
@@ -452,8 +455,8 @@ namespace render
         }
     }
 
-    // Ambient environment (IBL) from the sky gradient, or the flat
-    // SceneState::ambient when no sky is active. Rebuilt only when its key changes.
+    // Ambient environment (IBL) from the sky's .kenv, the sky gradient, or the
+    // flat SceneState::ambient when no sky is active. Rebuilt only when its key changes.
     struct EnvironmentMaps
     {
         uint64_t key = 0;
@@ -462,11 +465,16 @@ namespace render
         // RGBA16F texels: faces[mip][face], face order +X -X +Y -Y +Z -Z, rows top to bottom.
         std::vector<uint16_t> faces[kEnvironmentMipCount][6];
         float sh[9][4] = {};
+        bool fromFile = false; // .kenv: intensity and rotation are applied in the shader
     };
-    uint64_t EnvironmentKey(const SceneState& state, const Scene& scene);
-    void BuildEnvironment(const SceneState& state, const Scene& scene, EnvironmentMaps& out);
-    // Copies the SH coefficients into the scene constants.
-    void ApplyEnvironment(const EnvironmentMaps& environment, SceneCBData& scene);
+    uint64_t EnvironmentKey(const SceneState& state, const Scene& scene, const AssetSystem& assets);
+    void BuildEnvironment(const SceneState& state, const Scene& scene, const AssetSystem& assets, EnvironmentMaps& out);
+    // Copies the SH coefficients, intensity and rotation into the scene constants.
+    void ApplyEnvironment(const EnvironmentMaps& environment, const Scene& scene, SceneCBData& cb);
+    // The active sky's .kenv, if it loaded and matches the reflection cube layout.
+    const EnvironmentFileData* ActiveEnvironmentFile(const Scene& scene, const AssetSystem& assets);
+    // Identifies the sky cube to upload; 0 = none.
+    uint64_t SkyCubeKey(const Scene& scene, const AssetSystem& assets);
 
     // Local-space bounding sphere of a vertex stream (positions as 3 floats at `stride` bytes).
     void ComputeBoundingSphere(const void* vertices, size_t count, size_t stride, Vector3& outCenter, float& outRadius);

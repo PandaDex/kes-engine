@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include "asset_system.h"
+#include "environment_file.h"
 #include "logger.h"
 #include "profiler.h"
 #include "scene.h"
@@ -236,8 +237,8 @@ namespace render
         }
         if (exponent >= 31)
             return static_cast<uint16_t>(sign | 0x7BFFu); // clamp to the largest finite half
-        const uint32_t half = sign | (static_cast<uint32_t>(exponent) << 10) | ((mantissa + 0x1000u) >> 13);
-        return static_cast<uint16_t>(half);
+        const uint32_t half = sign | ((static_cast<uint32_t>(exponent) << 10) + ((mantissa + 0x1000u) >> 13)); // + lets the rounding carry into the exponent
+        return static_cast<uint16_t>(std::min(half & 0x7FFFu, 0x7BFFu) | sign);
     }
 
     // Constants
@@ -260,7 +261,7 @@ namespace render
         return cb;
     }
 
-    SkyCBData BuildSkyConstants(const SkySettings& sky, const Camera& camera, float aspect)
+    SkyCBData BuildSkyConstants(const SkySettings& sky, const Camera& camera, float aspect, bool cubeSky)
     {
         const float tanHalfFov = std::tan(kCameraFovYRadians * 0.5f);
         const float sunAngle = sky.sunSize * kPi / 180.0f;
@@ -298,6 +299,11 @@ namespace render
         cb.skyParams[0] = sky.sunIntensity;
         cb.skyParams[1] = sky.horizonExponent;
         cb.skyParams[2] = 1.0f;
+        const float rotation = sky.environmentRotation * kPi / 180.0f;
+        cb.environmentParams[0] = cubeSky ? 1.0f : 0.0f;
+        cb.environmentParams[1] = std::cos(rotation);
+        cb.environmentParams[2] = std::sin(rotation);
+        cb.environmentParams[3] = sky.skyIntensity;
         return cb;
     }
 
@@ -1355,8 +1361,45 @@ namespace render
         }
     }
 
-    uint64_t EnvironmentKey(const SceneState& state, const Scene& scene)
+    const EnvironmentFileData* ActiveEnvironmentFile(const Scene& scene, const AssetSystem& assets)
     {
+        const SkySettings& sky = scene.GetSky();
+        if (!sky.active || sky.environment == 0)
+            return nullptr;
+        const EnvironmentFileData* file = assets.GetEnvironment(sky.environment);
+        if (!file)
+            return nullptr;
+        if (file->specularFaceSize != static_cast<uint32_t>(kEnvironmentFaceSize) || file->specularMipCount != static_cast<uint32_t>(kEnvironmentMipCount))
+        {
+            static const EnvironmentFileData* warned = nullptr;
+            if (warned != file)
+            {
+                warned = file;
+                EngineLogf("Environment %s has a %ux%u reflection cube with %u mips, expected %dx%d with %d: re-import it",
+                    file->sourcePath.c_str(), file->specularFaceSize, file->specularFaceSize, file->specularMipCount,
+                    kEnvironmentFaceSize, kEnvironmentFaceSize, kEnvironmentMipCount);
+            }
+            return nullptr;
+        }
+        return file;
+    }
+
+    uint64_t SkyCubeKey(const Scene& scene, const AssetSystem& assets)
+    {
+        if (!ActiveEnvironmentFile(scene, assets))
+            return 0;
+        uint64_t hash = 1469598103934665603ull;
+        const uint64_t generation = assets.GetGeneration();
+        const uint32_t handle = scene.GetSky().environment;
+        hash = Hash(hash, &generation, sizeof(generation));
+        hash = Hash(hash, &handle, sizeof(handle));
+        return hash | 1u;
+    }
+
+    uint64_t EnvironmentKey(const SceneState& state, const Scene& scene, const AssetSystem& assets)
+    {
+        if (const uint64_t file = SkyCubeKey(scene, assets))
+            return file ^ 0x5bd1e995ull;
         const EnvironmentSource source = MakeSource(state, scene);
         uint64_t hash = 1469598103934665603ull;
         hash = Hash(hash, &source.sky, sizeof(source.sky));
@@ -1375,13 +1418,36 @@ namespace render
         return hash | 1u; // never 0 ("not built")
     }
 
-    void BuildEnvironment(const SceneState& state, const Scene& scene, EnvironmentMaps& out)
+    void BuildEnvironment(const SceneState& state, const Scene& scene, const AssetSystem& assets, EnvironmentMaps& out)
     {
         KES_ZONE_FN(RENDER);
-        const EnvironmentSource source = MakeSource(state, scene);
-        out.key = EnvironmentKey(state, scene);
+        out.key = EnvironmentKey(state, scene, assets);
         out.faceSize = kEnvironmentFaceSize;
         out.mipCount = kEnvironmentMipCount;
+
+        if (const EnvironmentFileData* file = ActiveEnvironmentFile(scene, assets))
+        {
+            out.fromFile = true;
+            for (int mip = 0; mip < kEnvironmentMipCount; ++mip)
+            {
+                const size_t size = static_cast<size_t>(std::max(kEnvironmentFaceSize >> mip, 1));
+                for (int face = 0; face < 6; ++face)
+                {
+                    const uint16_t* src = file->specular.data() + EnvironmentSpecularOffset(*file, static_cast<uint32_t>(face), static_cast<uint32_t>(mip));
+                    out.faces[mip][face].assign(src, src + size * size * 4);
+                }
+            }
+            for (int i = 0; i < 9; ++i)
+            {
+                for (int c = 0; c < 3; ++c)
+                    out.sh[i][c] = file->sh[i][c];
+                out.sh[i][3] = 0.0f;
+            }
+            return;
+        }
+
+        out.fromFile = false;
+        const EnvironmentSource source = MakeSource(state, scene);
 
         // The source only depends on the direction's y (a gradient around the
         // vertical axis), so every mip is a function of y as well: prefilter a
@@ -1487,11 +1553,13 @@ namespace render
         }
     }
 
-    void ApplyEnvironment(const EnvironmentMaps& environment, SceneCBData& scene)
+    void ApplyEnvironment(const EnvironmentMaps& environment, const Scene& scene, SceneCBData& cb)
     {
-        std::memcpy(scene.ambientSH, environment.sh, sizeof(scene.ambientSH));
-        scene.environmentParams[0] = static_cast<float>(environment.mipCount);
-        scene.environmentParams[1] = 1.0f;
+        const SkySettings& sky = scene.GetSky();
+        std::memcpy(cb.ambientSH, environment.sh, sizeof(cb.ambientSH));
+        cb.environmentParams[0] = static_cast<float>(environment.mipCount);
+        cb.environmentParams[1] = environment.fromFile ? std::max(sky.ambientIntensity, 0.0f) : 1.0f;
+        cb.environmentParams[3] = environment.fromFile ? sky.environmentRotation * kPi / 180.0f : 0.0f;
     }
 
     // Mips

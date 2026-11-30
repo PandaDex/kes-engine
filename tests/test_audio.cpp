@@ -23,8 +23,8 @@ namespace
         tone.frameCount = 12000;
         for (uint32_t frame = 0; frame < tone.frameCount; ++frame)
             tone.samples.push_back(0.5f * std::sin(static_cast<float>(frame) * 0.0576f));
-        const std::string path = dir.File("tone.ksound");
-        REQUIRE(SaveKSoundFile(path.c_str(), tone));
+        const std::string path = dir.File("tone.snd");
+        REQUIRE(SaveSndFile(path.c_str(), tone));
         return path;
     }
 
@@ -87,10 +87,9 @@ TEST_CASE("audio: a 2D sound reaches both channels")
     kestest::TempDir dir;
     const std::string tone = WriteTone(dir);
     const ChannelEnergy energy = Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         CHECK(audio.Play2D(tone.c_str()) != 0);
-        SDL_Delay(500);
-    });
+        SDL_Delay(500); });
     CHECK(energy.left > 1.0);
     CHECK_NEAR(energy.left / energy.right, 1.0, 0.01);
 }
@@ -102,10 +101,9 @@ TEST_CASE("audio: a sound to the right plays in the right channel")
     const auto play = [&](const Vector3& position)
     {
         return Capture(dir, [&](AudioSystem& audio)
-        {
+            {
             CHECK(audio.Play3D(position, 0.05f, tone.c_str()) != 0);
-            SDL_Delay(500);
-        });
+            SDL_Delay(500); });
     };
 
     const ChannelEnergy right = play({ 4.0f, 0.0f, 0.0f });
@@ -128,15 +126,14 @@ TEST_CASE("audio: Steam Audio spatializes 3D sounds through the mixer")
     const auto play = [&](const Vector3& position)
     {
         return Capture(dir, [&](AudioSystem& audio)
-        {
+            {
             REQUIRE(audio.IsSpatialAudioActive());
             CHECK(audio.Play3D(position, 0.05f, tone.c_str()) != 0);
             for (int frame = 0; frame < 25; ++frame)
             {
                 audio.Update(0.02f);
                 SDL_Delay(20);
-            }
-        }, &spatial);
+            } }, &spatial);
     };
 
     const ChannelEnergy right = play({ 4.0f, 0.0f, 0.0f });
@@ -153,48 +150,45 @@ TEST_CASE("audio: pausing holds game sounds but not UI sounds")
     const std::string tone = WriteTone(dir);
 
     const ChannelEnergy held = Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         audio.SetPaused(true);
         CHECK(audio.Play2D(tone.c_str()) != 0);
-        SDL_Delay(400);
-    });
+        SDL_Delay(400); });
     CHECK(held.left < 0.001);
 
     const ChannelEnergy ui = Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         audio.SetPaused(true);
         CHECK(audio.PlayUi(tone.c_str()) != 0);
-        SDL_Delay(500);
-    });
+        SDL_Delay(500); });
     CHECK(ui.left > 1.0);
 
     const ChannelEnergy resumed = Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         audio.SetPaused(true);
         CHECK(audio.Play2D(tone.c_str()) != 0);
         SDL_Delay(100);
         audio.SetPaused(false);
-        SDL_Delay(500);
-    });
+        SDL_Delay(500); });
     CHECK(resumed.left > 1.0);
 }
 
 TEST_CASE("audio: a sound to the right pans right")
 {
-    AudioListener listener;   // at the origin, facing +Z
+    AudioListener listener; // at the origin, facing +Z
     CHECK_NEAR(ComputeStereoPan(listener, { 5.0f, 0.0f, 0.0f }), 1.0, 1e-5);
     CHECK_NEAR(ComputeStereoPan(listener, { -5.0f, 0.0f, 0.0f }), -1.0, 1e-5);
     CHECK_NEAR(ComputeStereoPan(listener, { 0.0f, 0.0f, 5.0f }), 0.0, 1e-5);
     CHECK_NEAR(ComputeStereoPan(listener, listener.position), 0.0, 1e-5);
 
-    listener.forward = { 1.0f, 0.0f, 0.0f };   // turned right: +Z is now on the left
+    listener.forward = { 1.0f, 0.0f, 0.0f }; // turned right: +Z is now on the left
     CHECK_NEAR(ComputeStereoPan(listener, { 0.0f, 0.0f, 5.0f }), -1.0, 1e-5);
 }
 
 TEST_CASE("audio: the sample position keeps advancing on long clips")
 {
     AudioVoice voice;
-    voice.samplePosition = 16777216.0;   // 2^24 frames, under 6 minutes at 48 kHz
+    voice.samplePosition = 16777216.0; // 2^24 frames, under 6 minutes at 48 kHz
     voice.samplePosition += 1.0f;
     CHECK(voice.samplePosition == 16777217.0);
 }
@@ -220,23 +214,23 @@ namespace
         SoundFileData tone = MakeTone(frames, 2, sampleRate);
         tone.encoding = SoundEncoding::Qoa;
         const std::string path = dir.File(name);
-        REQUIRE(SaveKSoundFile(path.c_str(), tone));
+        REQUIRE(SaveSndFile(path.c_str(), tone));
         return path;
     }
 }
 
-TEST_CASE("ksound: QOA round trip stays close to the source")
+TEST_CASE("snd: QOA round trip stays close to the source")
 {
     kestest::TempDir dir;
-    const SoundFileData source = MakeTone(12345, 2);   // not a multiple of the QOA frame length
+    const SoundFileData source = MakeTone(12345, 2); // not a multiple of the QOA frame length
     SoundFileData encoded = source;
     encoded.encoding = SoundEncoding::Qoa;
-    const std::string path = dir.File("tone.ksound");
-    REQUIRE(SaveKSoundFile(path.c_str(), encoded));
+    const std::string path = dir.File("tone.snd");
+    REQUIRE(SaveSndFile(path.c_str(), encoded));
 
     SoundFileData loaded;
     std::string error;
-    REQUIRE(LoadKSoundFile(path.c_str(), loaded, &error));
+    REQUIRE(LoadSndFile(path.c_str(), loaded, &error));
     CHECK(loaded.encoding == SoundEncoding::Qoa);
     CHECK(loaded.frameCount == source.frameCount);
     CHECK(loaded.encoded.size() < source.samples.size() * sizeof(float) / 8);
@@ -251,7 +245,7 @@ TEST_CASE("ksound: QOA round trip stays close to the source")
         const double difference = loaded.samples[i] - source.samples[i];
         noise += difference * difference;
     }
-    CHECK(10.0 * std::log10(signal / noise) > 30.0);   // dB SNR
+    CHECK(10.0 * std::log10(signal / noise) > 30.0); // dB SNR
 }
 
 TEST_CASE("audio: distance gain reaches exactly zero far away")
@@ -270,12 +264,11 @@ TEST_CASE("audio: bus and master volumes scale the output")
     const auto play = [&](float master, float effects)
     {
         return Capture(dir, [&](AudioSystem& audio)
-        {
+            {
             audio.SetMasterVolume(master);
             audio.SetBusVolume(AudioBus::Effects, effects);
             CHECK(audio.Play2D(tone.c_str()) != 0);
-            SDL_Delay(500);
-        });
+            SDL_Delay(500); });
     };
     const ChannelEnergy full = play(1.0f, 1.0f);
     const ChannelEnergy half = play(0.5f, 1.0f);
@@ -288,12 +281,12 @@ TEST_CASE("audio: bus and master volumes scale the output")
 TEST_CASE("audio: QOA music streams and crossfades")
 {
     kestest::TempDir dir;
-    const std::string first = WriteQoaTone(dir, "music_a.ksound", 48000 * 10);
-    const std::string second = WriteQoaTone(dir, "music_b.ksound", 44100 * 10, 44100);   // resampled while playing
+    const std::string first = WriteQoaTone(dir, "music_a.snd", 48000 * 10);
+    const std::string second = WriteQoaTone(dir, "music_b.snd", 44100 * 10, 44100); // resampled while playing
     bool stillPlaying = false;
     bool replaced = false;
     const ChannelEnergy energy = Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         const AudioVoiceId a = audio.PlayMusic(first.c_str(), 1.0f, true, 0.0f);
         CHECK(a != 0);
         SDL_Delay(300);
@@ -302,8 +295,7 @@ TEST_CASE("audio: QOA music streams and crossfades")
         CHECK(audio.GetMusicVoice() == b);
         SDL_Delay(400);
         replaced = !audio.IsVoicePlaying(a);
-        stillPlaying = audio.IsVoicePlaying(b);
-    });
+        stillPlaying = audio.IsVoicePlaying(b); });
     CHECK(energy.left > 1.0);
     CHECK(energy.right > 1.0);
     CHECK(replaced);
@@ -315,7 +307,7 @@ TEST_CASE("audio: a full voice list gives way to louder sounds only")
     kestest::TempDir dir;
     const std::string tone = WriteTone(dir);
     Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         // Distant, so quiet; the mixer has to see them once to know.
         for (size_t i = 0; i < AudioSystem::kMaxVoices; ++i)
             REQUIRE(audio.Play3D({ 40.0f, 0.0f, 0.0f }, 0.05f, tone.c_str(), 0.2f) != 0);
@@ -323,16 +315,15 @@ TEST_CASE("audio: a full voice list gives way to louder sounds only")
         CHECK(audio.GetVoiceCount() == AudioSystem::kMaxVoices);
         CHECK(audio.Play3D({ 400.0f, 0.0f, 0.0f }, 1.0f, tone.c_str()) == 0);   // silent: rejected
         CHECK(audio.Play2D(tone.c_str()) != 0);                                 // loud: replaces one
-        CHECK(audio.GetVoiceCount() == AudioSystem::kMaxVoices);
-    });
+        CHECK(audio.GetVoiceCount() == AudioSystem::kMaxVoices); });
 }
 
 TEST_CASE("audio: a voice stopped with a fade ends after it")
 {
     kestest::TempDir dir;
-    const std::string tone = WriteQoaTone(dir, "long.ksound", 48000 * 10);
+    const std::string tone = WriteQoaTone(dir, "long.snd", 48000 * 10);
     Capture(dir, [&](AudioSystem& audio)
-    {
+        {
         const AudioVoiceId id = audio.Play2D(tone.c_str(), 1.0f, 1.0f, true);
         REQUIRE(id != 0);
         SDL_Delay(100);
@@ -340,6 +331,5 @@ TEST_CASE("audio: a voice stopped with a fade ends after it")
         SDL_Delay(60);
         CHECK(audio.IsVoicePlaying(id));
         SDL_Delay(400);
-        CHECK(!audio.IsVoicePlaying(id));
-    });
+        CHECK(!audio.IsVoicePlaying(id)); });
 }

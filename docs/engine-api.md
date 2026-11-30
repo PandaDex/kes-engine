@@ -526,7 +526,7 @@ This is a runtime scene representation, not a full authored scene graph editor A
 
 ## `AudioSystem`
 
-`AudioSystem` plays `.ksound` clips on volume buses, with positional sound and streamed music.
+`AudioSystem` plays `.snd` clips on volume buses, with positional sound and streamed music.
 
 Important functions:
 

@@ -4,24 +4,24 @@
 #include "map_script.h"
 #include "audio_system.h"
 
-K_ENTITY(Point, Bases="Targetname, Kill", Color="255 150 0", Size="-6 -6 -6, 6 6 6", Description="Plays a sound.")
+K_ENTITY(Point, Bases = "Targetname, Kill", Color = "255 150 0", Size = "-6 -6 -6, 6 6 6", Description = "Plays a sound.")
 class AudioSourceEntity : public Entity
     , public IMapScriptable
 {
-    K_KEY(Sound, sound, Label="Sound", Help="Sound asset (.ksound)")
-    K_KEY(Volume, float, Label="Volume", Default=1)
-    K_KEY(Pitch, float, Label="Pitch", Default=1)
-    K_KEY(Attenuation, float, Label="Attenuation", Default=1)
-    K_KEY(Loop, boolean, Label="Loop", Default=0, Help="Looping sounds start with the map.")
-    K_KEY(AutoPlay, boolean, Label="Auto Play", Default=0, Help="Start with the map.")
-    K_KEY(Spatial, boolean, Label="3D", Default=1)
-    K_KEY(Occlusion, boolean, Label="Occlusion", Default=1, Help="Muffled by geometry between the sound and the listener.")
-    K_KEY(Reflections, boolean, Label="Reflections", Default=1, Help="Echoes and reverb from the surrounding geometry.")
-    K_KEY(Bus, choices, Label="Bus", Default="Effects", Help="Mixer bus the sound plays on.",
-          Choices={ "Effects" : "Effects", "Music" : "Music", "Ambient" : "Ambient", "Voice" : "Voice", "Ui" : "UI" })
-    K_INPUT(Play, Help="Start the sound (restarts it if playing).")
-    K_INPUT(Stop, Help="Stop the sound.")
-    K_INPUT(Toggle, Help="Play if stopped, stop if playing.")
+    K_KEY(Sound, sound, Label = "Sound", Help = "Sound asset (.snd)")
+    K_KEY(Volume, float, Label = "Volume", Default = 1)
+    K_KEY(Pitch, float, Label = "Pitch", Default = 1)
+    K_KEY(Attenuation, float, Label = "Attenuation", Default = 1)
+    K_KEY(Loop, boolean, Label = "Loop", Default = 0, Help = "Looping sounds start with the map.")
+    K_KEY(AutoPlay, boolean, Label = "Auto Play", Default = 0, Help = "Start with the map.")
+    K_KEY(Spatial, boolean, Label = "3D", Default = 1)
+    K_KEY(Occlusion, boolean, Label = "Occlusion", Default = 1, Help = "Muffled by geometry between the sound and the listener.")
+    K_KEY(Reflections, boolean, Label = "Reflections", Default = 1, Help = "Echoes and reverb from the surrounding geometry.")
+    K_KEY(Bus, choices, Label = "Bus", Default = "Effects", Help = "Mixer bus the sound plays on.",
+        Choices = { "Effects" : "Effects", "Music" : "Music", "Ambient" : "Ambient", "Voice" : "Voice", "Ui" : "UI" })
+    K_INPUT(Play, Help = "Start the sound (restarts it if playing).")
+    K_INPUT(Stop, Help = "Stop the sound.")
+    K_INPUT(Toggle, Help = "Play if stopped, stop if playing.")
 
 public:
     AudioSourceEntity(const char* soundFile = nullptr, bool spatial = true);

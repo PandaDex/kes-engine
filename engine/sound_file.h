@@ -32,9 +32,9 @@ inline constexpr uint32_t QoaFrameBytes(uint32_t channels)
 
 // Qoa files stay encoded; DecodeSoundSamples turns them into float samples.
 bool LoadSoundFile(const char* path, SoundFileData& outSound, std::string* outError = nullptr);
-bool LoadKSoundFile(const char* path, SoundFileData& outSound, std::string* outError = nullptr);
+bool LoadSndFile(const char* path, SoundFileData& outSound, std::string* outError = nullptr);
 // Writes `encoding`. Qoa is encoded from `samples` when `encoded` is empty.
-bool SaveKSoundFile(const char* path, const SoundFileData& sound, std::string* outError = nullptr);
+bool SaveSndFile(const char* path, const SoundFileData& sound, std::string* outError = nullptr);
 
 bool EncodeSoundQoa(SoundFileData& sound, std::string* outError = nullptr);
 bool DecodeSoundSamples(SoundFileData& sound, std::string* outError = nullptr);

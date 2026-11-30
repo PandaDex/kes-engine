@@ -1591,6 +1591,42 @@ namespace kes::d3d11
         return flags;
     }
 
+    static void UploadSkyCube(Renderer& r, const EnvironmentFileData& env)
+    {
+        DestroyGPUTexture(r.skyCube);
+        const bool bc = env.skyFormat == EnvironmentSkyFormat::BC6H;
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = env.skyFaceSize;
+        desc.Height = env.skyFaceSize;
+        desc.MipLevels = env.skyMipCount;
+        desc.ArraySize = 6;
+        desc.Format = bc ? DXGI_FORMAT_BC6H_UF16 : DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+
+        std::vector<D3D11_SUBRESOURCE_DATA> init(static_cast<size_t>(6 * env.skyMipCount));
+        for (uint32_t face = 0; face < 6; ++face)
+        {
+            for (uint32_t mip = 0; mip < env.skyMipCount; ++mip)
+            {
+                const uint32_t size = std::max(env.skyFaceSize >> mip, 1u);
+                D3D11_SUBRESOURCE_DATA& data = init[static_cast<size_t>(face * env.skyMipCount + mip)];
+                data.pSysMem = env.sky.data() + EnvironmentSkyOffset(env, face, mip);
+                data.SysMemPitch = bc ? ((size + 3u) / 4u) * 16u : size * 8u;
+            }
+        }
+        HRESULT hr = r.device->CreateTexture2D(&desc, init.data(), &r.skyCube.texture);
+        if (SUCCEEDED(hr))
+            hr = r.device->CreateShaderResourceView(r.skyCube.texture, nullptr, &r.skyCube.srv);
+        if (FAILED(hr))
+        {
+            EngineLogf("Create sky cube failed: 0x%08X", static_cast<unsigned>(hr));
+            DestroyGPUTexture(r.skyCube);
+        }
+    }
+
     static bool UploadEnvironment(Renderer& r)
     {
         DestroyGPUTexture(r.environmentMap);
@@ -2103,8 +2139,12 @@ namespace kes::d3d11
             return;
 
         const float aspect = static_cast<float>(r.renderWidth) / static_cast<float>(r.renderHeight);
-        const render::SkyCBData skyCB = render::BuildSkyConstants(sceneObj.GetSky(), camera, aspect);
+        const bool cubeSky = r.skyCube.srv != nullptr;
+        const render::SkyCBData skyCB = render::BuildSkyConstants(sceneObj.GetSky(), camera, aspect, cubeSky);
         r.context->UpdateSubresource(r.skyCB, 0, nullptr, &skyCB, 0, 0);
+        ID3D11ShaderResourceView* skyMap = cubeSky ? r.skyCube.srv : r.environmentMap.srv;
+        r.context->PSSetShaderResources(0, 1, &skyMap);
+        r.context->PSSetSamplers(0, 1, &r.linearClampSampler);
 
         const float blendFactor[4] = { 0, 0, 0, 0 };
         BindFullscreenTriangle(r);
@@ -2575,19 +2615,28 @@ namespace kes::d3d11
         const float aspect = static_cast<float>(r.renderWidth) / static_cast<float>(r.renderHeight);
 
         // Ambient environment, rebuilt when the sky (or flat ambient) changes.
-        const uint64_t environmentKey = render::EnvironmentKey(scene, sceneObj);
+        const uint64_t environmentKey = render::EnvironmentKey(scene, sceneObj, assets);
         if (environmentKey != r.environment.key || !r.environmentMap.srv)
         {
             KES_ZONE(RENDER, "Build environment");
-            render::BuildEnvironment(scene, sceneObj, r.environment);
+            render::BuildEnvironment(scene, sceneObj, assets, r.environment);
             UploadEnvironment(r);
+        }
+        const uint64_t skyCubeKey = render::SkyCubeKey(sceneObj, assets);
+        if (skyCubeKey != r.skyCubeKey)
+        {
+            KES_ZONE(RENDER, "Upload sky cube");
+            r.skyCubeKey = skyCubeKey;
+            DestroyGPUTexture(r.skyCube);
+            if (const EnvironmentFileData* file = render::ActiveEnvironmentFile(sceneObj, assets))
+                UploadSkyCube(r, *file);
         }
 
         render::BuildFrameSetup(r.frame, scene, camera, sceneObj, aspect, r.options);
         r.frame.decalAtlas.blockCompressed = true;
         render::UpdateDecals(r.frame, assets);
         UploadDecalTiles(r);
-        render::ApplyEnvironment(r.environment, r.frame.scene);
+        render::ApplyEnvironment(r.environment, sceneObj, r.frame.scene);
         // Reflections need a history first, so the prepass and the copy run before they show.
         const bool reflectionsWanted = r.ssrRTV && render::WantsScreenReflections(sceneObj.GetPostProcess(), r.options);
         if (!reflectionsWanted)
@@ -3078,6 +3127,8 @@ namespace kes::d3d11
         DestroyGPUTexture(r.whiteTexture);
         DestroyGPUTexture(r.environmentMap);
         r.environment.key = 0;
+        DestroyGPUTexture(r.skyCube);
+        r.skyCubeKey = 0;
         DestroyShadowArray(r.cascadeShadows);
         DestroyShadowArray(r.localShadows);
         DestroyRendererAssetCaches(r);

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "file_paths.h"
+#include "environment_import_api.h"
 #include "model_import_api.h"
 #include "sound_import_api.h"
 #include "texture_import_api.h"
@@ -16,6 +17,7 @@ namespace
         None,
         Model,
         Texture,
+        Environment,
         Sound
     };
 
@@ -25,6 +27,8 @@ namespace
             return ImportKind::Model;
         if (CanImportTextureSource(path))
             return ImportKind::Texture;
+        if (CanImportEnvironmentSource(path))
+            return ImportKind::Environment;
         if (CanImportSoundSource(path))
             return ImportKind::Sound;
         return ImportKind::None;
@@ -34,10 +38,11 @@ namespace
     {
         switch (kind)
         {
-        case ImportKind::Model: return ".kmodel";
-        case ImportKind::Texture: return ".ktex";
-        case ImportKind::Sound: return ".ksound";
-        default: return "";
+        case ImportKind::Model:       return ".kmodel";
+        case ImportKind::Texture:     return ".ktex";
+        case ImportKind::Environment: return ".kenv";
+        case ImportKind::Sound:       return ".snd";
+        default:                      return "";
         }
     }
 }
@@ -59,6 +64,8 @@ int main(int argc, char* argv[])
     modelOptions.mesh = !takeFlag("--no-mesh");
     modelOptions.animations = !takeFlag("--no-anims");
     TextureImportOptions textureOptions;
+    EnvironmentBakeOptions environmentOptions;
+    environmentOptions.compressSky = !takeFlag("--uncompressed-sky");
     for (auto it = args.begin(); it != args.end();)
     {
         if (it->rfind("--lods=", 0) == 0)
@@ -69,6 +76,8 @@ int main(int argc, char* argv[])
             textureOptions.group = it->substr(8);
         else if (it->rfind("--texture-groups=", 0) == 0)
             textureOptions.groupsPath = it->substr(17);
+        else if (it->rfind("--sky-size=", 0) == 0)
+            environmentOptions.maxSkyFaceSize = static_cast<uint32_t>(std::clamp(std::atoi(it->c_str() + 11), 16, 8192));
         else
         {
             ++it;
@@ -79,13 +88,16 @@ int main(int argc, char* argv[])
     if (args.size() < 1 || args.size() > 2)
     {
         std::cout << "Usage: model-importer [-assetpath <content-root>] [--pcm] [--no-mesh] [--no-anims] [--lods=N] [--anim-dir=<dir>]\n"
-                     "                      [--group=<texture group>] [--texture-groups=<TextureGroups.ini>] <input> [output]\n"
+                     "                      [--group=<texture group>] [--texture-groups=<TextureGroups.ini>]\n"
+                     "                      [--sky-size=N] [--uncompressed-sky] <input> [output]\n"
                      "  --no-mesh   write only the .kanim clips; if <output> exists they are matched to its nodes by name\n"
                      "  --no-anims  write only the .kmodel\n"
                      "  --anim-dir  folder for the .kanim clips (default: next to the .kmodel)\n"
                      "  --lods=N    generate N LODs (0 removes them); a re-import without it keeps the existing setting\n"
                      "  --group     texture group; without it a re-import keeps the texture's settings and a new\n"
-                     "              texture's group comes from its name (_n -> WorldNormalMap, _orm -> WorldMasks, ...)\n";
+                     "              texture's group comes from its name (_n -> WorldNormalMap, _orm -> WorldMasks, ...)\n"
+                     "  --sky-size  largest sky cube face of a .hdr environment (default 2048)\n"
+                     "  --uncompressed-sky  store the sky as RGBA16F instead of BC6H\n";
         return 1;
     }
 
@@ -113,8 +125,11 @@ int main(int argc, char* argv[])
     case ImportKind::Texture:
         imported = ImportTextureToKTex(inputPath, outputPath.string(), error, textureOptions);
         break;
+    case ImportKind::Environment:
+        imported = ImportEnvironmentToKEnv(inputPath, outputPath.string(), error, environmentOptions);
+        break;
     case ImportKind::Sound:
-        imported = ImportSoundToKSound(inputPath, outputPath.string(), error, !soundPcm);
+        imported = ImportSoundToSnd(inputPath, outputPath.string(), error, !soundPcm);
         break;
     default:
         break;

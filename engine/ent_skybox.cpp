@@ -1,10 +1,12 @@
 #include "ent_skybox.h"
+#include "asset_system.h"
 #include "entity_property_utils.h"
 #include "game_context.h"
 #include <algorithm>
 
 void SkyboxEntity::Start()
 {
+    SetEnvironmentPath(environmentPath);
     SyncSkyFromEntity();
     PushSkyToScene();
 }
@@ -70,6 +72,24 @@ bool SkyboxEntity::ApplyProperty(const std::string& name, const std::string& val
         return true;
     }
 
+    if (name == "Environment")
+    {
+        SetEnvironmentPath(value);
+        return true;
+    }
+
+    if (name == "EnvironmentRotation")
+    {
+        skyData.environmentRotation = entityprops::ParseFloat(value, skyData.environmentRotation);
+        return true;
+    }
+
+    if (name == "SkyIntensity")
+    {
+        skyData.skyIntensity = std::max(entityprops::ParseFloat(value, skyData.skyIntensity), 0.0f);
+        return true;
+    }
+
     if (name == "AmbientIntensity")
     {
         skyData.ambientIntensity = std::max(entityprops::ParseFloat(value, skyData.ambientIntensity), 0.0f);
@@ -125,6 +145,14 @@ void SkyboxEntity::SetHorizonExponent(float exponent)
 void SkyboxEntity::SetActive(bool active)
 {
     skyData.active = active;
+}
+
+void SkyboxEntity::SetEnvironmentPath(const std::string& path)
+{
+    environmentPath = path;
+    skyData.environment = 0;
+    if (game && game->assets && !environmentPath.empty())
+        skyData.environment = game->assets->LoadEnvironment(environmentPath.c_str());
 }
 
 void SkyboxEntity::SyncSkyFromEntity()

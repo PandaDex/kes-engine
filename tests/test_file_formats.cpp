@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <sstream>
 #include "animation_clip.h"
+#include "environment_file.h"
 #include "kmodel.h"
 #include "physics_material.h"
 #include "sound_file.h"
@@ -117,7 +118,7 @@ namespace
     bool LoadSound(const std::string& path)
     {
         SoundFileData sound;
-        return LoadKSoundFile(path.c_str(), sound);
+        return LoadSndFile(path.c_str(), sound);
     }
 
     bool LoadTexture(const std::string& path)
@@ -145,15 +146,20 @@ TEST_CASE("assets: everything shipped passes the loaders' validation")
                 KModelData model;
                 ok = LoadKModelFile(path.c_str(), model, &error);
             }
-            else if (extension == ".ksound")
+            else if (extension == ".snd")
             {
                 SoundFileData sound;
-                ok = LoadKSoundFile(path.c_str(), sound, &error);
+                ok = LoadSndFile(path.c_str(), sound, &error);
             }
             else if (extension == ".ktex")
             {
                 TextureFileData texture;
                 ok = LoadKTexFile(path.c_str(), texture, &error);
+            }
+            else if (extension == ".kenv")
+            {
+                EnvironmentFileData environment;
+                ok = LoadKEnvFile(path.c_str(), environment, &error);
             }
             else if (extension == ".physmat")
             {
@@ -206,7 +212,7 @@ TEST_CASE("kmodel: broken references are rejected")
     CHECK(rejects(model));
 
     model = MakeModel();
-    model.nodes[0].parentIndex = 0;   // a cycle used to hang mesh building
+    model.nodes[0].parentIndex = 0; // a cycle used to hang mesh building
     CHECK(rejects(model));
 
     model = MakeModel();
@@ -224,7 +230,7 @@ TEST_CASE("kmodel: a huge element count fails instead of allocating")
 
     std::vector<uint8_t> bytes = kestest::ReadBytes(path);
     const uint32_t huge = 0xFFFFFFFFu;
-    std::memcpy(bytes.data() + 12, &huge, sizeof(huge));   // magic, version, source path length, material count
+    std::memcpy(bytes.data() + 12, &huge, sizeof(huge)); // magic, version, source path length, material count
     kestest::WriteBytes(path, bytes);
     CHECK(!LoadModel(path));
 }
@@ -403,7 +409,11 @@ TEST_CASE("kmodel: primitives become mesh sections with their material slots")
 
     MeshData mesh;
     REQUIRE(BuildMeshDataFromKModel(model, mesh));
-    struct Expected { uint32_t first, count; int32_t slot; };
+    struct Expected
+    {
+        uint32_t first, count;
+        int32_t slot;
+    };
     const Expected expected[] = { { 0, 6, 0 }, { 6, 3, -1 }, { 9, 3, 1 }, { 12, 3, -1 } };
     REQUIRE(mesh.sections.size() == 4);
     for (size_t i = 0; i < 4; ++i)
@@ -465,15 +475,15 @@ TEST_CASE("kmodel: rejects truncated and foreign files")
     CheckRejectsCorruption(dir, path, LoadModel);
 }
 
-TEST_CASE("ksound: round trip keeps the samples")
+TEST_CASE("snd: round trip keeps the samples")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("tone.ksound");
+    const std::string path = dir.File("tone.snd");
     const SoundFileData sound = MakeSound();
-    REQUIRE(SaveKSoundFile(path.c_str(), sound));
+    REQUIRE(SaveSndFile(path.c_str(), sound));
 
     SoundFileData loaded;
-    REQUIRE(LoadKSoundFile(path.c_str(), loaded));
+    REQUIRE(LoadSndFile(path.c_str(), loaded));
     CHECK(loaded.sourcePath == sound.sourcePath);
     CHECK(loaded.sampleRate == sound.sampleRate);
     CHECK(loaded.channels == sound.channels);
@@ -481,11 +491,11 @@ TEST_CASE("ksound: round trip keeps the samples")
     CHECK(loaded.samples == sound.samples);
 }
 
-TEST_CASE("ksound: rejects truncated and foreign files")
+TEST_CASE("snd: rejects truncated and foreign files")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("tone.ksound");
-    REQUIRE(SaveKSoundFile(path.c_str(), MakeSound()));
+    const std::string path = dir.File("tone.snd");
+    REQUIRE(SaveSndFile(path.c_str(), MakeSound()));
     CheckRejectsCorruption(dir, path, LoadSound);
 }
 

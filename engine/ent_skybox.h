@@ -3,9 +3,12 @@
 #include "scene.h"
 
 K_ENTITY(Point, Bases="Targetname, Angles", Color="120 180 255", Size="-10 -10 -10, 10 10 10",
-         Description="Procedural gradient sky. Angles set the sun direction.")
+         Description="Gradient sky, or an HDR environment (.kenv). Angles set the sun direction.")
 class SkyboxEntity : public Entity
 {
+    K_KEY(Environment, environment, Label="Environment", Help="HDR sky (.kenv, imported from .hdr). Replaces the gradient and lights the scene.")
+    K_KEY(EnvironmentRotation, float, Label="Environment Rotation", Default=0, Help="Degrees about the vertical axis.")
+    K_KEY(SkyIntensity, float, Label="Sky Intensity", Default=1, Help="Brightness of the environment as seen in the background.")
     K_KEY(TopColor, vector, Label="Top Color", Default="0.09 0.16 0.29")
     K_KEY(HorizonColor, vector, Label="Horizon Color", Default="0.52 0.62 0.78")
     K_KEY(BottomColor, vector, Label="Bottom Color", Default="0.03 0.03 0.05")
@@ -32,6 +35,7 @@ public:
     void SetSunIntensity(float intensity);
     void SetHorizonExponent(float exponent);
     void SetActive(bool active);
+    void SetEnvironmentPath(const std::string& path);
 
     SkySettings& GetData() { return skyData; }
     const SkySettings& GetData() const { return skyData; }
@@ -42,4 +46,5 @@ private:
     void OnDestroy() override;
 
     SkySettings skyData = {};
+    std::string environmentPath;
 };

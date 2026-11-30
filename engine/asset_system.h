@@ -13,6 +13,7 @@
 #include "animation_clip.h"
 #include "animation_graph.h"
 #include "anim_blend_tree.h"
+#include "environment_file.h"
 
 class AssetSystem
 {
@@ -33,6 +34,7 @@ public:
     AnimationClipHandle LoadAnimationClip(const char* path);
     AnimationGraphHandle LoadAnimationGraph(const char* path);
     AnimBlendTreeHandle LoadAnimBlendTree(const char* path);
+    EnvironmentHandle LoadEnvironment(const char* path);
 
     const MeshData* GetMesh(MeshHandle handle) const;
     const KModelData* GetModel(ModelHandle handle) const;
@@ -44,6 +46,7 @@ public:
     const AnimationClipData* GetAnimationClip(AnimationClipHandle handle) const;
     const AnimationGraphData* GetAnimationGraph(AnimationGraphHandle handle) const;
     const AnimBlendTreeData* GetAnimBlendTree(AnimBlendTreeHandle handle) const;
+    const EnvironmentFileData* GetEnvironment(EnvironmentHandle handle) const;
     uint64_t GetGeneration() const { return generation; }
     // Handles run from 1 to Get*Count() - 1.
     size_t GetMeshCount() const { return meshes.size(); }
@@ -66,6 +69,7 @@ private:
     std::deque<AnimationClipData> animationClips;
     std::deque<AnimationGraphData> animationGraphs;
     std::vector<AnimBlendTreeData> blendTrees;
+    std::deque<EnvironmentFileData> environments;
     std::unordered_map<std::string, MeshHandle> meshFiles;
     std::unordered_map<std::string, ModelHandle> modelFiles;
     std::unordered_map<std::string, ShaderHandle> shaderFiles;
@@ -74,5 +78,6 @@ private:
     std::unordered_map<std::string, AnimationClipHandle> animationClipFiles;
     std::unordered_map<std::string, AnimationGraphHandle> animationGraphFiles;
     std::unordered_map<std::string, AnimBlendTreeHandle> blendTreeFiles;
+    std::unordered_map<std::string, EnvironmentHandle> environmentFiles;
     uint64_t generation = 0;
 };
