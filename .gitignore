@@ -69,6 +69,7 @@ external/slang
 external/FBX2glTF
 external/external.zip
 external/tracy-bin
+external/steamaudio/lib
 external/.external_installed
 TODO.txt
 
