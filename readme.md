@@ -1,4 +1,5 @@
 # KES Engine
+Readme is outdated. Updated version soon
 
 [![CI](https://github.com/PandaDex/kes-engine/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PandaDex/kes-engine/actions/workflows/ci.yml) <br/>
 `⚠️ This engine isn't ready for any use. Very early work in progress. Things can and will be broken!` <br/>
