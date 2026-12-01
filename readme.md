@@ -1,87 +1,99 @@
 # KES Engine
-Readme is outdated. Updated version soon
 
 [![CI](https://github.com/PandaDex/kes-engine/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PandaDex/kes-engine/actions/workflows/ci.yml) <br/>
-`⚠️ This engine isn't ready for any use. Very early work in progress. Things can and will be broken!` <br/>
-Lightweight game engine with modern forward rendering (per-pixel PBR, HDR with MSAA, cascaded and local shadow maps, image-based ambient light from the sky) built with modern C++ 20, SDL3 and Vulkan or DirectX 11 (selectable on Windows). Shaders are written once in Slang and compiled at build time for every renderer.
+`⚠️ The engine is slowly entering the beta stage. API will be more stable without often breaking changes, but things still can be broken. Use with caution; production use not recommended.` <br/>
+Lightweight modern game engine built with C++ 20, SDL3 and Vulkan or DirectX 11. Runs on Windows (including support for GDK  PC) and Linux.
 <br />
-Documentation is located in `docs` directory.
+Documentation is located in the `docs` directory, start with `docs/README.md`.
 
-### Implemented in any way:
+### Features
 
-- Lighting (per-pixel PBR, clustered point/spot lights (up to 4096), shadows, sky ambient; see `docs/rendering.md`)
-- Audio System
-- Entity System
-- Material System
-- Input Handling
-- Window Handling
-- Level System
-- Level Editor
-- Asset System
-- Material/Shader Editor
-- Shader System
-- Ray cast System
-- Animation System
-- Graph-based Animation Editor
+**Rendering** (`docs/rendering.md`)
+
+- Per-pixel PBR, HDR, sky ambient / IBL
+- Clustered point and spot lights (up to 4096), up to 4 directional lights
+- Cascaded shadows and a cached local shadow atlas
+- Clustered decals
+- Occlusion culling (CPU masked occlusion, skinned bounds)
+- LODs (authored `_LOD<n>` meshes or generated with meshoptimizer)
+- Texture compression (BC formats, UE-style texture groups)
+- Multi-material slots per model
 - Fog
-- UI System (HTML/CSS via RmlUi: `.rml` documents, `.rcss` style sheets, data binding, no scripting; showcase sample in `samples/ui`)
-- Crash Reporting (Crashpad minidumps, optional upload with player consent; see `docs/crash-reporting.md`)
-- Particle system
-- Interface System
-- Packaging Tool
+- Post processing: bloom, auto exposure, vignette, color grading, tonemappers, CAS sharpening, SSAO, contact shadows, SSR, depth of field, motion blur, post-process volumes
+- Anti-aliasing: MSAA, FXAA, CMAA2, TAA
+- Particle system with particle lights (`.kfx`, `docs/particles.md`)
 
-### Remaining to be implemented (random order):
+**Gameplay & runtime**
 
-- LOD
-- Compression
+- Entity system with editor-visible properties (`.dec` generated from header markup)
+- MapScript: entity inputs/outputs linked in the editor
+- Physics: rigid bodies, character mover, ray casts, physics materials
+- Animation system with animation graphs and state machines
+- Audio with Steam Audio spatialization (HRTF, occlusion, reflections driven by physics materials)
+- Input handling with input maps
+- UI system (HTML/CSS via RmlUi: `.rml` documents, `.rcss` style sheets, data binding, no scripting; showcase sample in `samples/ui`, see `docs/ui-system.md`)
+- Localization (key-based `.po` files, `docs/localization.md`)
+- Asset system with loose files or `.pak` archives (optional encryption)
+- Crash reporting (Crashpad minidumps, optional upload with player consent; see `docs/crash-reporting.md`)
+- Profiling with Tracy (`docs/profiling.md`)
+
+**Tools**
+
+- KES Editor: Hammer-style brush level editor and the editor for every asset type
+- Model importer (FBX/glTF to `.kmodel`)
+- Build Launcher (GUI + `kesbuild` CLI) with shareable build profiles in `build-profiles/`
 
 # Building
 
+## Requirements
+
+- CMake 3.21+
+- Windows: Visual Studio 2022 or newer (MSVC), Vulkan SDK 1.4.350
+- Linux: GCC with C++ 20, Ninja, Vulkan headers/loader (`libvulkan-dev`), SDL 3.4.16 built and installed (pass its location with `-DCMAKE_PREFIX_PATH`)
+- Qt 6.4+ for the KES Editor and Build Launcher.
+
 ## Submodules
 
-Tracy, RmlUi, FreeType, sentry-native and Box3D are git submodules. Clone with `--recursive`, or fetch them afterwards: <br/>
+Tracy, RmlUi, FreeType, sentry-native, Box3D, meshoptimizer, VulkanMemoryAllocator, MaskedOcclusionCulling, the KES Editor and the Build Launcher are git submodules. Clone with `--recursive`, or fetch them afterwards: <br/>
 `git submodule update --init --recursive` <br/>
 
 ## External binaries
 
-Prebuilt tools (Slang shader compiler, FBX2glTF) are not stored in git. Download them once (and again whenever `external/external_version` changes): <br/>
+Prebuilt tools and libraries (Slang shader compiler, FBX2glTF, Tracy viewer, Steam Audio libraries) are not stored in git. Download them once (and again whenever `external/external_version` changes): <br/>
 Windows: `powershell -ExecutionPolicy Bypass -File external/download_external.ps1` <br/>
 Linux: `./external/download_external.sh` <br/>
 To publish new binaries, upload `external.zip` to a release tagged `external-v<N>` and put `<N>` in `external/external_version`.
 
-## Steam Audio
+## Build steps
 
-Spatial audio uses the prebuilt Steam Audio SDK (4.8). Unpack `steamaudio_<version>.zip` from https://github.com/ValveSoftware/steam-audio/releases into `external/steamaudio`, so `external/steamaudio/include/phonon.h` and `external/steamaudio/lib/windows-x64/` (or `linux-x64/`) exist. CMake turns `KES_STEAM_AUDIO` on when it finds it and copies `phonon.dll` / `libphonon.so` next to the executables and into packages. Without it, 3D sounds use stereo panning.
+1. Build the tools first. They are a separate CMake project in `tools/` and need Qt 6: <br/>
+   `cmake -S tools -B tools/build` <br/>
+   `cmake --build tools/build --config Release` <br/>
+   The executables (`kes-editor`, `kesBuildLauncher`, `kesbuild`) end up in `tools/bin`.
+2. Start `tools/bin/kesBuildLauncher`.
+3. Pick a build profile and build it. This configures and compiles the engine and the game.
+
+The engine build also produces `pak-tool`, `dec-gen`, `model-importer`, the samples and the tests. See `docs/tools-and-pipeline.md` for more on the tools.
+
+## CMake presets
+
+The launcher profiles cover the usual configurations. The presets are there for building straight from CMake or an IDE:
+
+| Preset                                            | Platform | Notes                         |
+| ------------------------------------------------- | -------- | ----------------------------- |
+| `x64-debug`, `x64-release`                        | Windows  |                               |
+| `x64-profile`                                     | Windows  | RelWithDebInfo with Tracy     |
+| `x86-debug`, `x86-release`                        | Windows  |                               |
+| `gdk-x64-debug`, `gdk-x64-release`                | Windows  | GDK for PC                    |
+| `linux-debug`, `linux-release`                    | Linux    |                               |
+| `linux-sanitize`                                  | Linux    | ASan + UBSan                  |
+| `package-windows`, `package-gdk`, `package-linux` |          | Run packaging scenarios (not recommended); use the build launcher instead. |
 
 ## Tests
 
 Unit tests are in `tests/` and don't need a GPU or a window. Build the `kes_tests` target, then run `ctest --test-dir <build folder> -C Debug --output-on-failure`, or run `kes_tests` directly with part of a test name to filter (`kes_tests pak`). <br/>
 `KES_WARNINGS_AS_ERRORS` makes warnings fatal, and `KES_SANITIZE` (or the `linux-sanitize` preset) enables ASan and UBSan. CI runs both on Linux, and warnings as errors on Windows.
 
-## Packaging
+# License
 
-Windows: `./package.ps1 all` (zip + GDK msixvc) <br/>
-Linux: `./package.sh` (tar.gz) <br/>
-Packages are written to `out/package/`, along with a symbols zip to keep for reading crash reports (`docs/crash-reporting.md`). Platforms (Windows, GDK for PC, Linux), formats and pak encryption are described in `docs/tools-and-pipeline.md`.
-
-## Visual Studio
-
-1. Open the project root in Visual Studio, thanks to CmakePresets it should figure everything out by itself
-2. Select a game target
-3. Build target <kbd>Ctrl + Shift + B</kbd>
-4. Done, run the game or editor by switching targets and starting from IDE <br/>
-   _NOTE: game target builds all targets_
-
-## CMake Manual
-
-1. Open terminal in repo root
-2. Create folder `build`
-3. Go to `build` folder
-4. Run cmake generator command: <br/>
-   `cmake .. -G "Visual Studio 18 2026" -A x64` <br/>
-   Replace the Visual Studio version with your installation
-5. After command succeeded, build the project: <br/>
-   `cmake --build .`
-6. Done, <br/>
-   Game executeable should be in `build\game\Debug\game.exe` <br/>
-   Editor executeable should be in `build\engine\tools\kes-editor\Debug\kes-editor.exe`
+MIT, see `LICENSE.txt`. Third-party notices are in `external/thirdpartylegalnotices.txt`.

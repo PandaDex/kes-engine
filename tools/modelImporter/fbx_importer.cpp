@@ -4,17 +4,22 @@
 #include <string>
 #include <vector>
 #include "gltf_importer.h"
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include <cerrno>
+#include <cstring>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
+#endif
 
 namespace
 {
-    static std::string QuoteArgument(const std::string& value)
-    {
-        return "\"" + value + "\"";
-    }
-
     static std::string GetEnvironmentVariable(const char* name)
     {
+#if defined(_WIN32)
         char* value = nullptr;
         size_t valueLength = 0;
         if (_dupenv_s(&value, &valueLength, name) != 0 || value == nullptr)
@@ -23,18 +28,38 @@ namespace
         std::string result(value, valueLength > 0 ? valueLength - 1 : 0);
         free(value);
         return result;
+#else
+        const char* value = std::getenv(name);
+        return value ? std::string(value) : std::string();
+#endif
+    }
+
+    static unsigned long CurrentProcessId()
+    {
+#if defined(_WIN32)
+        return GetCurrentProcessId();
+#else
+        return static_cast<unsigned long>(getpid());
+#endif
     }
 
     static std::string GetExecutableDirectory()
     {
+#if defined(_WIN32)
         char modulePath[MAX_PATH] = {};
         const DWORD length = GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
         if (length == 0 || length >= MAX_PATH)
             return {};
 
         return std::filesystem::path(std::string(modulePath, length)).parent_path().string();
+#else
+        std::error_code ec;
+        const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+        return ec ? std::string() : exe.parent_path().string();
+#endif
     }
 
+#if defined(_WIN32)
     static std::string GetWindowsErrorMessage(DWORD errorCode)
     {
         char* messageBuffer = nullptr;
@@ -49,6 +74,7 @@ namespace
             message.pop_back();
         return message;
     }
+#endif
 
     static std::string FindFBX2glTFExecutable()
     {
@@ -58,7 +84,9 @@ namespace
         if (!executableDirectory.empty())
         {
             const std::vector<std::string> siblingCandidates = {
+#if defined(_WIN32)
                 "FBX2glTF-windows-x64.exe",
+#endif
                 "FBX2glTF"
             };
 
@@ -108,6 +136,17 @@ namespace
         }
 
         return "FBX2glTF";
+    }
+
+    static std::string FailedExitMessage(const std::string& detail)
+    {
+        return "FBX2glTF failed with " + detail + ". Set FBX2GLTF_PATH to the converter executable if it is not on PATH.";
+    }
+
+#if defined(_WIN32)
+    static std::string QuoteArgument(const std::string& value)
+    {
+        return "\"" + value + "\"";
     }
 
     static bool RunFBX2glTF(const std::string& executable, const std::string& inputPath, const std::string& outputPath, std::string& error)
@@ -161,13 +200,54 @@ namespace
 
         if (exitCode != 0)
         {
-            error = "FBX2glTF failed with exit code " + std::to_string(exitCode) +
-                ". Set FBX2GLTF_PATH to the converter executable if it is not on PATH.";
+            error = FailedExitMessage("exit code " + std::to_string(exitCode));
             return false;
         }
 
         return true;
     }
+#else
+    static bool RunFBX2glTF(const std::string& executable, const std::string& inputPath, const std::string& outputPath, std::string& error)
+    {
+        std::vector<std::string> args = { executable, "--binary", "--input", inputPath, "--output", outputPath };
+        std::vector<char*> argv;
+        for (std::string& arg : args)
+            argv.push_back(arg.data());
+        argv.push_back(nullptr);
+
+        // posix_spawnp searches PATH for the bare "FBX2glTF" fallback.
+        pid_t pid = 0;
+        const int spawnError = posix_spawnp(&pid, executable.c_str(), nullptr, nullptr, argv.data(), environ);
+        if (spawnError != 0)
+        {
+            error = "Failed to launch FBX2glTF: " + std::string(std::strerror(spawnError));
+            return false;
+        }
+
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0)
+        {
+            if (errno != EINTR)
+            {
+                error = "Failed to wait for FBX2glTF: " + std::string(std::strerror(errno));
+                return false;
+            }
+        }
+
+        if (WIFSIGNALED(status))
+        {
+            error = FailedExitMessage("signal " + std::to_string(WTERMSIG(status)));
+            return false;
+        }
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        {
+            error = FailedExitMessage("exit code " + std::to_string(WEXITSTATUS(status)));
+            return false;
+        }
+
+        return true;
+    }
+#endif
 }
 
 bool ImportFbxToKModel(const std::string& inputPath, const std::string& outputPath, std::string& error, const ModelImportOptions& options)
@@ -184,7 +264,7 @@ bool ImportFbxToKModel(const std::string& inputPath, const std::string& outputPa
         return false;
     }
     const fs::path tempOutputPath = tempDirectory /
-        (fs::path(inputPath).stem().string() + "_" + std::to_string(GetCurrentProcessId()) + ".glb");
+        (fs::path(inputPath).stem().string() + "_" + std::to_string(CurrentProcessId()) + ".glb");
 
     if (!RunFBX2glTF(converter, inputPath, tempOutputPath.string(), error))
         return false;

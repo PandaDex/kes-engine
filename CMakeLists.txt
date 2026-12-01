@@ -1,6 +1,6 @@
 ﻿# CMakeList.txt : Top-level CMake project file, do global configuration
 # and include sub-projects here.
-#
+
 cmake_minimum_required(VERSION 3.21)
 
 project ("kes")
@@ -15,10 +15,8 @@ function(bundle_runtime_libs target)
         set_target_properties(${target} PROPERTIES
             BUILD_WITH_INSTALL_RPATH ON
             INSTALL_RPATH "\$ORIGIN")
-        # Use DT_RPATH (applies to transitive deps) instead of DT_RUNPATH
         target_link_options(${target} PRIVATE -Wl,--disable-new-dtags)
         get_property(_sdl3_dir GLOBAL PROPERTY KES_SDL3_LIBRARY_DIR)
-        # Shared libraries built here (engine, RmlUi, Tracy) are found through these.
         set(_lib_dirs "${_sdl3_dir}")
         get_property(_steamaudio_dir GLOBAL PROPERTY KES_STEAM_AUDIO_LIBRARY_DIR)
         if(_steamaudio_dir)
@@ -57,11 +55,8 @@ if(KES_PAK_ENCRYPTION_KEY AND NOT _kes_key_length EQUAL 64)
     message(FATAL_ERROR "KES: KES_PAK_ENCRYPTION_KEY must be 64 hex characters (32 bytes).")
 endif()
 
-# Engine as a shared library (engine.dll / libengine.so). RmlUi and Tracy follow
-# it, since game code calls them directly and they must exist once per process.
 option(KES_ENGINE_SHARED "Build the engine as a shared library" ON)
 if(KES_ENGINE_SHARED)
-    # Static dependencies (box3d, freetype, sentry) get linked into shared libraries.
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
@@ -81,18 +76,13 @@ include(KesCompressonator) # CMP_Core (BC texture encode/decode)
 include(KesOcclusion)   # Masked Occlusion Culling (engine/occlusion_culler.cpp), x86-64
 include(KesSteamAudio)  # KES_STEAM_AUDIO: HRTF, occlusion, reflections (engine/spatial_audio.cpp)
 
-# Debug hotkeys (F1-F4 render/input toggles, F7 UI reload, F8 RmlUi inspector)
-# and the RmlUi debugger. On for development builds; the package-* presets turn
-# it off so shipped games don't carry them (ENGINE_ALLOW_DEBUG_MODE).
 option(KES_DEBUG_TOOLS "Build debug hotkeys and the UI inspector into the engine" ON)
 
 # Include sub-projects.
 add_subdirectory ("engine")
 add_subdirectory ("tools/pakTool")
 add_subdirectory ("tools/decGen")
-if(WIN32)
-    add_subdirectory ("tools/modelImporter")
-endif()
+add_subdirectory ("tools/modelImporter")
 add_subdirectory ("game")
 
 option(KES_BUILD_SAMPLES "Build the sample programs in samples/" ON)

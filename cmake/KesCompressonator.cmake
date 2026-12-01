@@ -27,10 +27,15 @@ set_target_properties(CMP_Core PROPERTIES POSITION_INDEPENDENT_CODE ON FOLDER "e
 if(UNIX)
     target_compile_definitions(CMP_Core PRIVATE _LINUX ASPM_GPU)
 endif()
+set_source_files_properties("${_kes_cmp_core}/shaders/bc6_encode_kernel.cpp" PROPERTIES
+    COMPILE_DEFINITIONS "get_partition_subset=kes_bc6_get_partition_subset;a_compare=kes_bc6_a_compare")
 if(MSVC)
     target_compile_options(CMP_Core PRIVATE /W0)
 else()
     target_compile_options(CMP_Core PRIVATE -w)
+    if(KES_SANITIZE)
+        target_compile_options(CMP_Core PRIVATE -fno-sanitize=shift)
+    endif()
 endif()
 
 # BC1 SIMD paths (x86 only), picked at runtime by EnableSSE4/AVX2/AVX512.

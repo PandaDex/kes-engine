@@ -94,7 +94,6 @@ The target platform is chosen at configure time with `KES_PLATFORM`:
 | --- | --- | --- |
 | `Windows` (default on Windows) | plain Win32 desktop | `PLATFORM_WINDOWS` |
 | `GDK` | Microsoft GDK for PC (desktop) | `PLATFORM_WINDOWS`, `PLATFORM_GDK`, `_GAMING_DESKTOP` |
-| `GDKX` | Microsoft GDK for Xbox consoles | not implemented yet |
 | `Linux` (default on Linux) | Linux desktop | `PLATFORM_LINUX` |
 
 The defines are public on the engine target, so game code and tools can use them too.
@@ -251,7 +250,7 @@ kes-editor --compile game/content/maps/startup.fmap game/content/maps/startup.fm
 
 ## Import Tool: `model-importer`
 
-`model-importer` is the current asset import CLI, built by the engine build as the `model-importer` target (Windows only, source in `tools/modelImporter`). The KES Editor runs it for its Import command.
+`model-importer` is the current asset import CLI, built by the engine build as the `model-importer` target (source in `tools/modelImporter`). The KES Editor runs it for its Import command.
 
 Usage:
 
@@ -266,7 +265,7 @@ Supported imports:
 | Source | Output |
 | --- | --- |
 | `.obj`, `.gltf`, `.glb`, `.fbx` | `.kmodel` |
-| `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tif`, `.tiff` | `.ktex` |
+| `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga` | `.ktex` |
 | `.hdr` | `.kenv` |
 | `.wav`, `.mp3`, `.ogg` | `.snd` |
 
