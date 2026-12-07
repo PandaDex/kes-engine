@@ -14,3 +14,8 @@ void GameLog(const std::string& message);
 void GameLogf(const char* fmt, ...);
 
 std::string GetCurrentLogFilePath();
+
+// Called for every engine and game message (any thread, after it was written).
+// Tools use it to mirror the log; nullptr removes it.
+using LogListener = void (*)(const std::string& message, bool fromGame, void* user);
+void SetLogListener(LogListener listener, void* user);

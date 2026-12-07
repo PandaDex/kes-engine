@@ -29,6 +29,7 @@ inline constexpr const char* kEngineShaderSky = "engine/shaders/sky.slang";
 inline constexpr const char* kEngineShaderShadow = "engine/shaders/shadow.slang";
 inline constexpr const char* kEngineShaderBlit = "engine/shaders/blit.slang";
 inline constexpr const char* kEngineShaderUi = "engine/shaders/ui.slang";
+inline constexpr const char* kEngineShaderDebugDraw = "engine/shaders/debug_draw.slang";
 inline constexpr const char* kEngineShaderPresent = "engine/shaders/present.slang"; // final copy / FXAA
 inline constexpr const char* kEngineShaderBloomDownsample = "engine/shaders/bloom_downsample.slang";
 inline constexpr const char* kEngineShaderBloomUpsample = "engine/shaders/bloom_upsample.slang";

@@ -87,5 +87,5 @@ To add a category, add it to `KES_PROFILE_CATEGORIES` in `cmake/KesProfiler.cmak
 
 ## Notes
 
-- Tools that link the engine (`pak-tool`, `model-importer`) also get Tracy when profiling is ON. Packaging works, but use a non-profiling build for release packages.
+- Tools that link the engine (`pak-tool`, the KES Editor) also get Tracy when profiling is ON. Packaging works, but use a non-profiling build for release packages.
 - Tracy listens on a network port while the game runs. Never ship a build with `KES_PROFILING=ON`.

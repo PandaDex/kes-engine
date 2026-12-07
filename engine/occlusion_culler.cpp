@@ -96,6 +96,7 @@ namespace render
             Aabb bounds;
             std::vector<float> positions;
             std::vector<uint32_t> indices;
+            uint32_t revision = 0;
         };
 
         struct SkinInfo
@@ -132,13 +133,19 @@ namespace render
 
         const MeshInfo* GetMesh(const AssetSystem& assets, MeshHandle handle)
         {
+            const uint32_t revision = assets.GetMeshRevision(handle);
             auto it = meshes.find(handle);
             if (it != meshes.end())
-                return &it->second;
+            {
+                if (it->second.revision == revision)
+                    return &it->second;
+                meshes.erase(it);
+            }
             const MeshData* mesh = assets.GetMesh(handle);
             if (!mesh || mesh->vertices.empty())
                 return nullptr;
             MeshInfo info;
+            info.revision = revision;
             info.positions.reserve(mesh->vertices.size() * 3);
             for (const MeshVertex& v : mesh->vertices)
             {

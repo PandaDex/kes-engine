@@ -176,6 +176,8 @@ Note: with Visual Studio generators, the first build after adding or removing a 
 
 Shader Graph is a node editor for Slang shaders with a live material preview. It is an editor tab in the KES Editor (source in `tools/kes-editor/src/modules/shaderGraph`): **File > New > Shader Graph**, or open a `.slangnodes` or `.mat`.
 
+The preview compiles the shader that Export writes with slangc, against the engine's own `kes_common.slang` (the editor ships the engine shader sources in `content/engine/shaders` beside `kes-editor.exe`), and draws it with the engine renderer, so it looks as it will in game. slangc is found under `external/slang`, on `PATH`, in `VULKAN_SDK`, or through **File > Locate slangc**.
+
 **Shader > Export Material** writes `materials/<name>.mat` and, when the graph drives the surface, `shaders/<name>.shader` and `shaders/<name>.slang` under the project's content folder. The shader is compiled by the next game build like any other. Graph sources (`.slangnodes`) are left out of paks.
 
 Opening a `.mat` (File > Open, or double-click it in the Asset Browser) loads `<name>.slangnodes` from the same folder when there is one, otherwise it starts a new graph with the material's values, and Export Material then writes back to that `.mat`. Save the graph next to the material to keep its nodes.
@@ -187,6 +189,8 @@ The Localization tab in the KES Editor edits the `.po` files in `content/localiz
 ## KES Editor tabs
 
 The KES Editor is the one editor for every asset type it can edit. Each open asset gets a tab with its own panels and toolbar; the menus of the current tab appear in the editor's menu bar, between File and Assets.
+
+The map's 3D view and the model, animation, particle and material previews are drawn by the engine renderer (Vulkan, or D3D11 as a fallback), each view with its own renderer. The 2D map views, node graphs and the UI Preview still use Qt's OpenGL.
 
 | Tab | Opens | New |
 |---|---|---|
@@ -209,11 +213,11 @@ Editors are modules in `tools/kes-editor/src/modules`, registered in `modules/Bu
 
 The KES Editor (`tools/kes-editor`, `kes-editor.exe`) is a Qt 6 brush editor in the style of Hammer. It produces the maps the engine loads.
 
-Build it with Qt 6.4+ (it isn't part of the engine build):
+It needs Qt 6.4+ and links the engine, so the engine's CMake project builds it. The tools build (`cmake -S tools`) does that for you and copies it into `tools/bin`. The engine build also builds it when Qt is found (`KES_BUILD_EDITOR`):
 
 ```txt
-cmake -S tools/kes-editor -B out/build/forge -DCMAKE_PREFIX_PATH=<Qt>/msvc2022_64
-cmake --build out/build/forge --config Release
+cmake -S . -B out/build/dev -DQt6_DIR=<Qt>/msvc2022_64/lib/cmake/Qt6
+cmake --build out/build/dev --config Release --target forge
 ```
 
 Workflow:
@@ -233,7 +237,7 @@ Workflow:
 
 The KES Editor also imports, creates and opens every other asset type:
 
-- **Import** (Assets > Import, Ctrl+Shift+I, the Asset Browser's *Import* button, or drop source files on the window or the browser) runs `model-importer` in the background. Models go to `meshes/` (with a `<model>_<clip>.kanim` per glTF/FBX animation), textures to `textures/`, sounds to `sounds/`. When the Asset Browser shows a subfolder, imports go there instead. Progress and errors appear in the Console.
+- **Import** (Assets > Import, Ctrl+Shift+I, the Asset Browser's *Import* button, or drop source files on the window or the browser) imports in the background, inside the editor. Models go to `meshes/` (with a `<model>_<clip>.kanim` per glTF/FBX animation), textures to `textures/`, sounds to `sounds/`. When the Asset Browser shows a subfolder, imports go there instead. Progress and errors appear in the Console.
 - **New** (Assets > New, or the Asset Browser's *+ Add* menu) creates assets from templates: material, material opened in Shader Graph, UI panel / menu / HUD with sample content, UI stylesheet, and an empty map.
 - **Browse**: the Asset Browser's path bar shows the current folder as breadcrumbs; click a folder to go there, click the `›` after it for its subfolders, or click the empty part of the bar to type a path (`content/textures/env`). Back/forward: the arrow buttons, Alt+Left/Right or the mouse side buttons; Alt+Up goes to the parent. Right-click a folder (tree or grid) > *Set Color* to colour it; colours are per user and per project (stored in the editor's settings, not in the content) and follow renames and moves. Textures show their image as the thumbnail, materials their colour/texture; the slider in the bottom bar sets the tile size.
 - **Open**: double-click an asset (or right-click > Open in ...) to open it: maps, materials, shader graphs, models, animation graphs, input maps and `.po` files in an editor tab (see [KES Editor tabs](#kes-editor-tabs)); otherwise in the program set for its type: `.rml`/`.rcss`/shaders in VS Code with the game folder (the one holding `content/`) as the workspace (or Notepad), images and sounds in the system default app. Assets > Launch starts any of those programs on its own.
@@ -248,17 +252,9 @@ Headless build, for scripts (uses the nearest `.kproject` above the map):
 kes-editor --compile game/content/maps/startup.fmap game/content/maps/startup.fmapc
 ```
 
-## Import Tool: `model-importer`
+## Asset Import
 
-`model-importer` is the current asset import CLI, built by the engine build as the `model-importer` target (source in `tools/modelImporter`). The KES Editor runs it for its Import command.
-
-Usage:
-
-```txt
-model-importer [-assetpath <content-root>] <input> [output]
-```
-
-If `output` is omitted, the tool writes next to the input file using the appropriate runtime extension.
+The importers are part of the KES Editor (source in `tools/kes-editor/importer`, entry point `ImportAsset` in `asset_import.h`). There is no standalone import tool; use the editor's Import command.
 
 Supported imports:
 
@@ -269,16 +265,9 @@ Supported imports:
 | `.hdr` | `.kenv` |
 | `.wav`, `.mp3`, `.ogg` | `.snd` |
 
-Examples:
+FBX files are converted to glTF by `FBX2glTF` first. It is looked for next to the editor, in `FBX2GLTF_PATH`, and in `external/FBX2glTF` above the working directory or the editor's folder.
 
-```txt
-model-importer source/robot.glb assets/meshes/robot.kmodel
-model-importer source/albedo.png assets/textures/albedo.ktex
-model-importer source/impact.wav assets/sounds/impact.snd
-model-importer --sky-size=1024 source/sunset.hdr assets/textures/environments/sunset.kenv
-```
-
-An `.hdr` import bakes the sky cube, the reflection cube and the ambient light up front, which takes about 20 seconds for a 4K image with a Debug build of the importer. `--sky-size=N` caps the sky cube face (default 2048) and `--uncompressed-sky` stores it as RGBA16F instead of BC6H. In the KES Editor, imported `.hdr` files go to `textures/environments`; set the result as a `SkyboxEntity`'s `Environment`.
+An `.hdr` import bakes the sky cube, the reflection cube and the ambient light up front, which takes about 20 seconds for a 4K image with a Debug build of the editor. Imported `.hdr` files go to `textures/environments`; set the result as a `SkyboxEntity`'s `Environment`.
 
 ## Sound Import Notes
 

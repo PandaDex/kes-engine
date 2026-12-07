@@ -5,7 +5,7 @@ set(KES_TOOLS_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bin" CACHE PATH "Where built 
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 
-set(KES_ENGINE_BUILT_TOOLS pakTool modelImporter decGen)
+set(KES_ENGINE_BUILT_TOOLS pakTool decGen kes-editor)
 # Ported into the KES Editor (kes-editor) as editor modules (kes-editor/src/modules); no longer built on their own
 set(KES_RETIRED_TOOLS shaderGraph modelEditor inputMappingEditor localizationEditor)
 
@@ -49,13 +49,6 @@ foreach(target IN LISTS KES_TOOL_EXECUTABLES)
     list(APPEND deployed_files "${KES_TOOLS_BIN_DIR}/$<TARGET_FILE_NAME:${target}>")
 endforeach()
 
-if(TARGET forge)
-    list(APPEND copy_commands COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/kes-editor/entities" "${KES_TOOLS_BIN_DIR}/entities"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/../engine/assets/engine/ui" "${KES_TOOLS_BIN_DIR}/engine-assets/engine/ui")
-endif()
-
 if(WIN32)
     find_program(KES_WINDEPLOYQT windeployqt6 windeployqt HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
     if(KES_WINDEPLOYQT)
@@ -72,3 +65,43 @@ add_custom_target(kes_tools_bin ALL
     VERBATIM
 )
 add_dependencies(kes_tools_bin ${KES_TOOL_EXECUTABLES})
+
+# The KES Editor links the engine, so it is built by the engine's own CMake project: configured
+# here as an external project with only the editor target, then copied into bin.
+option(KES_TOOLS_BUILD_EDITOR "Build the KES Editor into the tools bin folder" ON)
+if(KES_TOOLS_BUILD_EDITOR)
+    include(ExternalProject)
+    get_filename_component(KES_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+    set(editor_build_dir "${CMAKE_CURRENT_BINARY_DIR}/kes-editor-engine")
+    get_property(tools_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(tools_multi_config)
+        set(editor_out_dir "${editor_build_dir}/tools/kes-editor/$<CONFIG>")
+        set(editor_build_type_arg)
+    else()
+        set(editor_out_dir "${editor_build_dir}/tools/kes-editor")
+        set(editor_build_type_arg "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}")
+    endif()
+    string(REPLACE ";" "|" editor_prefix_path "${CMAKE_PREFIX_PATH}")
+    ExternalProject_Add(kes_editor
+        SOURCE_DIR "${KES_ROOT_DIR}"
+        BINARY_DIR "${editor_build_dir}"
+        LIST_SEPARATOR |
+        CMAKE_ARGS
+            ${editor_build_type_arg}
+            "-DCMAKE_PREFIX_PATH=${editor_prefix_path}"
+            "-DQt6_DIR=${Qt6_DIR}"
+            -DKES_BUILD_EDITOR=ON
+            -DKES_BUILD_SAMPLES=OFF
+            -DKES_BUILD_TESTS=OFF
+            -DBUILD_TESTING=OFF
+        BUILD_COMMAND "${CMAKE_COMMAND}" --build "${editor_build_dir}" --config $<CONFIG> --target forge
+        INSTALL_COMMAND "${CMAKE_COMMAND}" -DSRC_DIR=${editor_out_dir} -DDST_DIR=${KES_TOOLS_BIN_DIR}
+            -P "${KES_ROOT_DIR}/cmake/DeployEditor.cmake"
+        BUILD_ALWAYS ON
+        USES_TERMINAL_BUILD ON
+        USES_TERMINAL_INSTALL ON)
+    if(KES_TOOL_EXECUTABLES)
+        # Both write Qt DLLs into bin
+        add_dependencies(kes_editor kes_tools_bin)
+    endif()
+endif()

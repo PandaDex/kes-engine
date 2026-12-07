@@ -45,3 +45,15 @@ if(TARGET sentry::sentry)
     kes_deploy_crash_handler(kes_crash_smoke)
     add_test(NAME kes_crash_smoke COMMAND kes_crash_smoke)
 endif()
+
+# GPU smoke test of the embedded-window renderer path (InitEmbedded,
+# RenderDebug, capture). Needs a GPU, so it is not registered with ctest.
+if(WIN32)
+    add_executable(kes_render_embedded_smoke "render_embedded_smoke.cpp")
+    set_property(TARGET kes_render_embedded_smoke PROPERTY CXX_STANDARD 20)
+    target_link_libraries(kes_render_embedded_smoke PRIVATE engine)
+    target_compile_definitions(kes_render_embedded_smoke PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    kes_target_warnings(kes_render_embedded_smoke)
+    bundle_runtime_libs(kes_render_embedded_smoke)
+    kes_deploy_shaders(kes_render_embedded_smoke engine_shaders content/engine/shaders)
+endif()

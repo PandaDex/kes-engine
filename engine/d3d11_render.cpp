@@ -91,6 +91,11 @@ namespace kes::d3d11
         { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ParticleVertex, normal), D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
 
+    static const D3D11_INPUT_ELEMENT_DESC kDebugInputLayout[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(DebugVertex, x), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(DebugVertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    };
+
     static const D3D11_INPUT_ELEMENT_DESC kUiInputLayout[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -365,7 +370,7 @@ namespace kes::d3d11
     {
         if (!r.screenSpaceAvailable || r.ssl ||
             (!r.options.ambientOcclusion && !r.options.contactShadows && !r.options.screenSpaceReflections && !r.options.depthOfField &&
-                !r.options.motionBlur && r.options.postAntiAliasing != PostAntiAliasing::TAA))
+                !r.options.motionBlur && r.options.postAntiAliasing != PostAntiAliasing::TAA && !r.options.depthPrepass))
             return;
         const UINT width = static_cast<UINT>(std::max(r.renderWidth, 1));
         const UINT height = static_cast<UINT>(std::max(r.renderHeight, 1));
@@ -595,9 +600,8 @@ namespace kes::d3d11
             CreateShadowArray(r, r.localShadows, config.atlasSize > 0 ? 1 : 0, config.atlasSize, "local");
     }
 
-    static bool CreateDeviceAndSwapChain(Renderer& r, SDL_Window* window)
+    static bool CreateDeviceAndSwapChain(Renderer& r, HWND hwnd)
     {
-        HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 
         UINT deviceFlags = 0;
 #ifdef _DEBUG
@@ -1180,6 +1184,26 @@ namespace kes::d3d11
         return &inserted.first->second;
     }
 
+    // Non-fatal: RenderDebug draws nothing without it.
+    static bool CreateDebugPipeline(Renderer& r)
+    {
+        if (!CreateShaderPairFromBinaries(r, kEngineShaderDebugDraw, kEngineShaderDebugDraw, &r.debugVS, &r.debugPS, &r.debugLayout,
+                kDebugInputLayout, ARRAYSIZE(kDebugInputLayout)))
+            return false;
+        D3D11_BUFFER_DESC cbDesc = {};
+        cbDesc.ByteWidth = sizeof(render::DebugDrawCBData);
+        cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        const HRESULT hr = r.device->CreateBuffer(&cbDesc, nullptr, &r.debugCB);
+        if (FAILED(hr))
+        {
+            EngineLogf("Create debug draw constant buffer failed: 0x%08X", static_cast<unsigned>(hr));
+            return false;
+        }
+        return true;
+    }
+
     static bool CreateUiPipeline(Renderer& r)
     {
         if (!CreateShaderPairFromBinaries(r, kEngineShaderUi, kEngineShaderUi, &r.uiVS, &r.uiPS, &r.uiLayout,
@@ -1699,9 +1723,17 @@ namespace kes::d3d11
     {
         if (handle == 0) return nullptr;
 
+        const uint32_t revision = assets.GetMeshRevision(handle);
         auto it = r.gpuMeshes.find(handle);
         if (it != r.gpuMeshes.end())
-            return &it->second;
+        {
+            if (it->second.revision == revision)
+                return &it->second;
+            SafeRelease(it->second.vertexBuffer);
+            SafeRelease(it->second.indexBuffer);
+            r.gpuMeshes.erase(it);
+            render::InvalidateShadowCache(r.frame.shadowCache);
+        }
 
         KES_ZONE(RENDER, "Upload mesh (cache miss)");
         const MeshData* data = assets.GetMesh(handle);
@@ -1749,6 +1781,7 @@ namespace kes::d3d11
         gpu.sections = data->sections;
         if (gpu.sections.empty())
             gpu.sections.push_back({ 0, gpu.indexCount, -1 });
+        gpu.revision = revision;
         return &(r.gpuMeshes[handle] = std::move(gpu));
     }
 
@@ -1921,7 +1954,7 @@ namespace kes::d3d11
 
     // Init / resize / options
 
-    bool RendererInit(Renderer& r, SDL_Window* window, const AppConfig& config)
+    bool RendererInit(Renderer& r, SDL_Window* window, const NativeRenderSurface* native, const AppConfig& config)
     {
         r.windowWidth = config.windowWidth;
         r.windowHeight = config.windowHeight;
@@ -1931,7 +1964,9 @@ namespace kes::d3d11
         r.preferIntegerPresentationScale = config.preferIntegerPresentationScale;
         r.vsync = config.vsync;
 
-        if (!CreateDeviceAndSwapChain(r, window))
+        HWND hwnd = native ? static_cast<HWND>(native->window)
+                           : (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+        if (!hwnd || !CreateDeviceAndSwapChain(r, hwnd))
         {
             RendererShutdown(r);
             return false;
@@ -1952,6 +1987,8 @@ namespace kes::d3d11
             return false;
         }
         CreateParticleResources(r); // non-fatal: particles aren't drawn on failure
+        if (!CreateDebugPipeline(r)) // non-fatal: RenderDebug draws nothing
+            EngineLog("Debug draw pipeline unavailable; RenderDebug is disabled.");
         CreatePostAAShaders(r); // non-fatal: post AA stays off on failure
         CreatePostAATargets(r);
         CreatePostProcessResources(r); // non-fatal as well
@@ -2657,7 +2694,11 @@ namespace kes::d3d11
         render::SetScreenSpaceLighting(r.frame.scene, sceneObj.GetPostProcess(), r.options, r.renderWidth, r.renderHeight, screenSpaceAvailability);
         std::memcpy(r.prevViewProj, unjitteredViewProj, sizeof(r.prevViewProj));
         r.havePrevViewProj = true;
-        const bool prepass = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted;
+        const bool prepass = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted || (r.options.depthPrepass && r.prepassDepthSRV);
+        r.prepassThisFrame = prepass;
+        std::memcpy(r.debugViewProj, unjitteredViewProj, sizeof(r.debugViewProj));
+        r.debugNearPlane = camera.nearPlane;
+        r.debugFarPlane = camera.farPlane;
         if (!r.cascadeShadows.srv)
         {
             r.frame.scene.shadowParams[3] = 0.0f;
@@ -3042,6 +3083,130 @@ namespace kes::d3d11
         r.context->PSSetShaderResources(0, 1, &nullSRV);
     }
 
+    void RendererRenderDebug(Renderer& r, const DebugDrawList& drawList)
+    {
+        if (!r.rtv || drawList.Empty() || drawList.vertices.empty() || !r.debugVS || !r.debugCB)
+            return;
+
+        KES_ZONE_FN(RENDER);
+        KES_D3D11_GPU_ZONE(r, "Debug draw");
+
+        if (!EnsureUiBuffer(r, r.debugVertexBuffer, r.debugVertexCapacity, drawList.vertices.size(), sizeof(DebugVertex), D3D11_BIND_VERTEX_BUFFER) ||
+            !UploadDynamic(r, r.debugVertexBuffer, drawList.vertices.data(), drawList.vertices.size() * sizeof(DebugVertex)))
+            return;
+
+        const D3D11_VIEWPORT vp = BuildPresentationViewport(r);
+        const bool haveDepth = r.prepassThisFrame && r.prepassDepthSRV;
+        render::DebugDrawCBData constants = render::BuildDebugDrawConstants(r.debugViewProj, r.debugNearPlane, r.debugFarPlane, vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height,
+            r.renderWidth, r.renderHeight, haveDepth);
+
+        r.context->OMSetRenderTargets(1, &r.rtv, nullptr);
+        r.context->RSSetViewports(1, &vp);
+        const D3D11_RECT scissor = { 0, 0, static_cast<LONG>(r.windowWidth), static_cast<LONG>(r.windowHeight) };
+        r.context->RSSetScissorRects(1, &scissor);
+        r.context->RSSetState(r.uiRS);
+        const float blendFactor[4] = { 0, 0, 0, 0 };
+        r.context->OMSetBlendState(r.uiBlendState, blendFactor, 0xFFFFFFFF);
+        r.context->OMSetDepthStencilState(nullptr, 0);
+
+        const UINT stride = sizeof(DebugVertex);
+        const UINT offset = 0;
+        r.context->IASetInputLayout(r.debugLayout);
+        r.context->IASetVertexBuffers(0, 1, &r.debugVertexBuffer, &stride, &offset);
+        r.context->VSSetShader(r.debugVS, nullptr, 0);
+        r.context->VSSetConstantBuffers(0, 1, &r.debugCB);
+        r.context->PSSetShader(r.debugPS, nullptr, 0);
+        r.context->PSSetConstantBuffers(0, 1, &r.debugCB);
+        ID3D11ShaderResourceView* depth = haveDepth ? r.prepassDepthSRV : r.whiteTexture.srv;
+        r.context->PSSetShaderResources(0, 1, &depth);
+
+        const uint32_t vertexCount = static_cast<uint32_t>(drawList.vertices.size());
+        for (const DebugDrawBatch& batch : drawList.batches)
+        {
+            if (batch.vertexCount == 0 || batch.firstVertex >= vertexCount)
+                continue;
+            constants.depthParams[3] = std::clamp(batch.occludedAlpha, 0.0f, 1.0f);
+            if (!UploadDynamic(r, r.debugCB, &constants, sizeof(constants)))
+                break;
+            r.context->IASetPrimitiveTopology(batch.topology == DebugTopology::Lines ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST
+                                                                                    : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            r.context->Draw(std::min(batch.vertexCount, vertexCount - batch.firstVertex), batch.firstVertex);
+        }
+
+        ID3D11ShaderResourceView* nullSRV = nullptr;
+        r.context->PSSetShaderResources(0, 1, &nullSRV);
+    }
+
+    void RendererRequestCapture(Renderer& r)
+    {
+        r.captureRequested = true;
+    }
+
+    bool RendererTakeCapture(Renderer& r, std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight)
+    {
+        if (!r.captureReady)
+            return false;
+        r.captureReady = false;
+        outRgba = std::move(r.capturePixels);
+        r.capturePixels.clear();
+        outWidth = r.captureWidth;
+        outHeight = r.captureHeight;
+        return true;
+    }
+
+    // Copies the backbuffer (before Present: flip-model buffer 0 is the one drawn this frame).
+    static void CaptureBackbuffer(Renderer& r)
+    {
+        ID3D11Texture2D* backbuffer = nullptr;
+        if (FAILED(r.swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backbuffer))) || !backbuffer)
+            return;
+        D3D11_TEXTURE2D_DESC desc = {};
+        backbuffer->GetDesc(&desc);
+        if (!r.captureStaging || r.captureStagingWidth != desc.Width || r.captureStagingHeight != desc.Height)
+        {
+            SafeRelease(r.captureStaging);
+            D3D11_TEXTURE2D_DESC staging = desc;
+            staging.Usage = D3D11_USAGE_STAGING;
+            staging.BindFlags = 0;
+            staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            staging.MiscFlags = 0;
+            staging.SampleDesc.Count = 1;
+            staging.SampleDesc.Quality = 0;
+            if (FAILED(r.device->CreateTexture2D(&staging, nullptr, &r.captureStaging)))
+            {
+                r.captureStaging = nullptr;
+                SafeRelease(backbuffer);
+                return;
+            }
+            r.captureStagingWidth = desc.Width;
+            r.captureStagingHeight = desc.Height;
+        }
+        r.context->CopyResource(r.captureStaging, backbuffer);
+        SafeRelease(backbuffer);
+
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(r.context->Map(r.captureStaging, 0, D3D11_MAP_READ, 0, &mapped)))
+            return;
+        const bool bgra = desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        r.capturePixels.resize(static_cast<size_t>(desc.Width) * desc.Height * 4u);
+        for (UINT y = 0; y < desc.Height; ++y)
+        {
+            const uint8_t* in = static_cast<const uint8_t*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch;
+            uint8_t* out = r.capturePixels.data() + static_cast<size_t>(y) * desc.Width * 4u;
+            for (UINT x = 0; x < desc.Width; ++x, in += 4, out += 4)
+            {
+                out[0] = bgra ? in[2] : in[0];
+                out[1] = in[1];
+                out[2] = bgra ? in[0] : in[2];
+                out[3] = 255;
+            }
+        }
+        r.context->Unmap(r.captureStaging, 0);
+        r.captureWidth = static_cast<int>(desc.Width);
+        r.captureHeight = static_cast<int>(desc.Height);
+        r.captureReady = true;
+    }
+
     static const char* DeviceRemovedReasonName(HRESULT reason)
     {
         switch (reason)
@@ -3073,6 +3238,13 @@ namespace kes::d3d11
 
         // Vsync off: present immediately; ALLOW_TEARING lets flip-model swapchains
         // in windowed/borderless mode skip the compositor's vblank wait.
+        if (r.captureRequested)
+        {
+            r.captureRequested = false;
+            KES_ZONE(RENDER, "Frame capture");
+            CaptureBackbuffer(r);
+        }
+
         const UINT syncInterval = r.vsync ? 1u : 0u;
         const UINT presentFlags = (!r.vsync && r.tearingSupported) ? DXGI_PRESENT_ALLOW_TEARING : 0u;
         {
@@ -3123,6 +3295,13 @@ namespace kes::d3d11
         SafeRelease(r.uiLayout);
         SafeRelease(r.uiPS);
         SafeRelease(r.uiVS);
+        SafeRelease(r.debugVS);
+        SafeRelease(r.debugPS);
+        SafeRelease(r.debugLayout);
+        SafeRelease(r.debugCB);
+        SafeRelease(r.debugVertexBuffer);
+        r.debugVertexCapacity = 0;
+        SafeRelease(r.captureStaging);
 
         DestroyGPUTexture(r.whiteTexture);
         DestroyGPUTexture(r.environmentMap);
@@ -3205,7 +3384,15 @@ namespace
         bool Init(SDL_Window* window, const AppConfig& config) override
         {
             // RendererInit releases everything it created on failure.
-            m_initialized = kes::d3d11::RendererInit(m_state, window, config);
+            m_initialized = kes::d3d11::RendererInit(m_state, window, nullptr, config);
+            if (!m_initialized)
+                m_state = {};
+            return m_initialized;
+        }
+
+        bool InitEmbedded(const NativeRenderSurface& surface, const AppConfig& config) override
+        {
+            m_initialized = surface.window && kes::d3d11::RendererInit(m_state, nullptr, &surface, config);
             if (!m_initialized)
                 m_state = {};
             return m_initialized;
@@ -3235,6 +3422,12 @@ namespace
         }
 
         void BeginBackbufferOverlay() override { kes::d3d11::RendererBeginBackbufferOverlay(m_state); }
+        void RenderDebug(const DebugDrawList& drawList) override { kes::d3d11::RendererRenderDebug(m_state, drawList); }
+        void RequestCapture() override { kes::d3d11::RendererRequestCapture(m_state); }
+        bool TakeCapture(std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight) override
+        {
+            return kes::d3d11::RendererTakeCapture(m_state, outRgba, outWidth, outHeight);
+        }
 
         UiTextureHandle CreateUiTexture(int width, int height, const uint8_t* rgbaPixels) override
         {

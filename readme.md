@@ -40,7 +40,7 @@ Documentation is located in the `docs` directory, start with `docs/README.md`.
 **Tools**
 
 - KES Editor: Hammer-style brush level editor and the editor for every asset type
-- Model importer (FBX/glTF to `.kmodel`)
+- Model importer: Assets importer, imports commonly used files to engine. Models, Textures, Sounds, HDR Env
 - Build Launcher (GUI + `kesbuild` CLI) with shareable build profiles in `build-profiles/`
 
 # Building
@@ -69,11 +69,11 @@ To publish new binaries, upload `external.zip` to a release tagged `external-v<N
 1. Build the tools first. They are a separate CMake project in `tools/` and need Qt 6: <br/>
    `cmake -S tools -B tools/build` <br/>
    `cmake --build tools/build --config Release` <br/>
-   The executables (`kes-editor`, `kesBuildLauncher`, `kesbuild`) end up in `tools/bin`.
+   The executables (`kes-editor`, `kesBuildLauncher`, `kesbuild`) end up in `tools/bin`. The editor links the engine, so this step also configures the engine (in `tools/build/kes-editor-engine`) and builds only what the editor needs.
 2. Start `tools/bin/kesBuildLauncher`.
 3. Pick a build profile and build it. This configures and compiles the engine and the game.
 
-The engine build also produces `pak-tool`, `dec-gen`, `model-importer`, the samples and the tests. See `docs/tools-and-pipeline.md` for more on the tools.
+The engine build also produces the KES Editor (when Qt 6 is found), `pak-tool`, `dec-gen`, the samples and the tests. See `docs/tools-and-pipeline.md` for more on the tools.
 
 ## CMake presets
 

@@ -62,6 +62,7 @@ namespace kes::d3d11
         std::vector<MeshLod> lods; // sections per LOD, after the base indices in the same buffers
         Vector3 boundsCenter = {}; // local-space bounding sphere
         float boundsRadius = 0.0f;
+        uint32_t revision = 0; // AssetSystem::GetMeshRevision when uploaded
     };
 
     struct GPUModelMeshKey
@@ -256,6 +257,28 @@ namespace kes::d3d11
         std::unordered_map<UiTextureHandle, GPUTexture> uiTextures;
         UiTextureHandle nextUiTextureHandle = 1;
 
+        // Debug geometry (debug_draw.slang) on the backbuffer, depth-tested in the shader.
+        ID3D11VertexShader* debugVS = nullptr;
+        ID3D11PixelShader* debugPS = nullptr;
+        ID3D11InputLayout* debugLayout = nullptr;
+        ID3D11Buffer* debugCB = nullptr;
+        ID3D11Buffer* debugVertexBuffer = nullptr;
+        UINT debugVertexCapacity = 0; // in vertices
+        float debugViewProj[16] = {}; // last RenderScene's, without TAA jitter
+        float debugNearPlane = kCameraNearPlane;
+        float debugFarPlane = kCameraFarPlane;
+        bool prepassThisFrame = false;
+
+        // Frame capture (RequestCapture / TakeCapture)
+        bool captureRequested = false;
+        bool captureReady = false;
+        ID3D11Texture2D* captureStaging = nullptr;
+        UINT captureStagingWidth = 0;
+        UINT captureStagingHeight = 0;
+        std::vector<uint8_t> capturePixels;
+        int captureWidth = 0;
+        int captureHeight = 0;
+
         ID3D11Buffer* sceneCB = nullptr;
         ID3D11Buffer* skyCB = nullptr;
         ID3D11Buffer* modelCB = nullptr;
@@ -335,7 +358,7 @@ namespace kes::d3d11
         GPUTexture decalAtlas[render::DecalAtlas_Count] = {}; // created with the first decal texture
     };
 
-    bool RendererInit(Renderer& renderer, SDL_Window* window, const AppConfig& config);
+    bool RendererInit(Renderer& renderer, SDL_Window* window, const NativeRenderSurface* native, const AppConfig& config);
     void RendererShutdown(Renderer& renderer);
 
     bool RendererResize(Renderer& renderer, int width, int height);
@@ -348,6 +371,9 @@ namespace kes::d3d11
     UiTextureHandle RendererCreateUiTexture(Renderer& renderer, int width, int height, const uint8_t* rgbaPixels);
     void RendererDestroyUiTexture(Renderer& renderer, UiTextureHandle texture);
     void RendererRenderUi(Renderer& renderer, const UiDrawList& drawList);
+    void RendererRenderDebug(Renderer& renderer, const DebugDrawList& drawList);
+    void RendererRequestCapture(Renderer& renderer);
+    bool RendererTakeCapture(Renderer& renderer, std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight);
     void RendererPresent(Renderer& renderer);
     void RendererRender(Renderer& renderer, const SceneState& scene, const Camera& camera, const Scene& sceneObj, const AssetSystem& assets);
 

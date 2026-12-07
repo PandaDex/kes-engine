@@ -61,6 +61,9 @@ struct GraphicsOptions
     float lodBias = 1.0f; // scales the screen size models pick their LOD by; above 1 keeps detail further away
     int forcedLod = -1; // >= 0 draws every model at that LOD (clamped to what it has)
     bool occlusionCulling = true;
+    // Run the depth prepass every frame even when no screen-space effect needs
+    // it, so RenderDebug can hide or fade geometry behind the scene (editors).
+    bool depthPrepass = false;
     // The LOD and culling fields only change draw selection, so operator== leaves them out (no target rebuild).
 
     bool operator==(const GraphicsOptions& other) const
@@ -68,7 +71,7 @@ struct GraphicsOptions
         return msaaSamples == other.msaaSamples && postAntiAliasing == other.postAntiAliasing && bloom == other.bloom &&
             ambientOcclusion == other.ambientOcclusion && contactShadows == other.contactShadows &&
             screenSpaceReflections == other.screenSpaceReflections && depthOfField == other.depthOfField &&
-            motionBlur == other.motionBlur &&
+            motionBlur == other.motionBlur && depthPrepass == other.depthPrepass &&
             shadowQuality == other.shadowQuality &&
             anisotropy == other.anisotropy && shadowDistance == other.shadowDistance;
     }
@@ -123,6 +126,55 @@ struct UiDrawList
     bool Empty() const { return commands.empty(); }
 };
 
+// A window owned by the host application (e.g. an editor viewport widget) that
+// a renderer presents into without SDL. The host keeps it alive until Shutdown.
+struct NativeRenderSurface
+{
+    void* window = nullptr; // HWND on Windows, X11 Window (an integer, cast) on Linux
+    void* display = nullptr; // X11 Display* on Linux; unused on Windows
+};
+
+// World-space debug / editor geometry for IRenderer::RenderDebug. Lines are
+// one pixel wide; build thicker ones from triangles.
+struct DebugVertex
+{
+    float x = 0.0f; // meters, world space
+    float y = 0.0f;
+    float z = 0.0f;
+    uint8_t color[4] = { 255, 255, 255, 255 }; // RGBA8, straight alpha, sRGB like the backbuffer
+};
+static_assert(sizeof(DebugVertex) == 16, "DebugVertex must match the debug_draw.slang vertex input");
+
+enum class DebugTopology : uint8_t
+{
+    Lines, // vertex pairs
+    Triangles, // vertex triples, both sides drawn
+};
+
+struct DebugDrawBatch
+{
+    DebugTopology topology = DebugTopology::Lines;
+    uint32_t firstVertex = 0;
+    uint32_t vertexCount = 0;
+    // Alpha multiplier where the scene is in front: 0 hides those parts, 1
+    // draws on top of everything. Needs the depth prepass
+    // (GraphicsOptions::depthPrepass); without it everything is drawn on top.
+    float occludedAlpha = 0.0f;
+};
+
+struct DebugDrawList
+{
+    std::vector<DebugVertex> vertices;
+    std::vector<DebugDrawBatch> batches; // drawn in order
+
+    void Clear()
+    {
+        vertices.clear();
+        batches.clear();
+    }
+    bool Empty() const { return batches.empty(); }
+};
+
 class IRenderer
 {
 public:
@@ -131,6 +183,14 @@ public:
     virtual RendererBackend GetBackend() const = 0;
 
     virtual bool Init(SDL_Window* window, const AppConfig& config) = 0;
+    // Like Init, for a host-owned native window. config's window size is the
+    // window's pixel size; the host calls Resize whenever it changes.
+    virtual bool InitEmbedded(const NativeRenderSurface& surface, const AppConfig& config)
+    {
+        (void)surface;
+        (void)config;
+        return false;
+    }
     virtual void Shutdown() = 0;
 
     // Backbuffer size in pixels (window drawable size).
@@ -156,6 +216,24 @@ public:
     // between frames, e.g. right after a map load.
     virtual void PreloadAssets(const AssetSystem& assets) { (void)assets; }
     virtual void BeginBackbufferOverlay() = 0;
+
+    // Draws world-space debug geometry over the scene image with the camera of
+    // the last RenderScene. Call after BeginBackbufferOverlay, before RenderUi.
+    virtual void RenderDebug(const DebugDrawList& drawList) { (void)drawList; }
+
+    // Frame capture (thumbnails, tests): RequestCapture before Present makes
+    // that Present copy the finished backbuffer (UI included) to CPU memory;
+    // TakeCapture then returns it as tightly packed RGBA8, top row first, at
+    // the window's pixel size. False when nothing was captured (no frame
+    // presented, or the backend can't read its backbuffer). Stalls the GPU.
+    virtual void RequestCapture() {}
+    virtual bool TakeCapture(std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight)
+    {
+        (void)outRgba;
+        (void)outWidth;
+        (void)outHeight;
+        return false;
+    }
 
     // UI textures (fonts, images). Pixels are tightly packed RGBA8 with
     // premultiplied alpha. Safe to call at any time; destruction is deferred

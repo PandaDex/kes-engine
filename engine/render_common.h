@@ -250,6 +250,18 @@ namespace render
         int bloomLevels, int renderWidth, int renderHeight);
     ExposureCBData BuildExposureConstants(const PostProcessSettings& post, float deltaTime, bool reset, int renderWidth, int renderHeight);
 
+    // debug_draw.slang DebugConstants (push constants on Vulkan, b0 on D3D11).
+    struct DebugDrawCBData
+    {
+        float viewProj[16];
+        float viewport[4]; // scene image in the backbuffer: x, y (top-left), width, height
+        float depthParams[4]; // ndc z = x + y / viewZ, z = depth texture valid, w = occluded alpha (per batch)
+        float depthSize[4];
+    };
+    static_assert(sizeof(DebugDrawCBData) == 112, "DebugDrawCBData must match debug_draw.slang and fit in 128 bytes of push constants");
+    DebugDrawCBData BuildDebugDrawConstants(const float viewProj[16], float nearPlane, float farPlane, float viewportX,
+        float viewportY, float viewportWidth, float viewportHeight, int depthWidth, int depthHeight, bool haveDepth);
+
     // Offsets as Slang lays out kes_common.slang (checked with -reflection-json).
     static_assert(offsetof(SceneCBData, ambientSH) == 96, "SceneCB layout");
     static_assert(offsetof(SceneCBData, lights) == 272, "SceneCB layout");

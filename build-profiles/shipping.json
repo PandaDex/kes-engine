@@ -15,7 +15,7 @@
         "jobs": 0
     },
     "configuration": "MinSizeRel",
-    "description": "What package.ps1 / package.sh make: Release, paks, crash reporter, no debug tools.",
+    "description": "Release, paks, crash reporter, no debug tools.",
     "engine": {
         "buildSamples": false,
         "buildTests": false,

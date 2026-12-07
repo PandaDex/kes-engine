@@ -5,6 +5,7 @@
 #include "logger.h"
 #include "profiler.h"
 #include "scene.h"
+#include <optional>
 
 namespace
 {
@@ -47,6 +48,7 @@ void ParticleWorld::Init(AssetSystem* assetSystem, CollisionWorld* collisionWorl
 void ParticleWorld::Clear()
 {
     systems.clear();
+    dataSystems.clear();
     cache.clear();
     if (scene)
         scene->GetParticles().Clear();
@@ -64,7 +66,17 @@ ParticleWorld::CachedSystem* ParticleWorld::LoadCached(const std::string& path)
     cached->loaded = LoadParticleSystemFile(resolved.c_str(), cached->data, &error);
     if (!cached->loaded)
         EngineLogf("Failed to load particle system %s: %s", path.c_str(), error.c_str());
-    else if (assets)
+    else
+        LoadRendererAssets(*cached);
+    CachedSystem* result = cached->loaded ? cached.get() : nullptr;
+    cache.emplace(path, std::move(cached));
+    return result;
+}
+
+void ParticleWorld::LoadRendererAssets(CachedSystem& system)
+{
+    CachedSystem* cached = &system;
+    if (assets)
     {
         cached->assets.resize(cached->data.emitters.size());
         for (size_t e = 0; e < cached->data.emitters.size(); ++e)
@@ -90,9 +102,31 @@ ParticleWorld::CachedSystem* ParticleWorld::LoadCached(const std::string& path)
             }
         }
     }
-    CachedSystem* result = cached->loaded ? cached.get() : nullptr;
-    cache.emplace(path, std::move(cached));
-    return result;
+}
+
+ParticleSystemHandle ParticleWorld::SpawnFromData(const ParticleSystemData& data, const Vector3& position,
+    std::vector<std::string>* outErrors)
+{
+    auto cached = std::make_unique<CachedSystem>();
+    cached->data = data;
+    cached->loaded = true;
+    LoadRendererAssets(*cached);
+    Entry entry;
+    entry.instance = std::make_unique<ParticleSystemInstance>();
+    entry.cached = cached.get();
+    std::vector<std::string> errors;
+    entry.instance->Init(&cached->data, 0, &errors);
+    if (outErrors)
+        *outErrors = errors;
+    else
+        for (const std::string& error : errors)
+            EngineLogf("Particle system (in memory): %s", error.c_str());
+    entry.instance->SetTransform(position, {}, { 1.0f, 1.0f, 1.0f }, true);
+    entry.instance->Activate(true);
+    const ParticleSystemHandle handle = nextHandle++;
+    systems.emplace(handle, std::move(entry));
+    dataSystems.emplace(handle, std::move(cached));
+    return handle;
 }
 
 const ParticleSystemData* ParticleWorld::LoadSystem(const std::string& path)
@@ -131,6 +165,7 @@ ParticleSystemInstance* ParticleWorld::Find(ParticleSystemHandle handle)
 void ParticleWorld::Destroy(ParticleSystemHandle handle)
 {
     systems.erase(handle);
+    dataSystems.erase(handle);
 }
 
 uint32_t ParticleWorld::GetParticleCount() const
@@ -144,11 +179,13 @@ uint32_t ParticleWorld::GetParticleCount() const
 void ParticleWorld::Update(float dt)
 {
     KES_ZONE_FN(WORLD);
-    const WorldCollision worldCollision(*collision);
+    std::optional<WorldCollision> worldCollision;
+    if (collision)
+        worldCollision.emplace(*collision);
     for (auto it = systems.begin(); it != systems.end();)
     {
         ParticleSystemInstance& instance = *it->second.instance;
-        instance.Tick(dt, collision ? &worldCollision : nullptr);
+        instance.Tick(dt, worldCollision ? &*worldCollision : nullptr);
         if (it->second.autoDestroy && instance.IsComplete())
             it = systems.erase(it);
         else

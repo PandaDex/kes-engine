@@ -1,4 +1,5 @@
 #include "shader_binary.h"
+#include "file_paths.h"
 #include "pak_file_system.h"
 
 namespace
@@ -44,7 +45,15 @@ bool LoadCompiledShader(const std::string& sourcePath, ShaderStage stage, Render
 {
     const std::string path = BuildCompiledShaderPath(sourcePath, stage, backend);
     std::string error;
-    if (!LoadAssetFileBytes(path.c_str(), outBytes, &error) || outBytes.empty())
+    bool loaded = LoadAssetFileBytes(path.c_str(), outBytes, &error) && !outBytes.empty();
+    if (!loaded)
+    {
+        // Tools whose content root is a game project (the editor) ship the engine's
+        // shaders next to the executable instead.
+        const std::filesystem::path local = GetExecutableDirectory() / "content" / path;
+        loaded = LoadAssetFileBytes(local.string().c_str(), outBytes, nullptr) && !outBytes.empty();
+    }
+    if (!loaded)
     {
         if (outError)
             *outError = "Compiled shader not found: " + path + (error.empty() ? "" : " (" + error + ")") +

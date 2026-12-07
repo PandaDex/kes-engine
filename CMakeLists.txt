@@ -82,8 +82,18 @@ option(KES_DEBUG_TOOLS "Build debug hotkeys and the UI inspector into the engine
 add_subdirectory ("engine")
 add_subdirectory ("tools/pakTool")
 add_subdirectory ("tools/decGen")
-add_subdirectory ("tools/modelImporter")
 add_subdirectory ("game")
+
+# KES Editor (tools/kes-editor): Qt 6 tool that links the engine. Skipped when Qt isn't found.
+option(KES_BUILD_EDITOR "Build the KES Editor (needs Qt 6.4+)" ON)
+if(KES_BUILD_EDITOR)
+    find_package(Qt6 6.4 QUIET COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+    if(Qt6_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/tools/kes-editor/CMakeLists.txt")
+        add_subdirectory ("tools/kes-editor")
+    else()
+        message(STATUS "KES: Qt 6 or tools/kes-editor not found, the editor is not built (set Qt6_DIR or CMAKE_PREFIX_PATH)")
+    endif()
+endif()
 
 option(KES_BUILD_SAMPLES "Build the sample programs in samples/" ON)
 if(KES_BUILD_SAMPLES)

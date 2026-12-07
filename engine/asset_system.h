@@ -21,6 +21,10 @@ public:
     AssetSystem();
 
     MeshHandle CreateMesh(MeshData mesh);
+    // Replaces a mesh made with CreateMesh in place (editors); renderers re-upload it
+    // when its revision changes. Empty data releases the geometry but keeps the handle.
+    bool UpdateMesh(MeshHandle handle, MeshData mesh);
+    uint32_t GetMeshRevision(MeshHandle handle) const;
     MeshHandle LoadMesh(const char* path);
     MeshHandle LoadObjMesh(const char* path);
     MeshHandle CreateCubeMesh();
@@ -60,6 +64,7 @@ public:
 
 private:
     std::vector<MeshData> meshes;
+    std::vector<uint32_t> meshRevisions;
     std::vector<KModelData> models;
     std::vector<ShaderData> shaders;
     std::vector<MaterialData> materials;

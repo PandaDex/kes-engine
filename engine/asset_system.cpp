@@ -15,7 +15,23 @@ AssetSystem::AssetSystem()
 MeshHandle AssetSystem::CreateMesh(MeshData mesh)
 {
     meshes.push_back(std::move(mesh));
+    meshRevisions.resize(meshes.size(), 0);
     return (MeshHandle)(meshes.size() - 1);
+}
+
+bool AssetSystem::UpdateMesh(MeshHandle handle, MeshData mesh)
+{
+    if (handle == 0 || handle >= meshes.size())
+        return false;
+    meshes[(size_t)handle] = std::move(mesh);
+    meshRevisions.resize(meshes.size(), 0);
+    ++meshRevisions[(size_t)handle];
+    return true;
+}
+
+uint32_t AssetSystem::GetMeshRevision(MeshHandle handle) const
+{
+    return handle < meshRevisions.size() ? meshRevisions[(size_t)handle] : 0;
 }
 
 MeshHandle AssetSystem::LoadMesh(const char* path)
@@ -386,6 +402,7 @@ void AssetSystem::Clear()
     KES_ZONE_FN(ASSETS);
     ++generation;
     meshes.clear();
+    meshRevisions.clear();
     models.clear();
     shaders.clear();
     materials.clear();

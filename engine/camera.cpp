@@ -137,12 +137,14 @@ void CameraBuildMatrices(const Camera& camera, float aspect, CameraViewData& out
     const float3 up = { 0.0f, 1.0f, 0.0f };
 
     const float4x4 view = LookToLH(eye, forward, up);
-    const float4x4 proj = PerspectiveFovLH(camera.fovY, aspect, kCameraNearPlane, kCameraFarPlane);
+    const float4x4 proj = PerspectiveFovLH(camera.fovY, aspect, camera.nearPlane, camera.farPlane);
     const float4x4 vp = Multiply(view, proj);
 
     MatrixToArray(view, outData.view);
     MatrixToArray(proj, outData.projection);
     MatrixToArray(vp, outData.viewProjection);
+    outData.nearPlane = camera.nearPlane;
+    outData.farPlane = camera.farPlane;
 }
 
 Vector3 CameraGetPosition(const Camera& camera)

@@ -481,8 +481,8 @@ namespace render
         out.clusterLights.clear();
         outSources.clear();
         out.clusterGrid.assign(static_cast<size_t>(kClusterCount) * 2, 0u);
-        const float nearZ = kCameraNearPlane;
-        const float farZ = kCameraFarPlane;
+        const float nearZ = camera.nearPlane;
+        const float farZ = camera.farPlane;
         const float sliceScale = static_cast<float>(kClusterZ) / std::log(farZ / nearZ);
         out.scene.clusterParams[0] = static_cast<float>(kClusterX);
         out.scene.clusterParams[1] = static_cast<float>(kClusterY);
@@ -1121,8 +1121,8 @@ namespace render
         CopyMatrix(out.viewProj, cb.viewProj);
         if (!InvertMatrix(cb.viewProj, cb.invViewProj))
             std::memset(cb.invViewProj, 0, sizeof(cb.invViewProj));
-        cb.depthParams[0] = kCameraNearPlane;
-        cb.depthParams[1] = kCameraFarPlane;
+        cb.depthParams[0] = camera.nearPlane;
+        cb.depthParams[1] = camera.farPlane;
         cb.contactShadowParams[2] = -1.0f;
         out.frustum = ExtractFrustum(out.viewProj);
 
@@ -1190,8 +1190,8 @@ namespace render
             gpu.params[2] = 1.0f;
 
             const Vector3 lightDir = LightDirection(light);
-            const float nearPlane = kCameraNearPlane;
-            const float farPlane = std::clamp(options.shadowDistance, 5.0f, kCameraFarPlane);
+            const float nearPlane = camera.nearPlane;
+            const float farPlane = std::clamp(options.shadowDistance, std::min(nearPlane * 50.0f, camera.farPlane), camera.farPlane);
             const int count = out.shadows.cascadeCount;
             float splits[kMaxCascades + 1] = { nearPlane };
             for (int i = 1; i <= count; ++i)
@@ -1566,20 +1566,20 @@ namespace render
 
     namespace
     {
+        // Renderers may initialise on several threads at once (editor previews).
         const float* SrgbToLinearTable()
         {
-            static float table[256];
-            static bool built = false;
-            if (!built)
+            static const std::array<float, 256> table = []
             {
+                std::array<float, 256> out = {};
                 for (int i = 0; i < 256; ++i)
                 {
                     const float c = static_cast<float>(i) / 255.0f;
-                    table[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+                    out[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
                 }
-                built = true;
-            }
-            return table;
+                return out;
+            }();
+            return table.data();
         }
 
         uint8_t LinearToSrgb(float c)
@@ -1852,6 +1852,26 @@ namespace render
         out[0] = 0.949237f / L;
         out[1] = 1.03542f / M;
         out[2] = 1.08728f / S;
+    }
+
+    DebugDrawCBData BuildDebugDrawConstants(const float viewProj[16], float nearPlane, float farPlane, float viewportX,
+        float viewportY, float viewportWidth, float viewportHeight, int depthWidth, int depthHeight, bool haveDepth)
+    {
+        DebugDrawCBData cb = {};
+        std::memcpy(cb.viewProj, viewProj, sizeof(cb.viewProj));
+        cb.viewport[0] = viewportX;
+        cb.viewport[1] = viewportY;
+        cb.viewport[2] = std::max(viewportWidth, 1.0f);
+        cb.viewport[3] = std::max(viewportHeight, 1.0f);
+        // Inverse of MatrixPerspectiveFovLH's z: ndc z = f / (f - n) - n f / ((f - n) viewZ).
+        const float n = nearPlane;
+        const float f = farPlane;
+        cb.depthParams[0] = f / (f - n);
+        cb.depthParams[1] = -n * f / (f - n);
+        cb.depthParams[2] = haveDepth ? 1.0f : 0.0f;
+        cb.depthSize[0] = static_cast<float>(std::max(depthWidth, 1));
+        cb.depthSize[1] = static_cast<float>(std::max(depthHeight, 1));
+        return cb;
     }
 
     TonemapCBData BuildTonemapConstants(const SceneState& state, const PostProcessSettings& post, bool autoExposure,

@@ -474,7 +474,7 @@ SRGB=True
 LODBias=1
 ```
 
-The importer picks a new texture's group from its name: `_n`, `_nrm`, `_normal` -> `WorldNormalMap`; `_orm`, `_arm`, `_mr`, `_rough`, `_ao`, `_mask`, `_metal` -> `WorldMasks`; a `ui/` folder -> `UI`; anything else `World`. `model-importer --group=<name>` sets it. A re-import keeps the texture's settings.
+The importer picks a new texture's group from its name: `_n`, `_nrm`, `_normal` -> `WorldNormalMap`; `_orm`, `_arm`, `_mr`, `_rough`, `_ao`, `_mask`, `_metal` -> `WorldMasks`; a `ui/` folder -> `UI`; anything else `World`. A re-import keeps the texture's settings.
 
 Normal maps store X and Y only (BC5); shaders rebuild Z with `KesUnpackNormal`, which reads RGBA8 normal maps the same way. Compression is Compressonator's CMP_Core (`external/compressonator`). A Vulkan device without BC support gets the textures decoded to RGBA8 at load.
 
@@ -514,7 +514,7 @@ Stored data:
 Notes:
 
 - only mono and stereo are currently supported
-- the importer decodes the source (`.wav`, `.mp3`, `.ogg`) and writes QOA by default (about 3.2 bits per sample, near-transparent); `model-importer --pcm` keeps float PCM
+- the importer decodes the source (`.wav`, `.mp3`, `.ogg`) and writes QOA by default (about 3.2 bits per sample, near-transparent)
 - QOA frames are self-contained (5120 samples each), so long sounds are decoded while they play (`AudioSystem`)
 
 ## Animation Clip Files: `.kanim`

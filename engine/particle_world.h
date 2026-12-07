@@ -32,6 +32,11 @@ public:
     // (one-shot effects). Rotation in radians. 0 when the file fails to load.
     ParticleSystemHandle Spawn(const std::string& path, const Vector3& position, const Vector3& rotation = {}, bool autoDestroy = true,
         const Vector3& scale = { 1.0f, 1.0f, 1.0f });
+    // Spawns from data held in memory (editor previews of unsaved edits). The data is
+    // copied and its assets loaded like a file's; never auto-destroyed. Init errors
+    // go to outErrors when given, else to the log.
+    ParticleSystemHandle SpawnFromData(const ParticleSystemData& data, const Vector3& position,
+        std::vector<std::string>* outErrors = nullptr);
     ParticleSystemInstance* Find(ParticleSystemHandle handle);
     void Destroy(ParticleSystemHandle handle);
 
@@ -62,11 +67,13 @@ private:
 
     void BuildRenderData();
     CachedSystem* LoadCached(const std::string& path);
+    void LoadRendererAssets(CachedSystem& cached);
 
     AssetSystem* assets = nullptr;
     CollisionWorld* collision = nullptr;
     Scene* scene = nullptr;
     std::unordered_map<std::string, std::unique_ptr<CachedSystem>> cache;
     std::unordered_map<ParticleSystemHandle, Entry> systems;
+    std::unordered_map<ParticleSystemHandle, std::unique_ptr<CachedSystem>> dataSystems; // SpawnFromData
     ParticleSystemHandle nextHandle = 1;
 };

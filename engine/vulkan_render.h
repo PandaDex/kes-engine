@@ -58,6 +58,13 @@ namespace kes::vk
         std::vector<MeshLod> lods; // sections per LOD, after the base indices in the same buffers
         Vector3 boundsCenter = {}; // local-space bounding sphere
         float boundsRadius = 0.0f;
+        uint32_t revision = 0; // AssetSystem::GetMeshRevision when uploaded
+    };
+
+    struct RetiredMesh
+    {
+        GPUMesh mesh;
+        uint64_t lastUsableFrame = 0;
     };
 
     struct GPUModelMeshKey
@@ -174,6 +181,7 @@ namespace kes::vk
 
         GPUStreamBuffer uiVertices;
         GPUStreamBuffer uiIndices;
+        GPUStreamBuffer debugVertices;
 
         // Clustered point lights (set 0 bindings 3, 4), fixed size, host visible.
         GPUStreamBuffer clusterLights;
@@ -435,8 +443,34 @@ namespace kes::vk
         VkDescriptorSet uiWhiteDescriptorSet = VK_NULL_HANDLE; // whiteTexture through the UI layout
         std::unordered_map<UiTextureHandle, GPUTexture> uiTextures;
         std::vector<RetiredUiTexture> retiredUiTextures;
+        std::vector<RetiredMesh> retiredMeshes;
         UiTextureHandle nextUiTextureHandle = 1;
         bool backbufferPassOpen = false; // BeginBackbufferOverlay leaves it open for the UI
+
+        // Debug geometry (debug_draw.slang) on the backbuffer, depth-tested in the shader.
+        VkDescriptorSetLayout debugSetLayout = VK_NULL_HANDLE; // one sampled image: the depth prepass
+        VkPipelineLayout debugPipelineLayout = VK_NULL_HANDLE; // + push constants (DebugConstants)
+        VkShaderModule debugVS = VK_NULL_HANDLE;
+        VkShaderModule debugPS = VK_NULL_HANDLE;
+        VkPipeline debugLinePipeline = VK_NULL_HANDLE;
+        VkPipeline debugTrianglePipeline = VK_NULL_HANDLE;
+        VkDescriptorSet debugDepthDescriptorSet = VK_NULL_HANDLE; // prepassDepth
+        VkDescriptorSet debugNoDepthDescriptorSet = VK_NULL_HANDLE; // white texture
+        float debugViewProj[16] = {}; // last RenderScene's, without TAA jitter
+        float debugNearPlane = kCameraNearPlane;
+        float debugFarPlane = kCameraFarPlane;
+
+        // Frame capture (RequestCapture / TakeCapture)
+        bool captureRequested = false;
+        bool captureReady = false;
+        bool swapchainCanCopy = false; // swapchain images have TRANSFER_SRC usage
+        VkBuffer captureBuffer = VK_NULL_HANDLE;
+        VmaAllocation captureMemory = VK_NULL_HANDLE;
+        void* captureMapped = nullptr;
+        VkDeviceSize captureSize = 0;
+        std::vector<uint8_t> capturePixels;
+        int captureWidth = 0;
+        int captureHeight = 0;
 
         // Samplers / default texture
         VkSampler materialSampler = VK_NULL_HANDLE; // anisotropic, repeat
@@ -500,7 +534,10 @@ namespace kes::vk
         render::ParticleGeometry particleGeometry;
     };
 
-    bool RendererInit(Renderer& renderer, SDL_Window* window, const AppConfig& config);
+    bool RendererInit(Renderer& renderer, SDL_Window* window, const NativeRenderSurface* native, const AppConfig& config);
+    void RendererRenderDebug(Renderer& renderer, const DebugDrawList& drawList);
+    void RendererRequestCapture(Renderer& renderer);
+    bool RendererTakeCapture(Renderer& renderer, std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight);
     void RendererShutdown(Renderer& renderer);
 
     bool RendererResize(Renderer& renderer, int width, int height);

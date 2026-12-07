@@ -280,13 +280,22 @@ namespace
         return result;
     }
 
+    std::mutex g_listenerMutex;
+    LogListener g_listener = nullptr;
+    void* g_listenerUser = nullptr;
+
     void WriteMessage(LogSource source, const std::string& message)
     {
         // Log lines also show up in Tracy's message list, on the timeline.
         KES_PROFILE_MESSAGE(message.data(), message.size());
         KES_ZONE(IO, "Log write");
-        std::lock_guard<std::mutex> lock(g_logger.mutex);
-        WriteMessageNoLock(source, message);
+        {
+            std::lock_guard<std::mutex> lock(g_logger.mutex);
+            WriteMessageNoLock(source, message);
+        }
+        std::lock_guard<std::mutex> lock(g_listenerMutex);
+        if (g_listener)
+            g_listener(message, source == LogSource::Game, g_listenerUser);
     }
 }
 
@@ -377,6 +386,13 @@ void LoggerShutdown()
 {
     std::lock_guard<std::mutex> lock(g_logger.mutex);
     CloseCurrentFileNoLock();
+}
+
+void SetLogListener(LogListener listener, void* user)
+{
+    std::lock_guard<std::mutex> lock(g_listenerMutex);
+    g_listener = listener;
+    g_listenerUser = user;
 }
 
 void EngineLog(const std::string& message)

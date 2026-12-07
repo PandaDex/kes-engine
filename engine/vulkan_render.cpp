@@ -19,6 +19,9 @@
 #include "logger.h"
 #include "pak_file_system.h"
 #include "shader_binary.h"
+#if defined(_WIN32)
+#include <vulkan/vulkan_win32.h>
+#endif
 
 #if KES_PROFILE_GPU
 #include <tracy/TracyVulkan.hpp>
@@ -53,6 +56,7 @@ namespace kes::vk
     static void DestroyRendererAssetCaches(Renderer& r);
     static void DestroyGPUShaderProgram(Renderer& r, GPUShaderProgram& program);
     static void DestroyGPUTexture(Renderer& r, GPUTexture& texture);
+    static VkDescriptorSet AllocateSampledImageDescriptorSet(Renderer& r, VkImageView view, VkDescriptorSetLayout layout);
 
     // Shaders are authored once in Slang (engine/shaders/*.slang) and compiled to
     // SPIR-V at build time (cmake/KesShaders.cmake). Nothing is compiled at runtime.
@@ -481,17 +485,65 @@ namespace kes::vk
         return VK_FALSE;
     }
 
-    static bool CreateInstance(Renderer& r, SDL_Window* window)
+#if !defined(_WIN32)
+    // VkXlibSurfaceCreateInfoKHR without the X11 headers (their macros clash with engine names).
+    struct XlibSurfaceCreateInfo
     {
-        Uint32 sdlExtensionCount = 0;
-        char const* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&sdlExtensionCount);
-        if (!sdlExtensions && sdlExtensionCount > 0)
+        VkStructureType sType;
+        const void* pNext;
+        VkFlags flags;
+        void* dpy;
+        unsigned long window;
+    };
+    using PFN_CreateXlibSurface = VkResult(VKAPI_PTR*)(VkInstance, const XlibSurfaceCreateInfo*, const VkAllocationCallbacks*, VkSurfaceKHR*);
+#endif
+
+    static bool CreateNativeSurface(Renderer& r, const NativeRenderSurface& native)
+    {
+#if defined(_WIN32)
+        VkWin32SurfaceCreateInfoKHR info = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
+        info.hinstance = GetModuleHandleW(nullptr);
+        info.hwnd = static_cast<HWND>(native.window);
+        VK_CHECK_RET(vkCreateWin32SurfaceKHR(r.instance, &info, nullptr, &r.surface), "vkCreateWin32SurfaceKHR", false);
+#else
+        auto create = reinterpret_cast<PFN_CreateXlibSurface>(vkGetInstanceProcAddr(r.instance, "vkCreateXlibSurfaceKHR"));
+        if (!create || !native.display)
         {
-            EngineLogf("SDL_Vulkan_GetInstanceExtensions failed: %s", SDL_GetError());
+            EngineLog("Embedded Vulkan surface needs X11 (VK_KHR_xlib_surface and a Display).");
             return false;
         }
+        XlibSurfaceCreateInfo info = { VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR };
+        info.dpy = native.display;
+        info.window = static_cast<unsigned long>(reinterpret_cast<uintptr_t>(native.window));
+        VK_CHECK_RET(create(r.instance, &info, nullptr, &r.surface), "vkCreateXlibSurfaceKHR", false);
+#endif
+        return true;
+    }
 
-        std::vector<const char*> extensions(sdlExtensions, sdlExtensions + sdlExtensionCount);
+    // Either an SDL window or a host-owned native one (native != nullptr).
+    static bool CreateInstance(Renderer& r, SDL_Window* window, const NativeRenderSurface* native)
+    {
+        std::vector<const char*> extensions;
+        if (native)
+        {
+            extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+#if defined(_WIN32)
+            extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#else
+            extensions.push_back("VK_KHR_xlib_surface");
+#endif
+        }
+        else
+        {
+            Uint32 sdlExtensionCount = 0;
+            char const* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&sdlExtensionCount);
+            if (!sdlExtensions && sdlExtensionCount > 0)
+            {
+                EngineLogf("SDL_Vulkan_GetInstanceExtensions failed: %s", SDL_GetError());
+                return false;
+            }
+            extensions.assign(sdlExtensions, sdlExtensions + sdlExtensionCount);
+        }
 
 #ifndef NDEBUG
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -549,6 +601,8 @@ namespace kes::vk
         }
 #endif
 
+        if (native)
+            return CreateNativeSurface(r, *native);
         if (!SDL_Vulkan_CreateSurface(window, r.instance, nullptr, &r.surface))
         {
             EngineLogf("SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
@@ -834,6 +888,9 @@ namespace kes::vk
         swapInfo.imageExtent = extent;
         swapInfo.imageArrayLayers = 1;
         swapInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        r.swapchainCanCopy = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+        if (r.swapchainCanCopy)
+            swapInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // frame capture
 
         const uint32_t queueFamilyIndices[] = { r.graphicsQueueFamily, r.presentQueueFamily };
         if (r.graphicsQueueFamily != r.presentQueueFamily)
@@ -1305,6 +1362,17 @@ namespace kes::vk
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &texLayoutInfo, nullptr, &r.texSetLayout), "vkCreateDescriptorSetLayout (tex)", false);
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &texLayoutInfo, nullptr, &r.uiTexSetLayout), "vkCreateDescriptorSetLayout (ui tex)", false);
 
+        // Debug draw: the depth prepass as a plain sampled image (read with Load).
+        VkDescriptorSetLayoutBinding debugBinding = {};
+        debugBinding.binding = 0;
+        debugBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        debugBinding.descriptorCount = 1;
+        debugBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutCreateInfo debugLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+        debugLayoutInfo.bindingCount = 1;
+        debugLayoutInfo.pBindings = &debugBinding;
+        VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &debugLayoutInfo, nullptr, &r.debugSetLayout), "vkCreateDescriptorSetLayout (debug)", false);
+
         // Tonemap: scene color, bloom (linear immutable samplers), exposure state.
         VkDescriptorSetLayoutBinding tonemapBindings[3] = { texBinding, texBinding, {} };
         tonemapBindings[1].binding = 1;
@@ -1405,6 +1473,16 @@ namespace kes::vk
         uiLayoutInfo.pushConstantRangeCount = 1;
         uiLayoutInfo.pPushConstantRanges = &uiPushRange;
         VK_CHECK_RET(vkCreatePipelineLayout(r.device, &uiLayoutInfo, nullptr, &r.uiPipelineLayout), "vkCreatePipelineLayout (ui)", false);
+
+        VkPushConstantRange debugPushRange = {};
+        debugPushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        debugPushRange.size = sizeof(render::DebugDrawCBData);
+        VkPipelineLayoutCreateInfo debugPipelineLayoutInfo = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+        debugPipelineLayoutInfo.setLayoutCount = 1;
+        debugPipelineLayoutInfo.pSetLayouts = &r.debugSetLayout;
+        debugPipelineLayoutInfo.pushConstantRangeCount = 1;
+        debugPipelineLayoutInfo.pPushConstantRanges = &debugPushRange;
+        VK_CHECK_RET(vkCreatePipelineLayout(r.device, &debugPipelineLayoutInfo, nullptr, &r.debugPipelineLayout), "vkCreatePipelineLayout (debug)", false);
 
         return true;
     }
@@ -1917,6 +1995,7 @@ namespace kes::vk
     static void DestroyScreenSpaceTargets(Renderer& r)
     {
         FreeDescriptorSet(r, r.sslDescriptorSet);
+        FreeDescriptorSet(r, r.debugDepthDescriptorSet);
         FreeDescriptorSet(r, r.sslBlurDescriptorSet);
         FreeDescriptorSet(r, r.ssrDescriptorSet);
         FreeDescriptorSet(r, r.dofDescriptorSet);
@@ -1983,7 +2062,7 @@ namespace kes::vk
     {
         if (!r.screenSpaceAvailable || r.ssl.view || !r.whiteTexture.view ||
             (!r.options.ambientOcclusion && !r.options.contactShadows && !r.options.screenSpaceReflections && !r.options.depthOfField &&
-                !r.options.motionBlur && r.options.postAntiAliasing != PostAntiAliasing::TAA))
+                !r.options.motionBlur && r.options.postAntiAliasing != PostAntiAliasing::TAA && !r.options.depthPrepass))
             return;
         const uint32_t width = static_cast<uint32_t>(std::max(r.renderWidth, 1));
         const uint32_t height = static_cast<uint32_t>(std::max(r.renderHeight, 1));
@@ -2015,6 +2094,8 @@ namespace kes::vk
         if (ok)
         {
             r.sslDescriptorSet = AllocateSslDescriptorSet(r, r.prepassDepth.view, r.prepassNormal.view);
+            if (r.debugSetLayout)
+                r.debugDepthDescriptorSet = AllocateSampledImageDescriptorSet(r, r.prepassDepth.view, r.debugSetLayout);
             r.sslBlurDescriptorSet = AllocateSslDescriptorSet(r, r.prepassDepth.view, r.sslRaw.view);
             ok = r.sslDescriptorSet && r.sslBlurDescriptorSet;
         }
@@ -3813,9 +3894,17 @@ namespace kes::vk
     {
         if (handle == 0) return nullptr;
 
+        const uint32_t revision = assets.GetMeshRevision(handle);
         auto it = r.gpuMeshes.find(handle);
         if (it != r.gpuMeshes.end())
-            return &it->second;
+        {
+            if (it->second.revision == revision)
+                return &it->second;
+            // UpdateMesh: earlier frames may still draw the old buffers.
+            r.retiredMeshes.push_back({ it->second, r.frameNumber });
+            r.gpuMeshes.erase(it);
+            render::InvalidateShadowCache(r.frame.shadowCache);
+        }
 
         KES_ZONE(RENDER, "Upload mesh (cache miss)");
         const MeshData* data = assets.GetMesh(handle);
@@ -3863,6 +3952,7 @@ namespace kes::vk
         gpu.sections = data->sections;
         if (gpu.sections.empty())
             gpu.sections.push_back({ 0, gpu.indexCount, -1 });
+        gpu.revision = revision;
         return &(r.gpuMeshes[handle] = std::move(gpu));
     }
 
@@ -4147,7 +4237,104 @@ namespace kes::vk
     }
 
     // Init / shutdown / resize
-    bool RendererInit(Renderer& r, SDL_Window* window, const AppConfig& config)
+    // Debug draw pipelines (debug_draw.slang): DebugVertex input, premultiplied alpha, no depth attachment.
+    static bool CreateDebugPipelines(Renderer& r)
+    {
+        r.debugVS = CreateShaderModuleFromBinary(r, kEngineShaderDebugDraw, ShaderStage::Vertex);
+        r.debugPS = r.debugVS ? CreateShaderModuleFromBinary(r, kEngineShaderDebugDraw, ShaderStage::Pixel) : VK_NULL_HANDLE;
+        if (!r.debugVS || !r.debugPS)
+            return false;
+
+        VkPipelineShaderStageCreateInfo stages[2] = {};
+        stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stages[0].module = r.debugVS;
+        stages[0].pName = "main";
+        stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].module = r.debugPS;
+        stages[1].pName = "main";
+
+        VkVertexInputBindingDescription binding = { 0, sizeof(DebugVertex), VK_VERTEX_INPUT_RATE_VERTEX };
+        VkVertexInputAttributeDescription attributes[2] = {};
+        attributes[0] = { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(offsetof(DebugVertex, x)) };
+        attributes[1] = { 1, 0, VK_FORMAT_R8G8B8A8_UNORM, static_cast<uint32_t>(offsetof(DebugVertex, color)) };
+        VkPipelineVertexInputStateCreateInfo vertexInput = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+        vertexInput.vertexBindingDescriptionCount = 1;
+        vertexInput.pVertexBindingDescriptions = &binding;
+        vertexInput.vertexAttributeDescriptionCount = 2;
+        vertexInput.pVertexAttributeDescriptions = attributes;
+
+        VkPipelineInputAssemblyStateCreateInfo inputAssembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+        VkPipelineViewportStateCreateInfo viewportState = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+        viewportState.viewportCount = 1;
+        viewportState.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo rasterizer = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+        rasterizer.cullMode = VK_CULL_MODE_NONE;
+        rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
+        rasterizer.lineWidth = 1.0f;
+        VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+        multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo depthStencil = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+
+        VkPipelineColorBlendAttachmentState blendAttachment = {};
+        blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        blendAttachment.blendEnable = VK_TRUE;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+        VkPipelineColorBlendStateCreateInfo colorBlend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+        colorBlend.attachmentCount = 1;
+        colorBlend.pAttachments = &blendAttachment;
+
+        const VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+        VkPipelineDynamicStateCreateInfo dynamicState = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+        dynamicState.dynamicStateCount = 2;
+        dynamicState.pDynamicStates = dynamicStates;
+
+        VkGraphicsPipelineCreateInfo pipelineInfo = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+        pipelineInfo.stageCount = 2;
+        pipelineInfo.pStages = stages;
+        pipelineInfo.pVertexInputState = &vertexInput;
+        pipelineInfo.pInputAssemblyState = &inputAssembly;
+        pipelineInfo.pViewportState = &viewportState;
+        pipelineInfo.pRasterizationState = &rasterizer;
+        pipelineInfo.pMultisampleState = &multisample;
+        pipelineInfo.pDepthStencilState = &depthStencil;
+        pipelineInfo.pColorBlendState = &colorBlend;
+        pipelineInfo.pDynamicState = &dynamicState;
+        pipelineInfo.layout = r.debugPipelineLayout;
+        pipelineInfo.renderPass = r.backbufferRenderPass;
+
+        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+        VK_CHECK_RET(vkCreateGraphicsPipelines(r.device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &r.debugLinePipeline), "vkCreateGraphicsPipelines (debug lines)", false);
+        inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VK_CHECK_RET(vkCreateGraphicsPipelines(r.device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &r.debugTrianglePipeline), "vkCreateGraphicsPipelines (debug triangles)", false);
+        return true;
+    }
+
+    static VkDescriptorSet AllocateSampledImageDescriptorSet(Renderer& r, VkImageView view, VkDescriptorSetLayout layout)
+    {
+        VkDescriptorSet set = AllocateDescriptorSet(r, layout);
+        if (!set)
+            return VK_NULL_HANDLE;
+        VkDescriptorImageInfo imageInfo = {};
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        imageInfo.imageView = view;
+        VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+        write.dstSet = set;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        write.pImageInfo = &imageInfo;
+        vkUpdateDescriptorSets(r.device, 1, &write, 0, nullptr);
+        return set;
+    }
+
+    bool RendererInit(Renderer& r, SDL_Window* window, const NativeRenderSurface* native, const AppConfig& config)
     {
         r.windowWidth = config.windowWidth;
         r.windowHeight = config.windowHeight;
@@ -4159,7 +4346,7 @@ namespace kes::vk
 
         // Order matters: immutable samplers before the set layouts, render passes
         // before targets and pipelines, command pools before any upload.
-        bool ok = CreateInstance(r, window) && SelectPhysicalDevice(r) && CreateLogicalDevice(r) && ChooseDepthFormats(r);
+        bool ok = CreateInstance(r, window, native) && SelectPhysicalDevice(r) && CreateLogicalDevice(r) && ChooseDepthFormats(r);
         if (ok)
             r.msaaSamples = ChooseMsaaSamples(r, r.options.msaaSamples);
         ok = ok && CreateSamplers(r) && CreateDescriptorSetLayouts(r) && CreatePipelineLayouts(r) && CreateDescriptorPool(r) &&
@@ -4182,6 +4369,14 @@ namespace kes::vk
         {
             r.uiWhiteDescriptorSet = AllocateTextureDescriptorSet(r, r.whiteTexture.view, r.uiTexSetLayout);
             ok = r.uiWhiteDescriptorSet != VK_NULL_HANDLE;
+        }
+        if (ok)
+        {
+            // Non-fatal: RenderDebug draws nothing without them.
+            if (CreateDebugPipelines(r))
+                r.debugNoDepthDescriptorSet = AllocateSampledImageDescriptorSet(r, r.whiteTexture.view, r.debugSetLayout);
+            else
+                EngineLog("Debug draw pipelines unavailable; RenderDebug is disabled.");
         }
         if (!ok)
         {
@@ -4471,6 +4666,17 @@ namespace kes::vk
             }
             r.retiredUiTextures.erase(std::remove_if(r.retiredUiTextures.begin(), r.retiredUiTextures.end(), finished),
                 r.retiredUiTextures.end());
+        }
+        if (!r.retiredMeshes.empty())
+        {
+            auto finished = [&r](const RetiredMesh& retired)
+            { return retired.lastUsableFrame + kMaxFramesInFlight <= r.frameNumber; };
+            for (RetiredMesh& retired : r.retiredMeshes)
+            {
+                if (finished(retired))
+                    DestroyGPUMesh(r, retired.mesh);
+            }
+            r.retiredMeshes.erase(std::remove_if(r.retiredMeshes.begin(), r.retiredMeshes.end(), finished), r.retiredMeshes.end());
         }
 
         r.commandBuffer = frame.commandBuffer;
@@ -4998,7 +5204,11 @@ namespace kes::vk
         const bool reflectionsWanted = r.ssrFramebuffer && render::WantsScreenReflections(framePost, r.options);
         if (!reflectionsWanted)
             r.historyValid = false;
-        r.prepassThisFrame = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted;
+        r.prepassThisFrame = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted ||
+            (r.options.depthPrepass && r.prepassFramebuffer);
+        std::memcpy(r.debugViewProj, unjitteredViewProj, sizeof(r.debugViewProj));
+        r.debugNearPlane = camera.nearPlane;
+        r.debugFarPlane = camera.farPlane;
         if (!r.cascadeShadows.arrayView)
         {
             r.frame.scene.shadowParams[3] = 0.0f;
@@ -5435,6 +5645,143 @@ namespace kes::vk
         }
     }
 
+    void RendererRenderDebug(Renderer& r, const DebugDrawList& drawList)
+    {
+        if (!r.backbufferPassOpen || drawList.Empty() || drawList.vertices.empty() || !r.debugLinePipeline || !r.debugNoDepthDescriptorSet)
+            return;
+
+        KES_ZONE_FN(RENDER);
+        KES_VK_GPU_ZONE(r, "Debug draw");
+
+        FrameResources& frame = r.frames[r.frameIndex];
+        const VkDeviceSize vertexBytes = drawList.vertices.size() * sizeof(DebugVertex);
+        if (!EnsureStreamBuffer(r, frame.debugVertices, vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
+            return;
+        std::memcpy(frame.debugVertices.mapped, drawList.vertices.data(), static_cast<size_t>(vertexBytes));
+
+        const VkViewport viewport = BuildPresentationViewport(r);
+        vkCmdSetViewport(r.commandBuffer, 0, 1, &viewport);
+        const VkRect2D scissor = { { 0, 0 }, r.swapchainExtent };
+        vkCmdSetScissor(r.commandBuffer, 0, 1, &scissor);
+
+        const bool haveDepth = r.prepassThisFrame && r.debugDepthDescriptorSet;
+        render::DebugDrawCBData constants = render::BuildDebugDrawConstants(r.debugViewProj, r.debugNearPlane, r.debugFarPlane, viewport.x, viewport.y + viewport.height,
+            viewport.width, -viewport.height, r.renderWidth, r.renderHeight, haveDepth);
+        const VkDescriptorSet set = haveDepth ? r.debugDepthDescriptorSet : r.debugNoDepthDescriptorSet;
+        vkCmdBindDescriptorSets(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r.debugPipelineLayout, 0, 1, &set, 0, nullptr);
+        const VkDeviceSize vertexOffset = 0;
+        vkCmdBindVertexBuffers(r.commandBuffer, 0, 1, &frame.debugVertices.buffer, &vertexOffset);
+
+        VkPipeline bound = VK_NULL_HANDLE;
+        const uint32_t vertexCount = static_cast<uint32_t>(drawList.vertices.size());
+        for (const DebugDrawBatch& batch : drawList.batches)
+        {
+            if (batch.vertexCount == 0 || batch.firstVertex >= vertexCount)
+                continue;
+            const uint32_t count = std::min(batch.vertexCount, vertexCount - batch.firstVertex);
+            const VkPipeline pipeline = batch.topology == DebugTopology::Lines ? r.debugLinePipeline : r.debugTrianglePipeline;
+            if (pipeline != bound)
+            {
+                vkCmdBindPipeline(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                bound = pipeline;
+            }
+            constants.depthParams[3] = std::clamp(batch.occludedAlpha, 0.0f, 1.0f);
+            vkCmdPushConstants(r.commandBuffer, r.debugPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                sizeof(constants), &constants);
+            vkCmdDraw(r.commandBuffer, count, 1, batch.firstVertex, 0);
+        }
+    }
+
+    void RendererRequestCapture(Renderer& r)
+    {
+        r.captureRequested = true;
+    }
+
+    bool RendererTakeCapture(Renderer& r, std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight)
+    {
+        if (!r.captureReady)
+            return false;
+        r.captureReady = false;
+        outRgba = std::move(r.capturePixels);
+        r.capturePixels.clear();
+        outWidth = r.captureWidth;
+        outHeight = r.captureHeight;
+        return true;
+    }
+
+    // Records the swapchain image -> host buffer copy after the backbuffer pass (layout PRESENT_SRC).
+    static bool RecordCapture(Renderer& r)
+    {
+        const VkExtent2D extent = r.swapchainExtent;
+        const VkDeviceSize size = static_cast<VkDeviceSize>(extent.width) * extent.height * 4u;
+        if (size == 0)
+            return false;
+        if (r.captureSize < size)
+        {
+            r.captureMapped = nullptr;
+            DestroyBuffer(r, r.captureBuffer, r.captureMemory);
+            r.captureSize = 0;
+            if (!CreateBuffer(r, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                    r.captureBuffer, r.captureMemory, &r.captureMapped))
+                return false;
+            r.captureSize = size;
+        }
+
+        const VkImage image = r.swapchainImages[r.currentSwapchainImageIndex];
+        VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        vkCmdPipelineBarrier(r.commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+        VkBufferImageCopy region = {};
+        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.imageExtent = { extent.width, extent.height, 1 };
+        vkCmdCopyImageToBuffer(r.commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r.captureBuffer, 1, &region);
+
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.dstAccessMask = 0;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        vkCmdPipelineBarrier(r.commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+        VkBufferMemoryBarrier hostBarrier = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+        hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        hostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        hostBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        hostBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        hostBarrier.buffer = r.captureBuffer;
+        hostBarrier.size = size;
+        vkCmdPipelineBarrier(r.commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &hostBarrier, 0, nullptr);
+        return true;
+    }
+
+    static void ReadCapture(Renderer& r)
+    {
+        const VkExtent2D extent = r.swapchainExtent;
+        const size_t pixelCount = static_cast<size_t>(extent.width) * extent.height;
+        r.capturePixels.resize(pixelCount * 4u);
+        const uint8_t* src = static_cast<const uint8_t*>(r.captureMapped);
+        const bool bgra = r.swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM || r.swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB;
+        for (size_t i = 0; i < pixelCount; ++i)
+        {
+            const uint8_t* in = src + i * 4u;
+            uint8_t* out = r.capturePixels.data() + i * 4u;
+            out[0] = bgra ? in[2] : in[0];
+            out[1] = in[1];
+            out[2] = bgra ? in[0] : in[2];
+            out[3] = 255;
+        }
+        r.captureWidth = static_cast<int>(extent.width);
+        r.captureHeight = static_cast<int>(extent.height);
+        r.captureReady = true;
+    }
+
     void RendererPresent(Renderer& r)
     {
         if (!r.frameActive)
@@ -5445,6 +5792,9 @@ namespace kes::vk
             vkCmdEndRenderPass(r.commandBuffer);
             r.backbufferPassOpen = false;
         }
+
+        const bool capture = r.captureRequested && r.haveSwapchainImage && r.swapchainCanCopy && RecordCapture(r);
+        r.captureRequested = false;
 
         vkEndCommandBuffer(r.commandBuffer);
 
@@ -5466,6 +5816,12 @@ namespace kes::vk
             KES_ZONE(RENDER, "vkQueueSubmit");
             if (!CheckGpuResult(r, vkQueueSubmit(r.graphicsQueue, 1, &submitInfo, r.frames[r.frameIndex].inFlightFence), "vkQueueSubmit"))
                 r.haveSwapchainImage = false;
+        }
+        if (capture && r.haveSwapchainImage)
+        {
+            KES_ZONE(RENDER, "Frame capture (fence wait)");
+            if (CheckGpuResult(r, vkWaitForFences(r.device, 1, &r.frames[r.frameIndex].inFlightFence, VK_TRUE, UINT64_MAX), "vkWaitForFences (capture)"))
+                ReadCapture(r);
         }
 
         if (r.haveSwapchainImage)
@@ -5513,7 +5869,7 @@ namespace kes::vk
         {
             if (r.surface)
             {
-                SDL_Vulkan_DestroySurface(r.instance, r.surface, nullptr);
+                vkDestroySurfaceKHR(r.instance, r.surface, nullptr);
                 r.surface = VK_NULL_HANDLE;
             }
             if (r.instance)
@@ -5539,6 +5895,9 @@ namespace kes::vk
         for (RetiredUiTexture& retired : r.retiredUiTextures)
             DestroyGPUTexture(r, retired.texture);
         r.retiredUiTextures.clear();
+        for (RetiredMesh& retired : r.retiredMeshes)
+            DestroyGPUMesh(r, retired.mesh);
+        r.retiredMeshes.clear();
         if (r.uiWhiteDescriptorSet)
         {
             vkFreeDescriptorSets(r.device, r.descriptorPool, 1, &r.uiWhiteDescriptorSet);
@@ -5561,6 +5920,7 @@ namespace kes::vk
         for (FrameResources& frame : r.frames)
         {
             DestroyStreamBuffer(r, frame.uiVertices);
+            DestroyStreamBuffer(r, frame.debugVertices);
             DestroyStreamBuffer(r, frame.uiIndices);
             DestroyStreamBuffer(r, frame.clusterLights);
             DestroyStreamBuffer(r, frame.clusterGrid);
@@ -5605,8 +5965,17 @@ namespace kes::vk
             VkShaderModule* vs;
             VkShaderModule* ps;
         } fixedPipelines[] = {
-            { &r.uiPipeline, &r.uiVS, &r.uiPS }, { &r.tonemapPipeline, &r.tonemapVS, &r.tonemapPS }, { &r.skyPipeline, &r.skyVS, &r.skyPS }
+            { &r.uiPipeline, &r.uiVS, &r.uiPS }, { &r.tonemapPipeline, &r.tonemapVS, &r.tonemapPS }, { &r.skyPipeline, &r.skyVS, &r.skyPS },
+            { &r.debugLinePipeline, &r.debugVS, &r.debugPS }
         };
+        if (r.debugTrianglePipeline)
+        {
+            vkDestroyPipeline(r.device, r.debugTrianglePipeline, nullptr);
+            r.debugTrianglePipeline = VK_NULL_HANDLE;
+        }
+        r.captureMapped = nullptr;
+        DestroyBuffer(r, r.captureBuffer, r.captureMemory);
+        r.captureSize = 0;
         for (const auto& entry : fixedPipelines)
         {
             if (*entry.pipeline)
@@ -5652,7 +6021,7 @@ namespace kes::vk
             r.descriptorPool = VK_NULL_HANDLE;
         }
         for (VkPipelineLayout* layout : { &r.meshPipelineLayout, &r.sslPipelineLayout, &r.skyPipelineLayout, &r.tonemapPipelineLayout, &r.blitPipelineLayout,
-                 &r.exposurePipelineLayout, &r.uiPipelineLayout })
+                 &r.exposurePipelineLayout, &r.uiPipelineLayout, &r.debugPipelineLayout })
         {
             if (*layout)
             {
@@ -5660,7 +6029,7 @@ namespace kes::vk
                 *layout = VK_NULL_HANDLE;
             }
         }
-        for (VkDescriptorSetLayout* layout : { &r.uiTexSetLayout, &r.uboSetLayout, &r.materialSetLayout, &r.globalSetLayout, &r.texSetLayout,
+        for (VkDescriptorSetLayout* layout : { &r.uiTexSetLayout, &r.debugSetLayout, &r.uboSetLayout, &r.materialSetLayout, &r.globalSetLayout, &r.texSetLayout,
                  &r.tonemapSetLayout, &r.exposureSetLayout, &r.skySetLayout, &r.sslSetLayout })
         {
             if (*layout)
@@ -5689,7 +6058,7 @@ namespace kes::vk
 
         if (r.surface)
         {
-            SDL_Vulkan_DestroySurface(r.instance, r.surface, nullptr);
+            vkDestroySurfaceKHR(r.instance, r.surface, nullptr);
             r.surface = VK_NULL_HANDLE;
         }
 
@@ -5725,7 +6094,15 @@ namespace
         bool Init(SDL_Window* window, const AppConfig& config) override
         {
             // RendererInit releases everything it created on failure.
-            m_initialized = kes::vk::RendererInit(m_state, window, config);
+            m_initialized = kes::vk::RendererInit(m_state, window, nullptr, config);
+            if (!m_initialized)
+                m_state = {};
+            return m_initialized;
+        }
+
+        bool InitEmbedded(const NativeRenderSurface& surface, const AppConfig& config) override
+        {
+            m_initialized = surface.window && kes::vk::RendererInit(m_state, nullptr, &surface, config);
             if (!m_initialized)
                 m_state = {};
             return m_initialized;
@@ -5755,6 +6132,12 @@ namespace
         void PreloadAssets(const AssetSystem& assets) override { kes::vk::RendererPreloadAssets(m_state, assets); }
 
         void BeginBackbufferOverlay() override { kes::vk::RendererBeginBackbufferOverlay(m_state); }
+        void RenderDebug(const DebugDrawList& drawList) override { kes::vk::RendererRenderDebug(m_state, drawList); }
+        void RequestCapture() override { kes::vk::RendererRequestCapture(m_state); }
+        bool TakeCapture(std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight) override
+        {
+            return kes::vk::RendererTakeCapture(m_state, outRgba, outWidth, outHeight);
+        }
 
         UiTextureHandle CreateUiTexture(int width, int height, const uint8_t* rgbaPixels) override
         {

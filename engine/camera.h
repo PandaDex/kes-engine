@@ -16,6 +16,8 @@ struct Camera
     float yaw = 0.0f;
     
     float fovY = kCameraFovYRadians;
+    float nearPlane = kCameraNearPlane;
+    float farPlane = kCameraFarPlane;
 };
 
 struct CameraViewData
@@ -23,6 +25,8 @@ struct CameraViewData
     float view[16];
     float projection[16];
     float viewProjection[16];
+    float nearPlane;
+    float farPlane;
 };
 
 void CameraBuildMatrices(
