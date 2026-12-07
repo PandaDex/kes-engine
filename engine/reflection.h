@@ -1,6 +1,6 @@
 #pragma once
 
-// Markup for dec-gen (tools/decGen), compiled to nothing. Syntax: docs/engine-api.md.
+// Markup for dec-gen (tools/decGen), compiled to nothing. Syntax: docs/guides/entities.md.
 #define K_ENTITY(...)
 #define K_BASE(...)
 #define K_PROPERTY(...)

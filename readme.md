@@ -4,11 +4,11 @@
 `⚠️ The engine is slowly entering the beta stage. API will be more stable without often breaking changes, but things still can be broken. Use with caution; production use not recommended.` <br/>
 Lightweight modern game engine built with C++ 20, SDL3 and Vulkan or DirectX 11. Runs on Windows (including support for GDK  PC) and Linux.
 <br />
-Documentation is located in the `docs` directory, start with `docs/README.md`.
+Documentation is located in the `docs` directory, start with `docs/index.md`. The pages are Markdown for a Starlight site.
 
 ### Features
 
-**Rendering** (`docs/rendering.md`)
+**Rendering** (`docs/guides/rendering.md`)
 
 - Per-pixel PBR, HDR, sky ambient / IBL
 - Clustered point and spot lights (up to 4096), up to 4 directional lights
@@ -21,7 +21,7 @@ Documentation is located in the `docs` directory, start with `docs/README.md`.
 - Fog
 - Post processing: bloom, auto exposure, vignette, color grading, tonemappers, CAS sharpening, SSAO, contact shadows, SSR, depth of field, motion blur, post-process volumes
 - Anti-aliasing: MSAA, FXAA, CMAA2, TAA
-- Particle system with particle lights (`.kfx`, `docs/particles.md`)
+- Particle system with particle lights (`.kfx`, `docs/guides/particles.md`)
 
 **Gameplay & runtime**
 
@@ -31,11 +31,11 @@ Documentation is located in the `docs` directory, start with `docs/README.md`.
 - Animation system with animation graphs and state machines
 - Audio with Steam Audio spatialization (HRTF, occlusion, reflections driven by physics materials)
 - Input handling with input maps
-- UI system (HTML/CSS via RmlUi: `.rml` documents, `.rcss` style sheets, data binding, no scripting; showcase sample in `samples/ui`, see `docs/ui-system.md`)
-- Localization (key-based `.po` files, `docs/localization.md`)
+- UI system (HTML/CSS via RmlUi: `.rml` documents, `.rcss` style sheets, data binding, no scripting; showcase sample in `samples/ui`, see `docs/guides/ui.md`)
+- Localization (key-based `.po` files, `docs/guides/localization.md`)
 - Asset system with loose files or `.pak` archives (optional encryption)
-- Crash reporting (Crashpad minidumps, optional upload with player consent; see `docs/crash-reporting.md`)
-- Profiling with Tracy (`docs/profiling.md`)
+- Crash reporting (Crashpad minidumps, optional upload with player consent; see `docs/guides/crash-reporting.md`)
+- Profiling with Tracy (`docs/guides/profiling.md`)
 
 **Tools**
 
@@ -73,7 +73,7 @@ To publish new binaries, upload `external.zip` to a release tagged `external-v<N
 2. Start `tools/bin/kesBuildLauncher`.
 3. Pick a build profile and build it. This configures and compiles the engine and the game.
 
-The engine build also produces the KES Editor (when Qt 6 is found), `pak-tool`, `dec-gen`, the samples and the tests. See `docs/tools-and-pipeline.md` for more on the tools.
+The engine build also produces the KES Editor (when Qt 6 is found), `pak-tool`, `dec-gen`, the samples and the tests. See `docs/guides/editor.md` and `docs/guides/packaging.md` for more on the tools.
 
 ## CMake presets
 

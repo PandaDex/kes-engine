@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 
-// Crash capture through sentry-native + Crashpad (docs/crash-reporting.md).
+// Crash capture through sentry-native + Crashpad (docs/guides/crash-reporting.md).
 // Every function is a no-op when the reporter is compiled out or not running,
 // so a missing crashpad_handler never stops the game.
 

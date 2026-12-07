@@ -144,7 +144,7 @@ public:
     bool GetAudioReflections() const { return m_audioReflections; }
     void ApplyAudioSettings();
 
-    // Player consent to upload crash reports (docs/crash-reporting.md). Off until
+    // Player consent to upload crash reports (docs/guides/crash-reporting.md). Off until
     // the game asks; applied live.
     void SetCrashReportUploadEnabled(bool enabled);
     bool IsCrashReportUploadEnabled() const { return m_crashReportUpload; }

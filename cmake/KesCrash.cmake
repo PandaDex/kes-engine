@@ -1,6 +1,6 @@
 # Crash reporting: sentry-native with its Crashpad backend (external/sentry-native,
 # a git submodule). Crashes are captured by a separate crashpad_handler process, so
-# stack overflows and heap corruption still produce a minidump. See docs/crash-reporting.md.
+# stack overflows and heap corruption still produce a minidump. See docs/guides/crash-reporting.md.
 #
 #   KES_CRASH_REPORTER   build it in (default ON, forced OFF with KES_SANITIZE)
 #   KES_CRASH_DSN        where to upload reports; empty keeps them on the player's machine

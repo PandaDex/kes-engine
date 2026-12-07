@@ -6,7 +6,7 @@
 #include <vector>
 #include "po_catalog.h"
 
-// One .po file per language in content/localization (docs/localization.md).
+// One .po file per language in content/localization (docs/guides/localization.md).
 // msgid is the key and msgstr the text. A missing translation falls back to
 // the source language file, then to "#Key". Main thread only.
 
