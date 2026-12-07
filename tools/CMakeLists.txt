@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(KesTools LANGUAGES CXX)
+project(KesTools LANGUAGES C CXX)
 
 set(KES_TOOLS_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bin" CACHE PATH "Where built tool executables are collected")
 
