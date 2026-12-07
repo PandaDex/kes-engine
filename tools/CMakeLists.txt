@@ -82,17 +82,20 @@ if(KES_TOOLS_BUILD_EDITOR)
         set(editor_build_type_arg "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}")
     endif()
     string(REPLACE ";" "|" editor_prefix_path "${CMAKE_PREFIX_PATH}")
-    ExternalProject_Add(kes_editor
+ExternalProject_Add(kes_editor
         SOURCE_DIR "${KES_ROOT_DIR}"
         BINARY_DIR "${editor_build_dir}"
         LIST_SEPARATOR |
         CMAKE_ARGS
             ${editor_build_type_arg}
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
             "-DCMAKE_PREFIX_PATH=${editor_prefix_path}"
             "-DQt6_DIR=${Qt6_DIR}"
             -DKES_BUILD_EDITOR=ON
             -DKES_BUILD_SAMPLES=OFF
             -DKES_BUILD_TESTS=OFF
+            -DKES_CRASH_REPORTER=OFF
             -DBUILD_TESTING=OFF
         BUILD_COMMAND "${CMAKE_COMMAND}" --build "${editor_build_dir}" --config $<CONFIG> --target forge
         INSTALL_COMMAND "${CMAKE_COMMAND}" -DSRC_DIR=${editor_out_dir} -DDST_DIR=${KES_TOOLS_BIN_DIR}
