@@ -49,7 +49,7 @@ void SkinnedModelEntity::Start()
 
 namespace
 {
-    // Slot handles for a model: override (by slot name) > the slot's .kmodel material > 0 (the object's material).
+    // Slot handles for a model: override (by slot name) > the slot's .mdl material > 0 (the object's material).
     void ResolveSlotMaterials(AssetSystem& assets, const KModelData* model,
         const std::vector<std::pair<std::string, std::string>>& overrides, std::vector<MaterialHandle>& out)
     {

@@ -45,7 +45,7 @@ The engine owns the main loop and every system. Game code runs in two places:
 
 **Handles.** Assets, colliders, voices, particle systems and scene objects are referred to by integer handles (`ModelHandle`, `ColliderHandle`, `AudioVoiceId`, ...). 0 is always "none" or "failed". Handles stay valid until the object is removed or the level is cleared.
 
-**Paths.** Asset paths are relative to the content root and use forward slashes: `"meshes/crate.kmodel"`.
+**Paths.** Asset paths are relative to the content root and use forward slashes: `"meshes/crate.mdl"`.
 
 **Failure.** Functions that can fail return `bool` or a 0 handle and log why. They don't throw.
 

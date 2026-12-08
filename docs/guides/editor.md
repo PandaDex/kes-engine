@@ -15,16 +15,16 @@ On first start the editor asks for the game's `.kproject` (here `game/kes.kproje
 
 1. Draw brushes with the Block tool (Shift+B): pick a shape in Tool Options, then drag in a 2D view or on a surface in the 3D view.
 2. Apply materials: drag a `.mat` from the Asset Browser onto a face (Shift to cover the whole object), or use the Material tool (Shift+A).
-3. Place entities with the Entity tool (Shift+E), or drag a `.kmodel`, `.kfx` or `.snd` from the Asset Browser into a view.
+3. Place entities with the Entity tool (Shift+E), or drag a `.mdl`, `.kfx` or `.snd` from the Asset Browser into a view.
 4. Wire entities together on the **Outputs** tab of Properties ([MapScript](mapscript.md)).
-5. Save the `.fmap` under `content/maps/` and press **F9** to compile the `.fmapc` next to it.
+5. Save the `.map` under `content/maps/` and press **F9** to compile the `.mapc` next to it.
 
-The game loads only the `.fmapc`. The `.fmap` stays in the content folder but is left out of packages.
+The game loads only the `.mapc`. The `.map` stays in the content folder but is left out of packages.
 
 Compile from a script without opening the editor:
 
 ```sh
-kes-editor --compile game/content/maps/startup.fmap game/content/maps/startup.fmapc
+kes-editor --compile game/content/maps/startup.map game/content/maps/startup.mapc
 ```
 
 It uses the nearest `.kproject` above the map.
@@ -77,12 +77,12 @@ The bottom dock shows the content folder. Double-click an asset to open it in it
 
 | Source | Result | Folder |
 | --- | --- | --- |
-| `.fbx`, `.gltf`, `.glb`, `.obj` | `.kmodel` | `meshes/` |
-| `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga` | `.ktex` | `textures/` |
-| `.hdr` | `.kenv` | `textures/environments/` |
+| `.fbx`, `.gltf`, `.glb`, `.obj` | `.mdl` | `meshes/` |
+| `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga` | `.tex` | `textures/` |
+| `.hdr` | `.env` | `textures/environments/` |
 | `.wav`, `.mp3`, `.ogg` | `.snd` | `sounds/` |
 
-When the browser has a subfolder open, imports go there instead. Animations in glTF and FBX files become `<model>_<clip>.kanim` next to the model. FBX files are converted to glTF by `FBX2glTF` first, which comes with the external binaries.
+When the browser has a subfolder open, imports go there instead. Animations in glTF and FBX files become `<model>_<clip>.anim` next to the model. FBX files are converted to glTF by `FBX2glTF` first, which comes with the external binaries.
 
 Re-importing a file keeps the settings made in the editor: texture group and overrides, material slot assignments, LOD settings.
 
@@ -92,9 +92,9 @@ See [Assets](assets.md) for what each format holds.
 
 | Tab | Opens | |
 | --- | --- | --- |
-| Map | `.fmap` | always the first tab |
-| Model | `.kmodel` | material slots, sockets, colliders, child models, LODs, clip preview |
-| Texture | `.ktex` | texture group, compression and overrides, with a live preview of the cooked result |
+| Map | `.map` | always the first tab |
+| Model | `.mdl` | material slots, sockets, colliders, child models, LODs, clip preview |
+| Texture | `.tex` | texture group, compression and overrides, with a live preview of the cooked result |
 | Shader Graph | `.slangnodes`, `.mat` | node-based material shaders, see [Shaders](shaders.md#shader-graph) |
 | Physics Material | `.physmat` | density and acoustic values, with presets |
 | Animation Graph | `.ag` | blend trees and state machines, see [Animation](animation.md) |

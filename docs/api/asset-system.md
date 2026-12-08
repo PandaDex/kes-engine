@@ -19,15 +19,15 @@ Sounds are loaded by [AudioSystem](audio-system.md), particle systems by [Partic
 
 | Function | Returns | File |
 | --- | --- | --- |
-| `LoadModel(path)` | `ModelHandle` | `.kmodel` |
-| `LoadMesh(path)` | `MeshHandle` | a `.kmodel`'s geometry as one mesh |
+| `LoadModel(path)` | `ModelHandle` | `.mdl` |
+| `LoadMesh(path)` | `MeshHandle` | a `.mdl`'s geometry as one mesh |
 | `LoadMaterial(path)` | `MaterialHandle` | `.mat`, plus its physics material |
 | `LoadPhysicsMaterial(path)` | `PhysicsMaterialHandle` | `.physmat` |
 | `LoadShader(path)` | `ShaderHandle` | `.shader` |
-| `LoadAnimationClip(path)` | `AnimationClipHandle` | `.kanim` |
+| `LoadAnimationClip(path)` | `AnimationClipHandle` | `.anim` |
 | `LoadAnimBlendTree(path)` | `AnimBlendTreeHandle` | `.ag` |
 | `LoadAnimationGraph(path)` | `AnimationGraphHandle` | `.kagraph` (older format) |
-| `LoadEnvironment(path)` | `EnvironmentHandle` | `.kenv` |
+| `LoadEnvironment(path)` | `EnvironmentHandle` | `.env` |
 
 All take `const char*` and return 0 on failure.
 

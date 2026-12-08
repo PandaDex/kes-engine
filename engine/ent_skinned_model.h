@@ -13,26 +13,26 @@
 
 // Properties beyond the model and animation paths:
 //   Material.<slot>  material for one material slot of the model; it wins over the slot's own
-//             material in the .kmodel, which wins over Material, then the model's default material
+//             material in the .mdl, which wins over Material, then the model's default material
 //   AnimGraph a .ag blend tree, or the older state-machine graph
 //   Collider  "Box" or "Sphere": a collider fitted to the mesh bounds. Without it the
-//             colliders saved in the .kmodel are used, if it has any: those on the model
+//             colliders saved in the .mdl are used, if it has any: those on the model
 //             root form the entity's body, those on bones follow the animation as kinematic
 //             bodies. A Dynamic model puts all of them in one rigid body in the bind pose.
 //   Dynamic   true/false  simulate it as a rigid body (default false)
 //   Density, Friction, Restitution  for dynamic models
 // One class, two names: StaticMeshEntity is the same entity without the animation keys.
 K_ENTITY(Point, Name="StaticMeshEntity", Bases="Targetname, Angles, RigidBody, Occlusion", Color="200 120 255",
-         Size="-16 -16 -16, 16 16 16", Description="Model without animation (.kmodel).", Exclude="AnimGraph, AnimClip")
+         Size="-16 -16 -16, 16 16 16", Description="Model without animation (.mdl).", Exclude="AnimGraph, AnimClip")
 K_ENTITY(Point, Bases="Targetname, Angles, RigidBody, Occlusion", Color="220 100 255", Size="-16 -16 -16, 16 16 16",
-         Description="Animated model (.kmodel with bones).")
+         Description="Animated model (.mdl with bones).")
 class SkinnedModelEntity : public Entity
 {
-    K_KEY(Model, studio, Label="Model", Help="Mesh asset (.kmodel)")
+    K_KEY(Model, studio, Label="Model", Help="Mesh asset (.mdl)")
     K_KEY(Material, material, Label="Material", Help="Material asset (.mat) for parts whose slot has no material")
     K_KEY(Scale, vector, Label="Scale", Default="1 1 1")
     K_KEY(AnimGraph, animgraph, Label="Animation Graph", Help="Animation graph asset (.ag)")
-    K_KEY(AnimClip, animation, Label="Animation Clip", Help="Clip to play without a graph (.kanim)")
+    K_KEY(AnimClip, animation, Label="Animation Clip", Help="Clip to play without a graph (.anim)")
     K_KEY(Collider, choices, Label="Collider", Default="", Help="Collider fitted to the mesh bounds.", Choices={ "" : "None", "Box" : "Box", "Sphere" : "Sphere" })
     K_KEY(ReceiveDecals, choices, Label="Receive Decals", Default="", Help="Default: models without bones receive decals, animated ones don't.",
           Choices={ "" : "Default", "1" : "Yes", "0" : "No" })

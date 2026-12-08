@@ -166,7 +166,7 @@ TEST_CASE("occlusion: skinned objects get animated world bounds")
     bone.name = "root";
     bone.nodeIndex = 0;
     model.bones.push_back(bone);
-    const std::string path = dir.File("skinned.kmodel");
+    const std::string path = dir.File("skinned.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), model));
 
     Fixture f;

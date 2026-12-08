@@ -26,7 +26,7 @@ Project {
     Company="KES"
     Version="1.0.0.0"
     AssetRoot="content"
-    StartupMap="maps/startup.fmapc"
+    StartupMap="maps/startup.mapc"
 }
 ```
 
@@ -83,14 +83,14 @@ kes_add_game(game
 
 ## Content
 
-Everything under `content/` is loaded by path relative to that folder: `maps/startup.fmapc`, `materials/brick.mat`, `sounds/door.snd`. The editor puts new files in these folders by default:
+Everything under `content/` is loaded by path relative to that folder: `maps/startup.mapc`, `materials/brick.mat`, `sounds/door.snd`. The editor puts new files in these folders by default:
 
 | Folder | Contents |
 | --- | --- |
-| `maps/` | `.fmap` sources and compiled `.fmapc` |
-| `meshes/` | `.kmodel`, plus `.kanim` clips imported with them |
+| `maps/` | `.map` sources and compiled `.mapc` |
+| `meshes/` | `.mdl`, plus `.anim` clips imported with them |
 | `materials/` | `.mat` |
-| `textures/` | `.ktex`, `textures/environments/` for `.kenv` skies |
+| `textures/` | `.tex`, `textures/environments/` for `.env` skies |
 | `sounds/` | `.snd` |
 | `particles/` | `.kfx` |
 | `physics/` | `.physmat` |

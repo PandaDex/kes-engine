@@ -3,5 +3,5 @@ Project {
     Company="KES"
     Version="1.0.0.0"
     AssetRoot="content"
-    StartupMap="maps/startup.fmapc"
+    StartupMap="maps/startup.mapc"
 }

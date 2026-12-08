@@ -13,8 +13,8 @@ Shading is metallic/roughness PBR: GGX specular, height-correlated Smith visibil
 
 ```txt
 Material {
-    BaseTexture = "textures/brick.ktex"
-    NormalTexture = "textures/brick_n.ktex"
+    BaseTexture = "textures/brick.tex"
+    NormalTexture = "textures/brick_n.tex"
     Roughness = 0.7
     PhysicsMaterial = "physics/brick.physmat"
 }
@@ -88,7 +88,7 @@ Without a sky entity, `app.sceneState.ambient` is used as a flat ambient colour 
 
 ### HDR environments
 
-Set the skybox's `Environment` to a `.kenv` (imported from an `.hdr`) and it replaces the gradient:
+Set the skybox's `Environment` to a `.env` (imported from an `.hdr`) and it replaces the gradient:
 
 - the background samples the environment's sky cube, times `SkyIntensity`
 - ambient light and reflections use its baked SH9 and reflection cube, times `AmbientIntensity`
@@ -108,7 +108,7 @@ The sun in an HDR image lights the scene through ambient light and reflections b
 
 Decals are blended into the surface before lighting, so lights, AO and reflections all see them. Transparent and unlit materials don't receive decals, and neither do animated models by default (`ReceiveDecals` on the model entity changes that).
 
-Up to 1024 visible decals a frame and 255 per cluster. Decal textures are copied into atlases the first time they are seen. A square, cooked `.ktex` in the matching group is copied as is; anything else is re-encoded, which costs a moment at load.
+Up to 1024 visible decals a frame and 255 per cluster. Decal textures are copied into atlases the first time they are seen. A square, cooked `.tex` in the matching group is copied as is; anything else is re-encoded, which costs a moment at load.
 
 From code: `Scene::CreateDecal`, `FindDecal`, `RemoveDecal`.
 

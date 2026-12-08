@@ -57,7 +57,7 @@ Values are float4. Scalars widen to vectors and wider values are cut to what the
 
 - **Sprite**: camera-facing quads, optionally stretched along velocity or facing a fixed axis. Uses a `.mat` for base colour and texture (without a texture a sprite is a soft disc). Blend modes Additive, Alpha and Premultiplied. Flipbooks through `SubImages` (columns rows) and the Sub UV Animation module. Optional back-to-front sorting, lighting and an emissive multiplier.
 - **Ribbon**: a strip through the emitter's particles from newest to oldest, for trails. Width per particle, Stretch or Tile texturing.
-- **Mesh**: a `.kmodel` per particle, rotated by the particle or its velocity. Drawn like scene objects, shadows included.
+- **Mesh**: a `.mdl` per particle, rotated by the particle or its velocity. Drawn like scene objects, shadows included.
 - **Light**: turns particles into lights, see below.
 
 Sprite and ribbon batches draw in `SortOrder` (higher on top), then alpha-blended before additive, then far to near.

@@ -48,7 +48,7 @@ Output goes to `out/package/` (`KES_PACKAGE_DIR`):
 The staged folder holds:
 
 - the executable and its shared libraries
-- `content/game.pak`: game content and compiled game shaders, without `.slang`, `.slangnodes` or `.fmap` sources
+- `content/game.pak`: game content and compiled game shaders, without `.slang`, `.slangnodes` or `.map` sources
 - `content/engine.pak`: engine assets and shaders
 - the Crashpad handler
 - `config/`, unless it's compiled into the executable (`KES_EMBED_CONFIG`, on in the packaging presets)

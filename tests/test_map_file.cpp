@@ -127,7 +127,7 @@ namespace
 
     bool Load(const kestest::TempDir& dir, const Writer& map, CompiledMap& out)
     {
-        const std::string path = dir.File("test.fmapc");
+        const std::string path = dir.File("test.mapc");
         kestest::WriteBytes(path, map.data);
         return LoadCompiledMap(path.c_str(), out);
     }

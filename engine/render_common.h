@@ -285,7 +285,7 @@ namespace render
     static_assert(sizeof(ExposureCBData) == 48, "ExposureCB layout");
 
     MaterialCBData BuildMaterialConstants(const MaterialData* material, uint32_t textureFlags);
-    // cubeSky: the sky cube of the scene's .kenv is bound.
+    // cubeSky: the sky cube of the scene's .env is bound.
     SkyCBData BuildSkyConstants(const SkySettings& sky, const Camera& camera, float aspect, bool cubeSky = false);
 
     // Shadows
@@ -467,7 +467,7 @@ namespace render
         }
     }
 
-    // Ambient environment (IBL) from the sky's .kenv, the sky gradient, or the
+    // Ambient environment (IBL) from the sky's .env, the sky gradient, or the
     // flat SceneState::ambient when no sky is active. Rebuilt only when its key changes.
     struct EnvironmentMaps
     {
@@ -477,13 +477,13 @@ namespace render
         // RGBA16F texels: faces[mip][face], face order +X -X +Y -Y +Z -Z, rows top to bottom.
         std::vector<uint16_t> faces[kEnvironmentMipCount][6];
         float sh[9][4] = {};
-        bool fromFile = false; // .kenv: intensity and rotation are applied in the shader
+        bool fromFile = false; // .env: intensity and rotation are applied in the shader
     };
     uint64_t EnvironmentKey(const SceneState& state, const Scene& scene, const AssetSystem& assets);
     void BuildEnvironment(const SceneState& state, const Scene& scene, const AssetSystem& assets, EnvironmentMaps& out);
     // Copies the SH coefficients, intensity and rotation into the scene constants.
     void ApplyEnvironment(const EnvironmentMaps& environment, const Scene& scene, SceneCBData& cb);
-    // The active sky's .kenv, if it loaded and matches the reflection cube layout.
+    // The active sky's .env, if it loaded and matches the reflection cube layout.
     const EnvironmentFileData* ActiveEnvironmentFile(const Scene& scene, const AssetSystem& assets);
     // Identifies the sky cube to upload; 0 = none.
     uint64_t SkyCubeKey(const Scene& scene, const AssetSystem& assets);

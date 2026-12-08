@@ -19,7 +19,7 @@ World brushes become static convex colliders automatically. Entities add their o
 | `SkinnedModelEntity`, `StaticMeshEntity` | the same, plus `Collider` (`Box` or `Sphere`, fitted to the mesh bounds) |
 | `TriggerEntity` | a trigger volume, see below |
 
-`Dynamic` makes the entity a simulated rigid body; without it the collider is static. A model without a `Collider` key uses the colliders saved in its `.kmodel`: root colliders form its body, colliders on bones follow the animation as kinematic bodies.
+`Dynamic` makes the entity a simulated rigid body; without it the collider is static. A model without a `Collider` key uses the colliders saved in its `.mdl`: root colliders form its body, colliders on bones follow the animation as kinematic bodies.
 
 Mass comes from `Density` (kg/m³, default 500) and the shape's volume.
 
@@ -110,7 +110,7 @@ Outputs `OnStartTouch` and `OnEndTouch` fire with the entering entity as activat
 The command keys take a small set of calls:
 
 ```txt
-game.LoadMap("maps/level2.fmapc")
+game.LoadMap("maps/level2.mapc")
 game.Play2DSound("sounds/alarm.snd", 1.0, 1.0)
 game.SetActiveCamera("intro_cam")
 ```

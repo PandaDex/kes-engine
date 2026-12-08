@@ -28,7 +28,7 @@ Removing an object moves the last one into its place, so the order of `GetObject
 | --- | --- | --- |
 | `Transform transform` | | position, rotation (radians), scale |
 | `MeshHandle mesh` | 0 | a single mesh |
-| `ModelHandle model` | 0 | or a whole `.kmodel` |
+| `ModelHandle model` | 0 | or a whole `.mdl` |
 | `MaterialHandle material` | 0 | 0 = engine default |
 | `std::vector<MaterialHandle> slotMaterials` | | per material slot; missing or 0 uses `material` |
 | `uint32_t skinMatrixCount`, `std::vector<float> skinMatrices` | | 16 floats per bone, up to 128 bones |
@@ -106,7 +106,7 @@ Normally set by `SkyboxEntity` and `FogVolumeEntity`.
 | `sunColor`, `sunDirection`, `sunSize`, `sunIntensity` | sun disc |
 | `horizonExponent` | 1.6 |
 | `ambientIntensity` | 1 |
-| `environment` | 0, or an `EnvironmentHandle` of a `.kenv` |
+| `environment` | 0, or an `EnvironmentHandle` of a `.env` |
 | `environmentRotation` | 0, degrees |
 | `skyIntensity` | 1 |
 | `active` | false |

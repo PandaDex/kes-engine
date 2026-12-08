@@ -123,7 +123,7 @@ The engine handles the rest:
 ## Map loading
 
 ```cpp
-EngineLoadMap(app, "maps/level2.fmapc");
+EngineLoadMap(app, "maps/level2.mapc");
 ```
 
 Loads are queued and run at the end of the frame:

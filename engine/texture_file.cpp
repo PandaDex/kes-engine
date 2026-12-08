@@ -89,14 +89,14 @@ bool LoadTextureFile(const char* path, TextureFileData& outTexture, std::string*
     const std::string resolvedPath = ResolveAssetPath(path);
     const std::string extension = Lowercase(std::filesystem::path(resolvedPath).extension().string());
 
-    if (extension == ".ktex")
+    if (extension == ".tex")
         return LoadKTexFile(resolvedPath.c_str(), outTexture, outError);
 
     if (extension == ".bmp")
         return LoadBmpTexture(resolvedPath, outTexture, outError);
 
     if (outError)
-        *outError = "Unsupported texture format: " + extension + ". Import it to .ktex first.";
+        *outError = "Unsupported texture format: " + extension + ". Import it to .tex first.";
     return false;
 }
 

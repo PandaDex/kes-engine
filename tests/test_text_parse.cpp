@@ -9,7 +9,7 @@
 
 TEST_CASE("text: Quote and Unquote round trip")
 {
-    for (const char* value : { "plain", "textures\\rock.ktex", "say \"hi\"", "ends with \\" })
+    for (const char* value : { "plain", "textures\\rock.tex", "say \"hi\"", "ends with \\" })
         CHECK(textparse::Unquote(textparse::Quote(value)) == value);
 }
 

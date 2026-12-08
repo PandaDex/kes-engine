@@ -66,7 +66,7 @@ And the material uses the descriptor:
 ```txt
 Material {
     Shader = "shaders/scroll.shader"
-    BaseTexture = "textures/water.ktex"
+    BaseTexture = "textures/water.tex"
 }
 ```
 

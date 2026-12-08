@@ -127,7 +127,7 @@ endif()
 # Content (engine assets are already rooted at engine/)
 set(_source_excludes "")
 if(STRIP_SOURCES)
-    set(_source_excludes PATTERN "*.slang" EXCLUDE PATTERN "*.slangnodes" EXCLUDE PATTERN "*.fmap" EXCLUDE)
+    set(_source_excludes PATTERN "*.slang" EXCLUDE PATTERN "*.slangnodes" EXCLUDE PATTERN "*.map" EXCLUDE)
 endif()
 file(COPY "${GAME_CONTENT_DIR}/" DESTINATION "${_work}/game" ${_source_excludes})
 if(GAME_SHADERS_DIR AND EXISTS "${GAME_SHADERS_DIR}")
@@ -138,7 +138,7 @@ if(ENGINE_SHADERS_DIR AND EXISTS "${ENGINE_SHADERS_DIR}")
     file(COPY "${ENGINE_SHADERS_DIR}/" DESTINATION "${_work}/engine/engine/shaders")
 endif()
 
-# Texture source images (.ktex v2) are editor-only.
+# Texture source images (.tex v2) are editor-only.
 execute_process(
     COMMAND "${PAK_TOOL}" --strip-texture-sources "${_work}"
     RESULT_VARIABLE _strip_result

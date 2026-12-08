@@ -85,7 +85,7 @@ TEST_CASE("lod: generated levels shrink, keep slots and reference the base verti
 TEST_CASE("lod: levels and mesh LODs survive a save and load")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("lods.kmodel");
+    const std::string path = dir.File("lods.mdl");
     KModelData model = MakeGridModel();
     SetDefaultKModelLodLevels(model, 2);
     model.lods[1].screenSize = 0.1f;
@@ -220,7 +220,7 @@ TEST_CASE("lod: source meshes named _LOD<n> become LODs of their base mesh")
 TEST_CASE("lod: re-import keeps generated LOD settings and tuned screen sizes")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
     KModelData existing = MakeGridModel();
     SetDefaultKModelLodLevels(existing, 2);
     existing.lods[0].screenSize = 0.3f;

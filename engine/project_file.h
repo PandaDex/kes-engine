@@ -7,7 +7,7 @@ struct ProjectFileData
     std::string company;
     std::string version;
     std::string assetRoot = "assets";
-    std::string startupMap = "maps/startup.fmapc";
+    std::string startupMap = "maps/startup.mapc";
 };
 
 bool LoadProjectFile(const char* path, ProjectFileData& outProject, std::string* outError = nullptr);

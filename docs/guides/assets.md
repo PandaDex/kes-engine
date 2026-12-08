@@ -9,12 +9,12 @@ sidebar:
 
 | Extension | What it is | Made by |
 | --- | --- | --- |
-| `.fmapc` | compiled map | editor, F9 |
-| `.kmodel` | model: meshes, materials slots, skeleton, sockets, colliders, LODs | import |
-| `.kanim` | animation clip | import, from glTF/FBX |
+| `.mapc` | compiled map | editor, F9 |
+| `.mdl` | model: meshes, materials slots, skeleton, sockets, colliders, LODs | import |
+| `.anim` | animation clip | import, from glTF/FBX |
 | `.ag` | animation graph (blend tree, state machines) | Animation Graph tab |
-| `.ktex` | texture, cooked for the GPU | import |
-| `.kenv` | HDR sky with baked lighting | import, from `.hdr` |
+| `.tex` | texture, cooked for the GPU | import |
+| `.env` | HDR sky with baked lighting | import, from `.hdr` |
 | `.mat` | material | editor, or by hand |
 | `.physmat` | physics material: density and acoustics | editor, or by hand |
 | `.shader` | points a material at a Slang shader | editor, or by hand |
@@ -28,7 +28,7 @@ Byte layouts and text keys are in [File formats](../reference/file-formats.md).
 
 ## Paths
 
-Every asset is loaded by a path relative to the content root: `meshes/crate.kmodel`, `sounds/door.snd`. Use forward slashes. The content root is `content/` next to the executable (`ENGINE_CONTENT_DIRECTORY`).
+Every asset is loaded by a path relative to the content root: `meshes/crate.mdl`, `sounds/door.snd`. Use forward slashes. The content root is `content/` next to the executable (`ENGINE_CONTENT_DIRECTORY`).
 
 To run against another folder, pass `-assetpath <path>` (also `--assetpath=<path>`). This is handy for pointing a build at the source content folder while iterating.
 
@@ -44,7 +44,7 @@ Most assets are loaded for you by the entities that use them. When you need one 
 
 ```cpp
 AssetSystem& assets = *game->assets;
-ModelHandle model = assets.LoadModel("meshes/crate.kmodel");
+ModelHandle model = assets.LoadModel("meshes/crate.mdl");
 MaterialHandle wood = assets.LoadMaterial("materials/wood.mat");
 
 if (const KModelData* data = assets.GetModel(model))
@@ -55,11 +55,11 @@ Loads are cached by path. A file that fails to load is logged once and returns h
 
 ## Textures
 
-Textures are imported to `.ktex`: the cooked GPU data, the texture's settings and, in the editor, the original image. Packaging strips the original (`pak-tool --strip-texture-sources`).
+Textures are imported to `.tex`: the cooked GPU data, the texture's settings and, in the editor, the original image. Packaging strips the original (`pak-tool --strip-texture-sources`).
 
 ### Texture groups
 
-Every texture belongs to a group, and each setting comes from the group unless the texture overrides it. Open a `.ktex` in the Texture tab to change its group or override a setting. Every change re-cooks in the background so the preview shows the compressed result.
+Every texture belongs to a group, and each setting comes from the group unless the texture overrides it. Open a `.tex` in the Texture tab to change its group or override a setting. Every change re-cooks in the background so the preview shows the compressed result.
 
 | Group | Compression | sRGB | Other |
 | --- | --- | --- | --- |
@@ -108,14 +108,14 @@ Normal maps store only X and Y (BC5). Shaders rebuild Z with `KesUnpackNormal`. 
 
 ## Models
 
-`.kmodel` holds the meshes, a skeleton, material slots, sockets, colliders, child models and LODs. The Model tab edits everything except the geometry.
+`.mdl` holds the meshes, a skeleton, material slots, sockets, colliders, child models and LODs. The Model tab edits everything except the geometry.
 
 ### Material slots
 
 A model has a list of named material slots, one per source material. Each mesh part uses one slot. A part's material is the first of these that is set:
 
 1. the entity key `Material.<slot name>` (the editor shows one field per slot)
-2. the slot's `.mat` saved in the `.kmodel`
+2. the slot's `.mat` saved in the `.mdl`
 3. the entity's `Material` key
 4. the model's default material
 5. the engine default, plain white
@@ -126,7 +126,7 @@ Re-importing keeps slot materials by slot name. At runtime, `SkinnedModelEntity:
 
 - **Sockets** are named attachment points on a bone. `SkinnedModelEntity::GetSocketModelMatrix(name, matrix)` gives a socket's transform in the current pose.
 - **Colliders** saved in the model are used when the entity has no `Collider` key. Colliders on the root form the entity's body; colliders on bones follow the animation as kinematic bodies.
-- **Child models** are other `.kmodel` files attached to a bone (or the root), like a gun in a character's hands. Each can play its own animation. Drive them with `SetChildAnimation` and the `SetChildAnim*` functions.
+- **Child models** are other `.mdl` files attached to a bone (or the root), like a gun in a character's hands. Each can play its own animation. Drive them with `SetChildAnimation` and the `SetChildAnim*` functions.
 
 ### LODs
 
@@ -139,7 +139,7 @@ The `LodBias` game setting scales the screen sizes. `SceneObject::forcedLod` pin
 
 ## HDR skies
 
-An `.hdr` (equirectangular, Radiance RGBE) imports to `.kenv`. The importer bakes the sky cube (BC6H), a GGX-prefiltered reflection cube and SH9 irradiance up front, so the runtime only uploads them. A 4K image takes about 20 seconds with a Debug editor. Set it as a `SkyboxEntity`'s `Environment`. See [Rendering](rendering.md#sky-and-ambient-light).
+An `.hdr` (equirectangular, Radiance RGBE) imports to `.env`. The importer bakes the sky cube (BC6H), a GGX-prefiltered reflection cube and SH9 irradiance up front, so the runtime only uploads them. A 4K image takes about 20 seconds with a Debug editor. Set it as a `SkyboxEntity`'s `Environment`. See [Rendering](rendering.md#sky-and-ambient-light).
 
 ## Sounds
 

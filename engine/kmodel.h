@@ -157,7 +157,7 @@ bool SaveKModelFile(const char* path, const KModelData& model, std::string* outE
 void AppendKModelMeshSections(const KModelMesh& mesh, uint32_t baseIndex, std::vector<MeshSection>& sections);
 bool BuildMeshDataFromKModel(const KModelData& model, MeshData& outMesh, std::string* outError = nullptr, uint32_t meshIndex = KModelAllMeshes);
 // Re-import keeps hand-made sockets, colliders, children and the default material: copies them
-// from the .kmodel at existingPath (if any), remapping bones by name. Returns how many were kept.
+// from the .mdl at existingPath (if any), remapping bones by name. Returns how many were kept.
 // Slot materials are kept by slot name. A primitive the new source gives no material keeps the slot
 // it had (matched by mesh name and primitive order). LOD screen sizes are kept when the level count
 // matches; autoLods levels are copied when the new model has none (mesh LODs are not regenerated).

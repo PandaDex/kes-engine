@@ -124,10 +124,10 @@ This writes `game/editor/kes.dec` (the file is named after the project). The cla
 ## 4. Place it
 
 1. Start the KES Editor and open `game/kes.kproject` (**File > Open Project**).
-2. Open `content/maps/startup.fmap`.
+2. Open `content/maps/startup.map`.
 3. Pick **SpinnerEntity** from the entity tool and click in a 2D view to place it.
-4. In Properties, set **Model** to a `.kmodel` from `meshes/`.
-5. Save, then press **F9** to compile `startup.fmapc`.
+4. In Properties, set **Model** to a `.mdl` from `meshes/`.
+5. Save, then press **F9** to compile `startup.mapc`.
 
 To try the output, place a `LightEntity` and add a link on the spinner's **Outputs** tab: `OnFullTurn` > the light > `Toggle`. The light now flips on every turn.
 

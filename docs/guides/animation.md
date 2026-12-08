@@ -5,14 +5,14 @@ sidebar:
   order: 10
 ---
 
-Animated models are `.kmodel` files with a skeleton, played by `SkinnedModelEntity`. Clips (`.kanim`) are imported with the model: every animation in a glTF or FBX file becomes `<model>_<clip>.kanim` next to it.
+Animated models are `.mdl` files with a skeleton, played by `SkinnedModelEntity`. Clips (`.anim`) are imported with the model: every animation in a glTF or FBX file becomes `<model>_<clip>.anim` next to it.
 
 ## Playing a clip
 
-The simplest setup: set the entity's `AnimClip` key to a `.kanim` and it loops. From code:
+The simplest setup: set the entity's `AnimClip` key to a `.anim` and it loops. From code:
 
 ```cpp
-model->SetAnimationClipPath("meshes/robot_walk.kanim");
+model->SetAnimationClipPath("meshes/robot_walk.anim");
 ```
 
 ## Animation graphs
@@ -23,7 +23,7 @@ A graph is a node network ending in one **Output Pose** node:
 
 | Node | |
 | --- | --- |
-| Play Clip | plays a `.kanim`. Inputs: Speed. Outputs: Pose, Progress (0-1). |
+| Play Clip | plays a `.anim`. Inputs: Speed. Outputs: Pose, Progress (0-1). |
 | Bind Pose | the model's rest pose |
 | Blend | mixes A and B by Alpha |
 | Blend Space 1D | blends up to four poses by a value, each placed at a threshold |

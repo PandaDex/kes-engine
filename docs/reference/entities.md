@@ -35,16 +35,16 @@ Inputs: Enable, Disable, Toggle, Show, Hide, EnableCollision, DisableCollision.
 
 ### SkinnedModelEntity, StaticMeshEntity
 
-Point. A `.kmodel`, animated or not. `StaticMeshEntity` is the same class without the animation keys. Bases: Targetname, Angles, RigidBody, Occlusion.
+Point. A `.mdl`, animated or not. `StaticMeshEntity` is the same class without the animation keys. Bases: Targetname, Angles, RigidBody, Occlusion.
 
 | Key | |
 | --- | --- |
-| `Model` | `.kmodel` |
+| `Model` | `.mdl` |
 | `Material` | `.mat` for parts whose slot has no material |
 | `Material.<slot>` | `.mat` for one material slot |
 | `Scale` (`1 1 1`) | |
 | `AnimGraph` | `.ag` animation graph |
-| `AnimClip` | `.kanim` to loop when there is no graph |
+| `AnimClip` | `.anim` to loop when there is no graph |
 | `Collider` (none) | `Box` or `Sphere` fitted to the mesh bounds. Without it, the model's own colliders are used. |
 | `ReceiveDecals` (default) | default: models without bones receive decals, animated ones don't |
 
@@ -71,7 +71,7 @@ Point. Bases: Targetname, Angles.
 
 | Key | |
 | --- | --- |
-| `Environment` | `.kenv` HDR sky. Replaces the gradient and lights the scene. |
+| `Environment` | `.env` HDR sky. Replaces the gradient and lights the scene. |
 | `EnvironmentRotation` (0) | degrees about the vertical axis |
 | `SkyIntensity` (1) | background brightness of the environment |
 | `TopColor` (`0.09 0.16 0.29`), `HorizonColor` (`0.52 0.62 0.78`), `BottomColor` (`0.03 0.03 0.05`) | gradient sky |

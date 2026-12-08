@@ -91,7 +91,7 @@ struct ParticleParamDef
     ParticleParamKind kind = ParticleParamKind::Value;
     int dim = 1;
     std::string defaultText; // value text (FormatParticleValue) or the option/bool/int/text
-    std::string options; // Enum: "A|B|C"; Asset: file extensions "mat|kmodel"
+    std::string options; // Enum: "A|B|C"; Asset: file extensions "mat|mdl"
     std::string tooltip;
     bool degrees = false; // shown and stored in degrees, converted by the module
 };

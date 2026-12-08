@@ -77,9 +77,9 @@ namespace
         model.defaultMaterial = "materials/skin.mat";
         KModelChild child;
         child.name = "gun";
-        child.modelPath = "models/pistol.kmodel";
+        child.modelPath = "models/pistol.mdl";
         child.materialPath = "materials/gun.mat";
-        child.animationPath = "anims/gun_idle.kanim";
+        child.animationPath = "anims/gun_idle.anim";
         child.boneIndex = 0;
         child.translation[0] = 0.1f;
         child.scale[2] = 2.0f;
@@ -141,7 +141,7 @@ TEST_CASE("assets: everything shipped passes the loaders' validation")
             const std::string extension = entry.path().extension().string();
             std::string error;
             bool ok = true;
-            if (extension == ".kmodel")
+            if (extension == ".mdl")
             {
                 KModelData model;
                 ok = LoadKModelFile(path.c_str(), model, &error);
@@ -151,12 +151,12 @@ TEST_CASE("assets: everything shipped passes the loaders' validation")
                 SoundFileData sound;
                 ok = LoadSndFile(path.c_str(), sound, &error);
             }
-            else if (extension == ".ktex")
+            else if (extension == ".tex")
             {
                 TextureFileData texture;
                 ok = LoadKTexFile(path.c_str(), texture, &error);
             }
-            else if (extension == ".kenv")
+            else if (extension == ".env")
             {
                 EnvironmentFileData environment;
                 ok = LoadKEnvFile(path.c_str(), environment, &error);
@@ -166,7 +166,7 @@ TEST_CASE("assets: everything shipped passes the loaders' validation")
                 PhysicsMaterialData physics;
                 ok = LoadPhysicsMaterialFile(path.c_str(), physics, &error);
             }
-            else if (extension == ".kanim")
+            else if (extension == ".anim")
             {
                 AnimationClipData clip;
                 ok = LoadAnimationClipFile(path.c_str(), clip, &error);
@@ -186,7 +186,7 @@ TEST_CASE("assets: everything shipped passes the loaders' validation")
 TEST_CASE("kmodel: broken references are rejected")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
     const auto rejects = [&](const KModelData& model)
     {
         REQUIRE(SaveKModelFile(path.c_str(), model));
@@ -223,7 +223,7 @@ TEST_CASE("kmodel: broken references are rejected")
 TEST_CASE("kmodel: a huge element count fails instead of allocating")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
     KModelData model = MakeModel();
     model.sourcePath.clear();
     REQUIRE(SaveKModelFile(path.c_str(), model));
@@ -238,7 +238,7 @@ TEST_CASE("kmodel: a huge element count fails instead of allocating")
 TEST_CASE("kanim: round trip keeps the clip and sampling interpolates")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("clip.kanim");
+    const std::string path = dir.File("clip.anim");
 
     AnimationClipData clip;
     clip.name = "walk";
@@ -274,7 +274,7 @@ TEST_CASE("kanim: round trip keeps the clip and sampling interpolates")
         return LoadAnimationClipFile(file.c_str(), result);
     };
     const std::vector<uint8_t> valid = kestest::ReadBytes(path);
-    const std::string corrupt = dir.File("corrupt.kanim");
+    const std::string corrupt = dir.File("corrupt.anim");
     for (size_t size = 0; size < valid.size(); ++size)
     {
         kestest::WriteBytes(corrupt, valid.data(), size);
@@ -286,7 +286,7 @@ TEST_CASE("kanim: round trip keeps the clip and sampling interpolates")
 TEST_CASE("kmodel: round trip keeps the model")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), MakeModel()));
 
     KModelData loaded;
@@ -321,9 +321,9 @@ TEST_CASE("kmodel: round trip keeps the model")
     CHECK(loaded.defaultMaterial == "materials/skin.mat");
     REQUIRE(loaded.children.size() == 1);
     CHECK(loaded.children[0].name == "gun");
-    CHECK(loaded.children[0].modelPath == "models/pistol.kmodel");
+    CHECK(loaded.children[0].modelPath == "models/pistol.mdl");
     CHECK(loaded.children[0].materialPath == "materials/gun.mat");
-    CHECK(loaded.children[0].animationPath == "anims/gun_idle.kanim");
+    CHECK(loaded.children[0].animationPath == "anims/gun_idle.anim");
     CHECK(loaded.children[0].boneIndex == 0);
     CHECK_NEAR(loaded.children[0].translation[0], 0.1, 1e-6);
     CHECK_NEAR(loaded.children[0].scale[2], 2.0, 1e-6);
@@ -332,7 +332,7 @@ TEST_CASE("kmodel: round trip keeps the model")
 TEST_CASE("kmodel: sockets and colliders on missing bones are rejected")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("bad.kmodel");
+    const std::string path = dir.File("bad.mdl");
     KModelData model = MakeModel();
     model.sockets[0].boneIndex = 4;
     REQUIRE(SaveKModelFile(path.c_str(), model));
@@ -353,7 +353,7 @@ TEST_CASE("kmodel: sockets and colliders on missing bones are rejected")
 TEST_CASE("kmodel: re-import keeps sockets, colliders, children and the default material")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), MakeModel()));
 
     KModelData reimported = MakeModel();
@@ -374,7 +374,7 @@ TEST_CASE("kmodel: re-import keeps sockets, colliders, children and the default 
     REQUIRE(reimported.children.size() == 1);
     CHECK(reimported.children[0].boneIndex == 1);
     CHECK(reimported.defaultMaterial == "materials/skin.mat");
-    CHECK(CarryOverKModelAttachments(dir.File("missing.kmodel").c_str(), reimported) == 0);
+    CHECK(CarryOverKModelAttachments(dir.File("missing.mdl").c_str(), reimported) == 0);
 }
 
 namespace
@@ -427,7 +427,7 @@ TEST_CASE("kmodel: primitives become mesh sections with their material slots")
 TEST_CASE("kmodel: re-import keeps slot materials and slots picked for parts without one")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
 
     KModelData existing;
     existing.materials.push_back({ "body", "materials/brick.mat" });
@@ -470,7 +470,7 @@ TEST_CASE("kmodel: re-import keeps slot materials and slots picked for parts wit
 TEST_CASE("kmodel: rejects truncated and foreign files")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("model.kmodel");
+    const std::string path = dir.File("model.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), MakeModel()));
     CheckRejectsCorruption(dir, path, LoadModel);
 }
@@ -502,7 +502,7 @@ TEST_CASE("snd: rejects truncated and foreign files")
 TEST_CASE("ktex: round trip keeps the pixels")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("checker.ktex");
+    const std::string path = dir.File("checker.tex");
     const TextureFileData texture = MakeTexture();
     REQUIRE(SaveKTexFile(path.c_str(), texture));
 
@@ -517,7 +517,7 @@ TEST_CASE("ktex: round trip keeps the pixels")
 TEST_CASE("ktex: rejects truncated and foreign files")
 {
     kestest::TempDir dir;
-    const std::string path = dir.File("checker.ktex");
+    const std::string path = dir.File("checker.tex");
     REQUIRE(SaveKTexFile(path.c_str(), MakeTexture()));
     CheckRejectsCorruption(dir, path, LoadTexture);
 }

@@ -1,4 +1,4 @@
-// Gradient sky with sun disc, or the sky cube of a .kenv environment.
+// Gradient sky with sun disc, or the sky cube of a .env environment.
 #include "fullscreen.slang"
 
 [[vk::binding(0, 0)]]

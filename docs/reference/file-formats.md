@@ -31,14 +31,14 @@ BlockType
 | Extension | Format | Contents |
 | --- | --- | --- |
 | `.kproject` | text block | project settings |
-| `.fmap` | JSON | editor map source |
-| `.fmapc` | binary, chunked | compiled map |
-| `.kmodel` | binary | model |
-| `.kanim` | binary | animation clip |
+| `.map` | JSON | editor map source |
+| `.mapc` | binary, chunked | compiled map |
+| `.mdl` | binary | model |
+| `.anim` | binary | animation clip |
 | `.ag` | text block | animation graph |
 | `.kagraph` | text block | older animation state machine |
-| `.ktex` | binary | texture |
-| `.kenv` | binary | HDR environment |
+| `.tex` | binary | texture |
+| `.env` | binary | HDR environment |
 | `.mat` | text block | material |
 | `.physmat` | text block | physics material |
 | `.shader` | text block | shader descriptor |
@@ -62,16 +62,16 @@ Project {
     Company="KES"
     Version="1.0.0.0"
     AssetRoot="content"
-    StartupMap="maps/startup.fmapc"
+    StartupMap="maps/startup.mapc"
     EntityDefPaths="editor"
 }
 ```
 
-## .fmap and .fmapc
+## .map and .mapc
 
-`.fmap` is the editor's JSON source. It stays next to the compiled map and isn't packaged.
+`.map` is the editor's JSON source. It stays next to the compiled map and isn't packaged.
 
-`.fmapc` is what the engine loads. Header: `FORGECMP` (8 bytes), u32 version (3), u32 flags. Then chunks of `{ char[4] id, u32 size, data }`. Readers skip unknown chunks.
+`.mapc` is what the engine loads. Header: `FORGECMP` (8 bytes), u32 version (3), u32 flags. Then chunks of `{ char[4] id, u32 size, data }`. Readers skip unknown chunks.
 
 | Chunk | Contents |
 | --- | --- |
@@ -82,7 +82,7 @@ Project {
 
 Data is in editor space: Z up, right-handed, editor units. World geometry is in world space; an entity's geometry is relative to its origin. The engine converts on load: `(x, y, z)` becomes `(x, z, y)` (which also flips handedness), lengths are multiplied by `ENGINE_MAP_UNIT_SCALE` (0.0254), and angles in degrees become radians.
 
-## .kmodel
+## .mdl
 
 Magic `KMDL`, version 5.
 
@@ -97,7 +97,7 @@ Contents: source path, material slots (name and optional `.mat`), default materi
 
 Each mesh has vertices, indices and primitives. A primitive is a range of indices and the material slot it uses (-1 = none). Vertices hold position, normal, tangent, UV, colour, and up to 4 bone indices and weights. Mesh LODs are extra index ranges over the same vertices.
 
-## .kanim
+## .anim
 
 Magic `ANIM`, version 1. Name, source path, model path, duration, looping flag, and one track per animated node with translation, rotation and scale keys. Clips refer to the model's nodes by name and index.
 
@@ -140,7 +140,7 @@ Transition {
 
 Links only join nodes of the same graph. A state machine can't be nested inside one of its own states.
 
-## .ktex
+## .tex
 
 Magic `KTEX`, version 2.
 
@@ -157,7 +157,7 @@ Magic `KTEX`, version 2.
 
 Version 1 files (RGBA8 mip 0 only) still load. Opening one in the Texture tab and saving converts it.
 
-## .kenv
+## .env
 
 Magic `KENV`, version 1. Baked from an equirectangular `.hdr`: the middle of the image faces +Z, +X is to its right, the top row is straight up.
 
@@ -175,7 +175,7 @@ A `Material` block, optionally followed by `Node` and `Link` blocks for the mate
 ```txt
 Material {
     BaseColor = "0.85,0.35,0.25,1"
-    BaseTexture = "textures/brick.ktex"
+    BaseTexture = "textures/brick.tex"
     Metallic = 0
     Roughness = 0.5
     Shader = "shaders/brick.shader"

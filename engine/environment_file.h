@@ -5,7 +5,7 @@
 
 using EnvironmentHandle = uint32_t;
 
-// .kenv: an HDR sky baked at import time. Holds the sky as a cube for the
+// .env: an HDR sky baked at import time. Holds the sky as a cube for the
 // background, the GGX-prefiltered reflection cube and the SH9 irradiance used
 // for ambient light, so nothing is filtered at runtime.
 //

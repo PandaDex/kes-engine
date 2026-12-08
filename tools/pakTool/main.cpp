@@ -24,7 +24,7 @@ namespace
         std::cout << "Usage:\n";
         std::cout << "  Pack:   pak-tool <source-dir> <output.pak> [--encrypt <hex-key> | --generate-key]\n";
         std::cout << "  Unpack: pak-tool --unpack <input.pak> <output-dir> [--decrypt <hex-key>]\n";
-        std::cout << "  Strip:  pak-tool --strip-texture-sources <dir>   (removes editor-only source images from every .ktex and .kenv)\n";
+        std::cout << "  Strip:  pak-tool --strip-texture-sources <dir>   (removes editor-only source images from every .tex and .env)\n";
         std::cout << "\nExamples:\n";
         std::cout << "  pak-tool game/assets out/content/game_data0.pak\n";
         std::cout << "  pak-tool game/assets out/content/game_data0.pak --generate-key\n";
@@ -42,8 +42,8 @@ namespace
         uint64_t saved = 0;
         for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir))
         {
-            const bool isTexture = entry.path().extension() == ".ktex";
-            const bool isEnvironment = entry.path().extension() == ".kenv";
+            const bool isTexture = entry.path().extension() == ".tex";
+            const bool isEnvironment = entry.path().extension() == ".env";
             if (!entry.is_regular_file() || (!isTexture && !isEnvironment))
                 continue;
             std::vector<uint8_t> bytes;

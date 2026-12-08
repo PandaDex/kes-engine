@@ -35,9 +35,9 @@ RmlUi has no browser defaults: every element starts inline and unstyled. Link `/
 
 Paths in documents:
 
-- relative paths (`href="menu.rcss"`, `src="icons/heart.ktex"`) resolve against the document
+- relative paths (`href="menu.rcss"`, `src="icons/heart.tex"`) resolve against the document
 - paths starting with `/` resolve against the content root
-- images use the engine texture loader: `.ktex` or `.bmp`
+- images use the engine texture loader: `.tex` or `.bmp`
 
 `px` are backbuffer pixels. `dp` are scaled by the display's scale factor, so prefer `dp` for sizes.
 
@@ -220,4 +220,4 @@ Supported decorators: `image`, `tiled-*`, `ninepatch`, `text`, `horizontal-gradi
 
 An `overflow: hidden` box only clips when RmlUi detects overflowing content, which absolutely positioned or animated children may not trigger. Add `clip: always` to boxes that must always clip.
 
-Images inside elements dragged with `drag: clone` need root paths (`/ui/icons/medkit.ktex`): the clone lives in a document without a path, so relative images fail and draw as white boxes.
+Images inside elements dragged with `drag: clone` need root paths (`/ui/icons/medkit.tex`): the clone lives in a document without a path, so relative images fail and draw as white boxes.

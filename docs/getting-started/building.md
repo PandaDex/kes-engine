@@ -94,7 +94,7 @@ The game executable runs from its build folder. Development builds copy the cont
 
 ```sh
 # Visual Studio generators put it in a folder per configuration
-out/build/dev/game/Debug/game.exe -windowed -map=maps/startup.fmapc
+out/build/dev/game/Debug/game.exe -windowed -map=maps/startup.mapc
 ```
 
 [Command-line options](../reference/command-line.md) lists what the engine reads.

@@ -1469,7 +1469,7 @@
                 "Density": "500",
                 "Dynamic": "0",
                 "Friction": "0.6",
-                "Model": "meshes/plane.kmodel",
+                "Model": "meshes/plane.mdl",
                 "Restitution": "0",
                 "RollingResistance": "0.1",
                 "Scale": "1 1 1"

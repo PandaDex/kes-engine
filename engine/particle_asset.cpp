@@ -167,7 +167,7 @@ namespace
                 E("TextureMode", "Stretch|Tile", "Stretch"), V("TileLength", 1, "1"), B("Lit", false), V("Emissive", 1, "1"),
                 I("SortOrder", 0, "Draw order between emitters: higher draws later (on top)") }));
         c.push_back(M("Mesh", "Mesh Renderer", "Renderers", 0, "A model per particle.",
-            { A("Model", "kmodel|kmesh|obj"), A("Material", "mat", "Overrides the model's material"),
+            { A("Model", "mdl|kmesh|obj"), A("Material", "mat", "Overrides the model's material"),
                 E("Orientation", "Rotation|Velocity", "Rotation") }));
         c.push_back(M("Light", "Light Renderer", "Renderers", 0, "Every particle becomes a point light.",
             { V("Radius", 1, "3"), V("Intensity", 1, "1"), B("UseParticleColor", true), V("Color", 3, "1 1 1"),

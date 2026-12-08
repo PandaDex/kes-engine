@@ -714,7 +714,7 @@
             "guid": "49899402-4c97-5818-9baa-e8be5356329c",
             "id": 6,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -1185,7 +1185,7 @@
             "guid": "31943ee8-72e6-5e6a-9c9a-fef0a933f946",
             "id": 10,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -1656,7 +1656,7 @@
             "guid": "4e1cfd2b-7851-53e6-b795-8c036f388201",
             "id": 14,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -2127,7 +2127,7 @@
             "guid": "f87f31a3-a1c5-522a-91f2-219b11b37449",
             "id": 18,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -2598,7 +2598,7 @@
             "guid": "0dad6423-04db-5f22-bc75-3463c38514f3",
             "id": 22,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -3069,7 +3069,7 @@
             "guid": "1bfcc9b3-3700-53de-8f61-f2a4d8e25ff3",
             "id": 26,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -3540,7 +3540,7 @@
             "guid": "7e721a7f-f2fc-5717-8f10-4cbe8d0aa09a",
             "id": 30,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -4011,7 +4011,7 @@
             "guid": "b0400efd-b974-5a80-b253-321e9745c21c",
             "id": 34,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -4482,7 +4482,7 @@
             "guid": "e0aa8246-8385-51da-b2f2-1559ded7d821",
             "id": 38,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -4953,7 +4953,7 @@
             "guid": "4f33d361-f2a1-5126-b8f8-8550c3f97a4d",
             "id": 42,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -5424,7 +5424,7 @@
             "guid": "6f213d9c-e585-5a5b-bc7d-63b1badb2365",
             "id": 46,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -5895,7 +5895,7 @@
             "guid": "f4e40671-1c15-5c23-a33e-7db7256695b8",
             "id": 50,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -6366,7 +6366,7 @@
             "guid": "51e799d8-a88b-5333-86b1-3ceca7f8986c",
             "id": 54,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -6837,7 +6837,7 @@
             "guid": "f9c9879c-aeb8-549c-a2f2-ba6fa62eee84",
             "id": 58,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -7308,7 +7308,7 @@
             "guid": "342bbe0c-5ec6-5452-b7f6-94d92b38d46a",
             "id": 62,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -7779,7 +7779,7 @@
             "guid": "1686fd33-9d85-52ab-90f5-b0cf5f3e0a31",
             "id": 66,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -8250,7 +8250,7 @@
             "guid": "22b98b9f-2385-5ad6-807a-9bab9f74b852",
             "id": 70,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -8721,7 +8721,7 @@
             "guid": "128ef4d3-57dc-5c49-a02d-a0a393bdf0d0",
             "id": 74,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -9192,7 +9192,7 @@
             "guid": "9905e08e-ff95-59be-934f-251529d0f0b5",
             "id": 78,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -9663,7 +9663,7 @@
             "guid": "8e1e644c-bb97-5337-a127-1fda494c9eb7",
             "id": 82,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -10134,7 +10134,7 @@
             "guid": "95df6571-0cc2-5899-bc34-e065426d8077",
             "id": 86,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -10605,7 +10605,7 @@
             "guid": "4e9d199f-7d59-516e-bce3-b9b7de3f03ca",
             "id": 90,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -11076,7 +11076,7 @@
             "guid": "fed85f42-1060-5a1e-947c-02f32a7befb0",
             "id": 94,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -11547,7 +11547,7 @@
             "guid": "ac977e7e-bfef-5e2d-bf5c-e7a5465ee8fa",
             "id": 98,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",
@@ -12018,7 +12018,7 @@
             "guid": "48e1ebdd-25c6-5e39-8497-1603ad2e525e",
             "id": 102,
             "kv": {
-                "Model": "meshes/ball.kmodel",
+                "Model": "meshes/ball.mdl",
                 "Scale": "2 2 2",
                 "Collider": "",
                 "Density": "500",

@@ -48,8 +48,8 @@ TEST_CASE("anim graph: file round trip keeps nodes, values and links")
     const std::string path = dir.File("test.ag");
 
     AnimBlendTreeData tree;
-    tree.modelPath = "meshes/guy.kmodel";
-    tree.nodes.push_back(MakeNode(1, "Clip", { { "Clip", "anims/walk \"fast\".kanim" }, { "Speed", "1.5" } }));
+    tree.modelPath = "meshes/guy.mdl";
+    tree.nodes.push_back(MakeNode(1, "Clip", { { "Clip", "anims/walk \"fast\".anim" }, { "Speed", "1.5" } }));
     tree.nodes.push_back(MakeNode(2, "Output"));
     tree.nodes[0].position[0] = 120.0f;
     tree.links.push_back({ 1, "Pose", 2, "Pose" });
@@ -58,12 +58,12 @@ TEST_CASE("anim graph: file round trip keeps nodes, values and links")
     AnimBlendTreeData loaded;
     std::string error;
     REQUIRE(LoadAnimBlendTreeFile(path.c_str(), loaded, &error));
-    CHECK(loaded.modelPath == "meshes/guy.kmodel");
+    CHECK(loaded.modelPath == "meshes/guy.mdl");
     REQUIRE(loaded.nodes.size() == 2);
     CHECK(loaded.nodes[0].type == "Clip");
     CHECK_NEAR(loaded.nodes[0].position[0], 120.0, 1e-4);
     REQUIRE(loaded.nodes[0].Find("Clip") != nullptr);
-    CHECK(*loaded.nodes[0].Find("Clip") == "anims/walk \"fast\".kanim");
+    CHECK(*loaded.nodes[0].Find("Clip") == "anims/walk \"fast\".anim");
     REQUIRE(loaded.links.size() == 1);
     CHECK(loaded.links[0].toPort == "Pose");
     CHECK(IsAnimBlendTreePath(path));

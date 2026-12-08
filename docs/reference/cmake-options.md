@@ -61,7 +61,7 @@ Pass with `-D<NAME>=<value>` when configuring. Most of them change what gets com
 | `KES_PACKAGE_CONTENT` | `pak` | `pak` or `loose` |
 | `KES_PACKAGE_SYMBOLS` | `archive` | `archive`, `package`, `both`, `none` |
 | `KES_PACKAGE_SUFFIX` | empty | appended to the package name |
-| `KES_PACKAGE_STRIP_SOURCES` | ON | leave `.slang`, `.slangnodes` and `.fmap` out |
+| `KES_PACKAGE_STRIP_SOURCES` | ON | leave `.slang`, `.slangnodes` and `.map` out |
 | `KES_PACKAGE_VC_RUNTIME` | OFF | copy the MSVC runtime into Windows packages |
 
 ## GDK
@@ -81,7 +81,7 @@ Pass with `-D<NAME>=<value>` when configuring. Most of them change what gets com
 | Macro | Default | |
 | --- | --- | --- |
 | `ENGINE_CONTENT_DIRECTORY` | `"content"` | content folder next to the executable |
-| `ENGINE_STARTUP_MAP` | `"maps/startup.fmapc"` | used when the project has no `StartupMap` |
+| `ENGINE_STARTUP_MAP` | `"maps/startup.mapc"` | used when the project has no `StartupMap` |
 | `ENGINE_DEFAULT_PLAYER_CLASS_NAME` | `"EnginePlayerEntity"` | |
 | `ENGINE_MAP_UNIT_SCALE` | `0.0254f` | meters per editor unit |
 | `ENGINE_ALLOW_DEBUG_MODE` | 1 | set from `KES_DEBUG_TOOLS` |

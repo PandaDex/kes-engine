@@ -57,7 +57,7 @@ namespace
         c.push_back({ "Output", "Output Pose", "Output", "The final pose of the model. A graph has exactly one.",
             { PosePort("Pose") }, {}, {} });
         c.push_back({ "BindPose", "Bind Pose", "Pose", "The model's rest pose.", {}, { PosePort("Pose") }, {} });
-        c.push_back({ "Clip", "Play Clip", "Pose", "Plays a .kanim clip. Progress is 0..1 through the clip.",
+        c.push_back({ "Clip", "Play Clip", "Pose", "Plays a .anim clip. Progress is 0..1 through the clip.",
             { FloatPort("Speed", 1.0f) },
             { PosePort("Pose"), FloatPort("Progress") },
             { { "Clip", AnimParamKind::Clip, "", {} }, { "Loop", AnimParamKind::Bool, "true", {} } } });

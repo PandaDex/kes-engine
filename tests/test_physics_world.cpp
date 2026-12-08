@@ -35,7 +35,7 @@ namespace
         {
             SetAssetRootOverride(GameContentDirectory().c_str());
             REQUIRE(world.Init(&camera, &input));
-            REQUIRE(world.LoadMap("maps/startup.fmapc"));
+            REQUIRE(world.LoadMap("maps/startup.mapc"));
         }
 
         ~LoadedWorld()
@@ -136,7 +136,7 @@ namespace
         for (int i = 0; i < 3; ++i)
         {
             balls[i] = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-            balls[i]->ApplyProperty("Model", "meshes/ball.kmodel");
+            balls[i]->ApplyProperty("Model", "meshes/ball.mdl");
             balls[i]->ApplyProperty("Collider", "Sphere");
             balls[i]->ApplyProperty("Dynamic", "true");
             balls[i]->ApplyProperty("Restitution", "0.5");
@@ -171,7 +171,7 @@ TEST_CASE("world: a dynamic model falls onto the map and stays there")
     REQUIRE(surface > -1e8f);
 
     auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    ball->ApplyProperty("Model", "meshes/ball.kmodel");
+    ball->ApplyProperty("Model", "meshes/ball.mdl");
     ball->ApplyProperty("Collider", "Sphere");
     ball->ApplyProperty("Dynamic", "true");
     ball->ApplyProperty("Scale", "0.25 0.25 0.25");
@@ -191,12 +191,12 @@ TEST_CASE("world: a model's own colliders make it a dynamic body")
 
     kestest::TempDir dir;
     KModelData model;
-    REQUIRE(LoadKModelFile((GameContentDirectory() + "/meshes/ball.kmodel").c_str(), model));
+    REQUIRE(LoadKModelFile((GameContentDirectory() + "/meshes/ball.mdl").c_str(), model));
     KModelCollider collider;
     collider.shape = KModelColliderShape::Sphere;
     collider.radius = 0.3f;
-    model.colliders = { collider };   // ball.kmodel may carry its own colliders
-    const std::string path = dir.File("ball_with_collider.kmodel");
+    model.colliders = { collider };   // ball.mdl may carry its own colliders
+    const std::string path = dir.File("ball_with_collider.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), model));
 
     auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
@@ -215,11 +215,11 @@ TEST_CASE("world: colliders on bones follow the animation")
     kestest::TempDir dir;
 
     KModelData model = MakeBenderModel();
-    const std::string modelPath = dir.File("bender.kmodel");
+    const std::string modelPath = dir.File("bender.mdl");
     REQUIRE(SaveKModelFile(modelPath.c_str(), model));
 
     const AnimationClipData clip = MakeBendClip();
-    const std::string clipPath = dir.File("bend.kanim");
+    const std::string clipPath = dir.File("bend.anim");
     REQUIRE(SaveAnimationClipFile(clipPath.c_str(), clip));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
@@ -259,7 +259,7 @@ TEST_CASE("world: child models follow their bone and keep their own material")
     gunNode.meshIndex = 0;
     gun.nodes.push_back(gunNode);
     gun.defaultMaterial = "materials/trim.mat";
-    const std::string gunPath = dir.File("gun.kmodel");
+    const std::string gunPath = dir.File("gun.mdl");
     REQUIRE(SaveKModelFile(gunPath.c_str(), gun));
 
     KModelData hands = MakeBenderModel();
@@ -270,9 +270,9 @@ TEST_CASE("world: child models follow their bone and keep their own material")
     child.boneIndex = 1;
     child.translation[1] = 1.0f;
     hands.children.push_back(child);
-    const std::string handsPath = dir.File("hands.kmodel");
+    const std::string handsPath = dir.File("hands.mdl");
     REQUIRE(SaveKModelFile(handsPath.c_str(), hands));
-    const std::string clipPath = dir.File("bend.kanim");
+    const std::string clipPath = dir.File("bend.anim");
     REQUIRE(SaveAnimationClipFile(clipPath.c_str(), MakeBendClip()));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
@@ -329,7 +329,7 @@ TEST_CASE("world: material slots resolve per section, entity Material.<slot> win
     LoadedWorld loaded;
     kestest::TempDir dir;
 
-    // Two triangles: "body" has a material in the .kmodel, "glass" has none.
+    // Two triangles: "body" has a material in the .mdl, "glass" has none.
     KModelData model;
     model.materials.push_back({ "body", "materials/trim.mat" });
     model.materials.push_back({ "glass", "" });
@@ -345,7 +345,7 @@ TEST_CASE("world: material slots resolve per section, entity Material.<slot> win
     node.meshIndex = 0;
     model.nodes.push_back(node);
     model.defaultMaterial = "materials/brick.mat";
-    const std::string modelPath = dir.File("car.kmodel");
+    const std::string modelPath = dir.File("car.mdl");
     REQUIRE(SaveKModelFile(modelPath.c_str(), model));
 
     KModelData holder = model;
@@ -353,7 +353,7 @@ TEST_CASE("world: material slots resolve per section, entity Material.<slot> win
     child.modelPath = modelPath;
     child.materialPath = "materials/floor.mat";
     holder.children.push_back(child);
-    const std::string holderPath = dir.File("holder.kmodel");
+    const std::string holderPath = dir.File("holder.mdl");
     REQUIRE(SaveKModelFile(holderPath.c_str(), holder));
 
     auto* entity = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
@@ -414,7 +414,7 @@ TEST_CASE("world: a child model plays its own animation and carries its children
     KModelNode markerNode;
     markerNode.meshIndex = 0;
     marker.nodes.push_back(markerNode);
-    const std::string markerPath = dir.File("marker.kmodel");
+    const std::string markerPath = dir.File("marker.mdl");
     REQUIRE(SaveKModelFile(markerPath.c_str(), marker));
 
     KModelData bender = MakeBenderModel();
@@ -425,9 +425,9 @@ TEST_CASE("world: a child model plays its own animation and carries its children
     tip.boneIndex = 1;
     tip.translation[1] = 1.0f;
     bender.children.push_back(tip);
-    const std::string benderPath = dir.File("bender.kmodel");
+    const std::string benderPath = dir.File("bender.mdl");
     REQUIRE(SaveKModelFile(benderPath.c_str(), bender));
-    const std::string clipPath = dir.File("bend.kanim");
+    const std::string clipPath = dir.File("bend.anim");
     REQUIRE(SaveAnimationClipFile(clipPath.c_str(), MakeBendClip()));
 
     KModelData holder = marker;
@@ -437,7 +437,7 @@ TEST_CASE("world: a child model plays its own animation and carries its children
     arm.animationPath = clipPath;
     arm.translation[0] = 3.0f;
     holder.children.push_back(arm);
-    const std::string holderPath = dir.File("holder.kmodel");
+    const std::string holderPath = dir.File("holder.mdl");
     REQUIRE(SaveKModelFile(holderPath.c_str(), holder));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
@@ -633,17 +633,17 @@ TEST_CASE("world: deferred map loads wait for their owner")
     const uint64_t generation = loaded.world.GetLevelGeneration();
     REQUIRE(generation > 0);
     loaded.world.SetDeferMapLoads(true);
-    loaded.world.QueueMapLoad("maps/startup.fmapc");
+    loaded.world.QueueMapLoad("maps/startup.mapc");
     loaded.Run(3);
     CHECK(loaded.world.GetLevelGeneration() == generation);
     REQUIRE(loaded.world.HasPendingMapLoad());
     const std::string map = loaded.world.TakePendingMapLoad();
-    CHECK(map == "maps/startup.fmapc");
+    CHECK(map == "maps/startup.mapc");
     CHECK(!loaded.world.HasPendingMapLoad());
     REQUIRE(loaded.world.LoadMap(map.c_str()));
     CHECK(loaded.world.GetLevelGeneration() == generation + 1);
 
     // A failed load keeps the level and its generation.
-    CHECK(!loaded.world.LoadMap("maps/missing.fmapc"));
+    CHECK(!loaded.world.LoadMap("maps/missing.mapc"));
     CHECK(loaded.world.GetLevelGeneration() == generation + 1);
 }

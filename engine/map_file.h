@@ -7,7 +7,7 @@
 
 // Compiled map produced by the KES Editor (tools/kes-editor, "Build Map" / kes-editor --compile).
 //
-// File layout (.fmapc, version 3, little-endian):
+// File layout (.mapc, version 3, little-endian):
 //   char[8] "FORGECMP", u32 version (3), u32 flags (0)
 //   chunks until end of file: char[4] id, u32 byteSize, byteSize bytes of data
 //     "MATL"  u32 count, string[count]                      material paths ("" = engine default)

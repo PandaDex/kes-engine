@@ -9,7 +9,7 @@
 #endif
 
 #ifndef ENGINE_STARTUP_MAP
-#define ENGINE_STARTUP_MAP "maps/startup.fmapc"
+#define ENGINE_STARTUP_MAP "maps/startup.mapc"
 #endif
 
 #ifndef ENGINE_ALLOW_DEBUG_MODE
