@@ -1,12 +1,5 @@
-# Build-time driver for one .slang file (invoked by kes_add_slang_shaders).
-#
-#   cmake -DSLANGC=<slangc> -DSOURCE=<file.slang> -DOUTPUT_BASE=<dir/name>
-#         -DFORMATS=spirv|dxbc -DINCLUDE_DIRS=<dir>|<dir> -DSTAMP=<file>
-#         -P KesCompileShader.cmake
-#
-# Detects which stages the file defines, compiles each one for every format and
-# removes binaries for stages that no longer exist. Include-only files (no
-# entry points) produce nothing but the stamp.
+# Compiles one .slang file (from kes_add_slang_shaders) for every stage it defines and every
+# format, and removes binaries of stages it no longer defines.
 cmake_minimum_required(VERSION 3.21)
 
 foreach(_var SLANGC SOURCE OUTPUT_BASE STAMP)

@@ -1,13 +1,5 @@
-# KES UI: RmlUi (HTML/CSS-like documents, external/RmlUi) with the FreeType
-# font engine (external/freetype). Both are git submodules built from source
-# from source, so the UI works on every platform the engine builds for. FreeType
-# is always static; RmlUi is shared when the engine is (KES_ENGINE_SHARED), so
-# the engine and game code share one RmlUi instance.
-#
-#   git submodule update --init external/RmlUi external/freetype
-#
-# Provides the target RmlUi::RmlUi (core + debugger) and
-# KES_RMLUI_BACKENDS_DIR (RmlUi's SDL platform glue, compiled into the engine).
+# RmlUi + FreeType, built from source. RmlUi is shared with a shared engine so engine and game
+# code use one instance.
 
 include_guard(GLOBAL)
 
@@ -24,8 +16,7 @@ endforeach()
 set(_kes_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
 set(BUILD_SHARED_LIBS OFF)
 
-# FreeType: TrueType/OpenType rendering only, no optional system libraries,
-# so the build is identical everywhere.
+# No optional system libraries, so FreeType builds the same everywhere.
 set(FT_DISABLE_ZLIB ON)
 set(FT_DISABLE_BZIP2 ON)
 set(FT_DISABLE_PNG ON)
@@ -36,8 +27,7 @@ add_subdirectory("${_kes_freetype_dir}" "${CMAKE_BINARY_DIR}/external/freetype" 
 if(NOT TARGET Freetype::Freetype)
     add_library(Freetype::Freetype ALIAS freetype)
 endif()
-# RmlUi calls find_package(Freetype); use the target above instead of a
-# system copy.
+# Make RmlUi's find_package(Freetype) use the target above, not a system copy.
 set(CMAKE_DISABLE_FIND_PACKAGE_Freetype ON)
 
 set(RMLUI_FONT_ENGINE "freetype")

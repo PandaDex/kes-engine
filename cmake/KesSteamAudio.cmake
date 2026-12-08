@@ -1,12 +1,4 @@
-# KES spatial audio: Steam Audio (external/steamaudio, the prebuilt SDK with
-# include/ and lib/<platform>/). HRTF, occlusion and transmission through
-# physics materials, real-time reflections (engine/spatial_audio.cpp).
-# Without it, 3D sounds use the built-in stereo panner.
-#
-#   KES_STEAM_AUDIO   ON by default when the SDK for this platform is present
-#
-# Provides the imported target SteamAudio::phonon and the global property
-# KES_STEAM_AUDIO_LIBRARY_DIR (bundle_runtime_libs on Linux).
+# Steam Audio (prebuilt SDK in external/steamaudio), on when present. Without it 3D sounds use stereo panning.
 
 include_guard(GLOBAL)
 

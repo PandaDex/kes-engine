@@ -1,8 +1,3 @@
-# meshoptimizer (external/meshoptimizer), a git submodule built from source.
-# Only engine/kmodel_lod.cpp uses it (LOD generation); its headers stay out of the engine API.
-#
-#   git submodule update --init external/meshoptimizer
-
 set(_kes_meshopt_dir "${CMAKE_SOURCE_DIR}/external/meshoptimizer")
 if(NOT EXISTS "${_kes_meshopt_dir}/CMakeLists.txt")
     message(FATAL_ERROR "KES: external/meshoptimizer is missing. Fetch it: git submodule update --init external/meshoptimizer")

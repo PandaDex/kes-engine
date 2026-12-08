@@ -1,24 +1,5 @@
-# KES Slang shader pipeline.
-#
-# Shaders are written once in Slang and compiled at build time for every
-# enabled renderer backend (KES_SHADER_FORMATS from KesRenderers.cmake):
-#
-#   foo.slang -> foo.vs.spv, foo.ps.spv     (Vulkan / SPIR-V)
-#                foo.vs.dxbc, foo.ps.dxbc   (D3D11 / DXBC SM 5.0)
-#
-# Entry points: [shader("vertex")] vsMain, [shader("fragment")] psMain and
-# [shader("compute")] csMain (-> foo.cs.spv / foo.cs.dxbc).
-# Files without entry points (e.g. kes_common.slang) are treated as include
-# files and only trigger recompiles of the shaders around them.
-#
-# Usage:
-#   kes_add_slang_shaders(<name>
-#       SOURCE_DIR <dir>          # scanned recursively for *.slang
-#       OUTPUT_DIR <dir>          # binaries keep paths relative to SOURCE_DIR
-#       [INCLUDE_DIRS <dir>...])  # extra #include search paths
-#
-#   kes_deploy_shaders(<executable> <name> <destination relative to the exe dir>)
-#       copies the compiled binaries next to the executable after each build.
+# Slang compiled at build time per enabled backend: foo.slang -> foo.{vs,ps,cs}.{spv,dxbc}.
+# Entry points are vsMain, psMain and csMain; files without any are include files.
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/KesRenderers.cmake")
@@ -55,9 +36,7 @@ function(kes_add_slang_shaders name)
 
     file(GLOB_RECURSE _sources CONFIGURE_DEPENDS "${ARG_SOURCE_DIR}/*.slang")
 
-    # Any .slang reachable through the include path can be #included, so treat
-    # all of them as dependencies. Coarse but reliable and cheap for PSX-scale
-    # shader counts.
+    # Every .slang on the include path is a dependency: coarse but cheap at these shader counts.
     set(_include_args "${ARG_SOURCE_DIR}")
     set(_all_slang ${_sources})
     foreach(_dir IN LISTS ARG_INCLUDE_DIRS)
@@ -92,9 +71,7 @@ function(kes_add_slang_shaders name)
         list(APPEND _stamps "${_stamp}")
     endforeach()
 
-    # Remove binaries whose .slang source no longer exists, so deleted shaders
-    # are not deployed or packaged. (Runs at configure time; the CONFIGURE_DEPENDS
-    # glob above re-runs configure when files are added or removed.)
+    # Drop binaries of deleted .slang files so they aren't deployed or packaged.
     set(_expected_bases "")
     foreach(_src IN LISTS _sources)
         file(RELATIVE_PATH _rel "${ARG_SOURCE_DIR}" "${_src}")
@@ -120,8 +97,7 @@ endfunction()
 
 function(kes_deploy_shaders executable shader_target destination)
     add_dependencies(${executable} ${shader_target})
-    # Generator expression so the shader target may be defined in a directory
-    # processed after this one.
+    # Generator expression: the shader target may be defined in a later directory.
     add_custom_command(TARGET ${executable} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${executable}>/${destination}"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory

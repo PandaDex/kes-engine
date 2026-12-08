@@ -1,4 +1,4 @@
-# Intel Masked Occlusion Culling (submodule). x86-64 only; elsewhere KES_HAS_MOC is 0.
+# Intel Masked Occlusion Culling, x86-64 only.
 
 set(KES_HAS_MOC 0)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64|x64)$")

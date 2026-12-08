@@ -1,7 +1,4 @@
-﻿# CMakeList.txt : Top-level CMake project file, do global configuration
-# and include sub-projects here.
-
-cmake_minimum_required(VERSION 3.21)
+﻿cmake_minimum_required(VERSION 3.21)
 
 project ("kes")
 
@@ -42,11 +39,10 @@ endfunction()
 
 enable_testing()
 
-# Project settings 
-set(KES_PROJECT_NAME "" CACHE STRING "Overrides Name of the game's .kproject (window title, user data folder, package names)")
-set(KES_PROJECT_VERSION "" CACHE STRING "Overrides Version of the game's .kproject (four numbers, required by GDK packages)")
-set(KES_PROJECT_PUBLISHER "" CACHE STRING "Overrides Company of the game's .kproject (user data folder, GDK publisher name)")
-set(KES_PAK_ENCRYPTION_KEY "" CACHE STRING "64 hex chars to encrypt packaged .pak files (empty = no encryption). Generate with: pak-tool <src> <out.pak> --generate-key")
+set(KES_PROJECT_NAME "" CACHE STRING "Overrides the .kproject Name")
+set(KES_PROJECT_VERSION "" CACHE STRING "Overrides the .kproject Version (four numbers)")
+set(KES_PROJECT_PUBLISHER "" CACHE STRING "Overrides the .kproject Company")
+set(KES_PAK_ENCRYPTION_KEY "" CACHE STRING "64 hex chars to encrypt packaged .pak files, empty = none (pak-tool --generate-key)")
 if(KES_PAK_ENCRYPTION_KEY AND NOT KES_PAK_ENCRYPTION_KEY MATCHES "^[0-9a-fA-F]+$")
     message(FATAL_ERROR "KES: KES_PAK_ENCRYPTION_KEY must be hexadecimal.")
 endif()
@@ -61,30 +57,28 @@ if(KES_ENGINE_SHARED)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
-include(KesBuildChecks) # Compiler warnings and sanitizers
-include(KesCrash)       # KES_CRASH_REPORTER: Crashpad minidumps, Release debug info
-include(KesPlatform)    # KES_PLATFORM: Windows, GDK, GDKX, Linux
-include(KesRenderers)   # KES_RENDERERS_<PLATFORM>: which renderer backends are built
-include(KesShaders)     # Slang -> SPIR-V / DXBC at build time
-include(KesEmbedConfig) # KES_EMBED_CONFIG: config/ compiled into the game exe (packaging)
-include(KesPackage)     # "package" target: staged folder + archive / MSIXVC
-include(KesProfiler)    # KES_PROFILING: Tracy profiler zones (engine/profiler.h)
-include(KesUi)          # RmlUi + FreeType (HTML/CSS UI, engine/ui_system.h)
-include(KesPhysics)     # Box3D (collision and rigid bodies, engine/collision_world.h)
-include(KesMeshOptimizer) # meshoptimizer (LOD generation, engine/kmodel_lod.cpp)
-include(KesCompressonator) # CMP_Core (BC texture encode/decode)
-include(KesOcclusion)   # Masked Occlusion Culling (engine/occlusion_culler.cpp), x86-64
-include(KesSteamAudio)  # KES_STEAM_AUDIO: HRTF, occlusion, reflections (engine/spatial_audio.cpp)
+include(KesBuildChecks)
+include(KesCrash)
+include(KesPlatform)
+include(KesRenderers)
+include(KesShaders)
+include(KesEmbedConfig)
+include(KesPackage)
+include(KesProfiler)
+include(KesUi)
+include(KesPhysics)
+include(KesMeshOptimizer)
+include(KesCompressonator)
+include(KesOcclusion)
+include(KesSteamAudio)
 
 option(KES_DEBUG_TOOLS "Build debug hotkeys and the UI inspector into the engine" ON)
 
-# Include sub-projects.
 add_subdirectory ("engine")
 add_subdirectory ("tools/pakTool")
 add_subdirectory ("tools/decGen")
 add_subdirectory ("game")
 
-# KES Editor (tools/kes-editor): Qt 6 tool that links the engine. Skipped when Qt isn't found.
 option(KES_BUILD_EDITOR "Build the KES Editor (needs Qt 6.4+)" ON)
 if(KES_BUILD_EDITOR)
     find_package(Qt6 6.4 QUIET COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
@@ -96,11 +90,11 @@ if(KES_BUILD_EDITOR)
 endif()
 
 option(KES_BUILD_SAMPLES "Build the sample programs in samples/" ON)
-if(KES_BUILD_SAMPLES)
+if(KES_BUILD_SAMPLES AND EXISTS "${CMAKE_SOURCE_DIR}/samples/CMakeLists.txt")
     add_subdirectory ("samples")
 endif()
 
 option(KES_BUILD_TESTS "Build the unit tests in tests/" ON)
-if(KES_BUILD_TESTS)
+if(KES_BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/tests/CMakeLists.txt")
     add_subdirectory ("tests")
 endif()

@@ -1,21 +1,4 @@
-# KES target platform selection.
-#
-#   KES_PLATFORM   Windows | GDK | GDKX | Linux | macOS
-#
-#   Windows  plain Win32 desktop build (default on Windows hosts)
-#   GDK      Microsoft GDK for PC (desktop). Win32 + Gaming Runtime (XGameRuntime),
-#            MicrosoftGame.config next to the exe, MSIXVC packaging via makepkg.
-#   GDKX     Microsoft GDK for Xbox consoles (not implemented yet) WILL REQUIRE ADDITIONAL NDA FOR DOWNLOAD
-#   Linux    default on Linux hosts
-#   macOS    not implemented yet STATUS: Sure why not but i dont have a mac
-#
-# Compile definitions (PUBLIC on the engine target):
-#   Windows -> PLATFORM_WINDOWS=1
-#   GDK     -> PLATFORM_WINDOWS=1 PLATFORM_GDK=1 _GAMING_DESKTOP
-#   Linux   -> PLATFORM_LINUX=1
-#
-# GDK location: the GDK installer sets GameDKCoreLatest / GameDK. Override with
-#   -DKES_GDK_ROOT="C:/Program Files (x86)/Microsoft GDK/260405"
+# KES_PLATFORM: Windows | GDK (Microsoft GDK for PC) | GDKX (Xbox, needs NDA, not implemented) | Linux | macOS (not implemented)
 
 include_guard(GLOBAL)
 
@@ -39,7 +22,7 @@ if(NOT KES_PLATFORM IN_LIST _kes_allowed_platforms)
     message(FATAL_ERROR "KES: KES_PLATFORM='${KES_PLATFORM}' is not valid on this host. Allowed: ${_kes_allowed_platforms}")
 endif()
 
-# Upper-case id used for per-platform cache variables (KES_RENDERERS_<ID>).
+# For per-platform cache variables (KES_RENDERERS_<ID>)
 string(TOUPPER "${KES_PLATFORM}" KES_PLATFORM_ID)
 
 set(KES_PLATFORM_DEFINITIONS "")

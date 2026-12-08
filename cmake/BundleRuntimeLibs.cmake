@@ -27,7 +27,6 @@ file(GET_RUNTIME_DEPENDENCIES
 )
 
 foreach(dep IN LISTS deps)
-    # $ORIGIN RPATH resolves to the stale copy in OUT_DIR, so take built libs from EXTRA_DIRS.
     get_filename_component(name "${dep}" NAME)
     set(source "${dep}")
     foreach(dir IN LISTS EXTRA_DIRS)

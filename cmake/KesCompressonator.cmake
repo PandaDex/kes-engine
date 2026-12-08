@@ -1,5 +1,4 @@
 # Compressonator CMP_Core (vendored subset) for BC1-BC7 encode/decode.
-# Also included by the KES Editor's standalone build, hence the list-relative path.
 
 get_filename_component(_kes_cmp_dir "${CMAKE_CURRENT_LIST_DIR}/../external/compressonator" ABSOLUTE)
 if(NOT EXISTS "${_kes_cmp_dir}/cmp_core/source/cmp_core.h")

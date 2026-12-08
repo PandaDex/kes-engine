@@ -1,8 +1,4 @@
-# Build-time script: writes kes_build_info.h for engine/build_info.cpp. Runs on
-# every build so the commit stays current; the file only changes when a value does.
-#
-# Usage: cmake -DOUT=<header> -DSOURCE_DIR=<repo> -DGIT=<git> -DCONFIG=<config>
-#              -DPLATFORM=<platform> -P KesBuildInfo.cmake
+# Writes kes_build_info.h on every build; the file only changes when a value does.
 
 set(KES_BUILD_COMMIT "")
 if(GIT)

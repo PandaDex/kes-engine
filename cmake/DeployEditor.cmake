@@ -1,6 +1,5 @@
 # cmake -DSRC_DIR=<kes-editor build folder> -DDST_DIR=<tools/bin> -P DeployEditor.cmake
-# Copies the editor and what it runs with (engine libraries, Qt plugins, shaders, .dec files),
-# leaving out build leftovers that single-config generators put in the same folder.
+# Copies the editor build folder, minus the build leftovers single-config generators put there.
 if(NOT SRC_DIR OR NOT DST_DIR)
     message(FATAL_ERROR "DeployEditor.cmake needs SRC_DIR and DST_DIR")
 endif()

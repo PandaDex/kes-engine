@@ -1,6 +1,4 @@
-﻿# CMakeList.txt : CMake project for engine, include source and define
-# project specific logic here.
-project(engine)
+﻿project(engine)
 if(WIN32)
     list(APPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/external/SDL3")
 endif()
@@ -14,7 +12,6 @@ if(UNIX AND NOT APPLE)
     set_property(GLOBAL PROPERTY KES_SDL3_LIBRARY_DIR "${_kes_sdl3_dir}")
 endif()
 
-# Renderer backends come from KES_RENDERERS_<PLATFORM> (cmake/KesRenderers.cmake).
 if(KES_RENDERER_VULKAN)
     find_package(Vulkan REQUIRED)
 endif()
@@ -184,9 +181,7 @@ target_include_directories(engine PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 if(KES_ENGINE_SHARED)
-    # No per-symbol export macros: every non-inline function is exported. Data
-    # (globals, static members) still needs __declspec(dllimport) on Windows, so
-    # engine headers must not expose mutable globals to game code.
+    # Exports functions only: headers must not expose mutable globals (they'd need dllimport).
     set_target_properties(engine PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     if(UNIX AND NOT APPLE)
         # Packaged next to the exe with SDL3; RUNPATH here would hide the exe's RPATH.
@@ -195,12 +190,11 @@ if(KES_ENGINE_SHARED)
             INSTALL_RPATH "\$ORIGIN")
     endif()
 endif()
-# QOA audio codec (single header, sound_file.cpp); SYSTEM keeps its warnings out of warnings-as-errors.
+# QOA codec; SYSTEM keeps its warnings out of warnings-as-errors.
 target_include_directories(engine SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/external/qoa")
 target_link_libraries(engine PUBLIC SDL3::SDL3)
 
-# UI (cmake/KesUi.cmake). RmlUi is PUBLIC: game code uses the Rml API on the
-# documents and elements UiSystem hands out.
+# RmlUi is PUBLIC: game code uses the Rml API on UiSystem's documents.
 target_sources(engine PRIVATE
         "${KES_RMLUI_BACKENDS_DIR}/RmlUi_Platform_SDL.h"
         "${KES_RMLUI_BACKENDS_DIR}/RmlUi_Platform_SDL.cpp"
@@ -209,27 +203,18 @@ target_include_directories(engine PRIVATE "${KES_RMLUI_BACKENDS_DIR}")
 target_compile_definitions(engine PRIVATE RMLUI_SDL_VERSION_MAJOR=3)
 target_link_libraries(engine PUBLIC RmlUi::RmlUi)
 
-# Physics (cmake/KesPhysics.cmake)
-target_link_libraries(engine PRIVATE box3d::box3d)
+target_link_libraries(engine PRIVATE box3d::box3d meshoptimizer CMP_Core)
 
-# LOD generation (cmake/KesMeshOptimizer.cmake)
-target_link_libraries(engine PRIVATE meshoptimizer)
-
-target_link_libraries(engine PRIVATE CMP_Core)
-
-# Occlusion culling (cmake/KesOcclusion.cmake), x86-64 only
 if(KES_HAS_MOC)
     target_link_libraries(engine PRIVATE MaskedOcclusionCulling)
 endif()
 set_source_files_properties("occlusion_culler.cpp" PROPERTIES COMPILE_DEFINITIONS "KES_HAS_MOC=${KES_HAS_MOC}")
 
-# Spatial audio (KES_STEAM_AUDIO, cmake/KesSteamAudio.cmake)
 if(KES_STEAM_AUDIO)
     target_link_libraries(engine PRIVATE SteamAudio::phonon)
 endif()
 set_source_files_properties("spatial_audio.cpp" PROPERTIES COMPILE_DEFINITIONS "KES_HAS_STEAM_AUDIO=$<BOOL:${KES_STEAM_AUDIO}>")
 
-# Crash reporting (KES_CRASH_REPORTER, cmake/KesCrash.cmake)
 kes_target_crash_reporter(engine)
 if(TARGET sentry::sentry)
     set(_kes_crash_reporter 1)
@@ -239,7 +224,7 @@ endif()
 set_source_files_properties("crash_reporter.cpp" PROPERTIES COMPILE_DEFINITIONS
     "KES_CRASH_REPORTER=${_kes_crash_reporter};KES_CRASH_DSN=\"${KES_CRASH_DSN}\"")
 
-# Build identity (version, commit), refreshed on every build.
+# Build info (commit, config), refreshed every build
 find_package(Git QUIET)
 set(_kes_build_info_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_custom_target(kes_build_info
@@ -255,14 +240,12 @@ add_custom_target(kes_build_info
 add_dependencies(engine kes_build_info)
 target_include_directories(engine PRIVATE "${_kes_build_info_dir}")
 
-# Profiler (KES_PROFILING, cmake/KesProfiler.cmake)
 kes_target_profiler(engine)
 
 # Renderer backends
 if(KES_RENDERER_VULKAN)
     target_sources(engine PRIVATE "vulkan_render.h" "vulkan_render.cpp" "vulkan_memory.cpp")
     target_link_libraries(engine PRIVATE Vulkan::Vulkan)
-    # Vulkan Memory Allocator (git submodule, header only)
     set(_kes_vma_dir "${CMAKE_SOURCE_DIR}/external/VulkanMemoryAllocator")
     if(NOT EXISTS "${_kes_vma_dir}/include/vk_mem_alloc.h")
         message(FATAL_ERROR "KES: external/VulkanMemoryAllocator is missing. Fetch it: git submodule update --init external/VulkanMemoryAllocator")
@@ -284,8 +267,6 @@ string(REPLACE ";" "," _kes_renderer_priority "${KES_RENDERERS}")
 set_source_files_properties("render_backend.cpp" PROPERTIES COMPILE_DEFINITIONS
     "KES_HAS_RENDERER_VULKAN=$<BOOL:${KES_RENDERER_VULKAN}>;KES_HAS_RENDERER_D3D11=$<BOOL:${KES_RENDERER_D3D11}>;KES_RENDERER_PRIORITY=\"${_kes_renderer_priority}\";KES_RENDERER_ALLOW_SELECTION=${_kes_allow_selection}")
 
-# Built-in shaders (Slang, compiled at build time)
-# Deployed by games to <exe>/content/engine/shaders via kes_deploy_shaders().
 kes_add_slang_shaders(engine_shaders
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
     OUTPUT_DIR "${CMAKE_BINARY_DIR}/compiled_shaders/engine/shaders")
@@ -294,9 +275,7 @@ add_dependencies(engine engine_shaders)
 set_property(TARGET engine PROPERTY CXX_STANDARD 20)
 kes_target_warnings(engine)
 
-# Platform (KES_PLATFORM, cmake/KesPlatform.cmake)
-# Definitions are PUBLIC: headers such as file_paths.h branch on them, so tools
-# and games linking the engine must see the same values.
+# PUBLIC: headers such as file_paths.h branch on these.
 target_compile_definitions(engine PUBLIC ${KES_PLATFORM_DEFINITIONS})
 
 if(KES_PLATFORM STREQUAL "Windows" OR KES_PLATFORM STREQUAL "GDK")
@@ -307,8 +286,6 @@ if(KES_PLATFORM STREQUAL "Windows" OR KES_PLATFORM STREQUAL "GDK")
 endif()
 
 if(KES_PLATFORM STREQUAL "GDK")
-    # Gaming Runtime (XGameRuntimeInitialize etc.). xgameruntime.lib loads the
-    # runtime dynamically and reports E_GAMERUNTIME_NOT_INSTALLED if missing.
     target_sources(engine PRIVATE
             "platform/platform_gdk.cpp"
             "platform/platform_gdk.h"
@@ -323,7 +300,6 @@ if(KES_PLATFORM STREQUAL "Linux")
     )
 endif()
 
-# Project settings baked into the engine (engine_configuration.h) 
 # PUBLIC: engine and game code must agree (engine_configuration.h).
 if(KES_DEBUG_TOOLS)
     target_compile_definitions(engine PUBLIC ENGINE_ALLOW_DEBUG_MODE=1)

@@ -1,16 +1,5 @@
-# KES renderer backend configuration.
-#
-# Each platform has a list of renderer backends that get compiled in, in
-# priority order. The first entry is the default; the others are runtime
-# choices and automatic fallbacks if the default fails to initialize.
-# A list with a single entry forces that renderer on the platform (players and
-# game code cannot select another one).
-#
-#   cmake -DKES_RENDERERS_WINDOWS="d3d11;vulkan" ..   # D3D11 default, Vulkan optional
-#   cmake -DKES_RENDERERS_WINDOWS="vulkan" ..         # force Vulkan on Windows
-#
-# Known backends: vulkan, d3d11 (Windows and GDK only).
-# The platform comes from KES_PLATFORM (cmake/KesPlatform.cmake).
+# KES_RENDERERS_<PLATFORM>: backends in priority order. The first is the default, the rest are
+# runtime choices and fallbacks; a single entry forces that backend.
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/KesPlatform.cmake")
@@ -56,7 +45,7 @@ if("d3d11" IN_LIST KES_RENDERERS)
     set(KES_RENDERER_D3D11 ON)
 endif()
 
-# Shader binary formats needed by the enabled backends (consumed by KesShaders.cmake).
+# Shader binary formats for KesShaders.cmake
 set(KES_SHADER_FORMATS "")
 if(KES_RENDERER_VULKAN)
     list(APPEND KES_SHADER_FORMATS "spirv")

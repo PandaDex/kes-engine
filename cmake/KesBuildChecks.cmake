@@ -1,13 +1,7 @@
-# Build checks: compiler warnings and sanitizers.
-#
-#   KES_WARNINGS_AS_ERRORS  treat warnings in KES targets as errors
-#   KES_SANITIZE            address + undefined behavior sanitizers (ASan only on
-#                           MSVC). Applies to every target, third-party included:
-#                           instrumented std containers must match across libraries.
-
 option(KES_WARNINGS_AS_ERRORS "Treat warnings in KES targets as errors" OFF)
 option(KES_SANITIZE "Build with address and undefined behavior sanitizers" OFF)
 
+# Every target, third-party included: instrumented std containers must match across libraries.
 if(KES_SANITIZE)
     if(MSVC)
         # /RTC checks can't be combined with ASan.
@@ -22,8 +16,7 @@ if(KES_SANITIZE)
     endif()
 endif()
 
-# Makes the narrow Windows APIs and std::filesystem conversions use UTF-8, so
-# install and user folders with any characters work (Windows 10 1903+).
+# UTF-8 code page for narrow Windows APIs and std::filesystem (Windows 10 1903+).
 function(kes_target_utf8 target)
     if(MSVC)
         target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/kes_utf8.manifest")

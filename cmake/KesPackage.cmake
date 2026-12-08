@@ -1,37 +1,6 @@
-# KES game targets and packaging.
-#
-#   kes_add_game(<target>
-#       CONTENT_DIR <dir>        # game content (maps, meshes, *.slang, ...)
-#       [CONFIG_DIR <dir>]       # config/ next to the exe (input maps, ...), or compiled
-#                                # into the exe with KES_EMBED_CONFIG (cmake/KesEmbedConfig.cmake)
-#       [GDK_DIR <dir>]          # MicrosoftGame.config.in + logos (KES_PLATFORM=GDK)
-#       [PROJECT_FILE <file>]    # .kproject; default: the only *.kproject next to CONTENT_DIR.
-#                                # Its Name, Company, Version and StartupMap are baked into <target>
-#       [ENTITY_SOURCE_DIR <dir>]  # headers with K_ENTITY markup for <target>_dec; default <target dir>/src
-#       [EXTRA_CONTENT_DIRS <dir>...]  # copied under CONTENT_DIR first (dev layout only,
-#                                      # no shader compile), e.g. to share another game's maps
-#       [NO_PACKAGE])            # no kes_package target (samples, extra game targets)
-#
-# Development builds (every normal build of <target>):
-#   <exe dir>/content/              loose game content + compiled game shaders
-#   <exe dir>/content/engine/       loose engine assets + compiled engine shaders
-#   <exe dir>/config/               CONFIG_DIR (none with KES_EMBED_CONFIG: embedded in the exe)
-#   <exe dir>/MicrosoftGame.config  + logos (GDK only; the Gaming Runtime needs them)
-#
-# Packaging ("kes_package" target, built on demand):
-#   cmake --build <build> --config Release --target kes_package
-#   -> ${KES_PACKAGE_DIR}/<name>-<platform>/   staged, shippable folder
-#        <exe>, runtime libraries, crash handler, config/ (unless embedded), content/game.pak, content/engine.pak
-#   -> plus the platform format (KES_PACKAGE_FORMAT_<PLATFORM>):
-#        zip     <name>-<platform>-<version>.zip
-#        tar.gz  <name>-<platform>-<version>.tar.gz
-#        msixvc  msixvc/*.msixvc via makepkg (GDK)
-#        folder  staged folder only
-#   -> <name>-<platform>-symbols-<version>.zip   PDBs / .debug files for crash reports.
-#      Keep one per release and don't ship it.
-#   Paks are encrypted when KES_PAK_ENCRYPTION_KEY is set.
-#   Any configuration packages (Debug too). The KES_PACKAGE_* options below change
-#   what goes in; tools/buildLauncher sets them per profile.
+# kes_add_game(<target> CONTENT_DIR <dir> [CONFIG_DIR <dir>] [GDK_DIR <dir>] [PROJECT_FILE <file>]
+#              [ENTITY_SOURCE_DIR <dir>] [EXTRA_CONTENT_DIRS <dir>...] [NO_PACKAGE])
+# Sets up the dev content layout next to the exe and the on-demand kes_package target.
 
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/KesPlatform.cmake")
@@ -57,8 +26,7 @@ if(NOT KES_PACKAGE_SYMBOLS MATCHES "^(archive|package|both|none)$")
     message(FATAL_ERROR "KES_PACKAGE_SYMBOLS must be archive, package, both or none, not '${KES_PACKAGE_SYMBOLS}'")
 endif()
 
-# Release and debug MSVC runtime DLL lists, written to a file the staging script reads
-# (paths with spaces don't survive the custom command line). Picked per configuration.
+# Written to a file because paths with spaces don't survive the custom command line.
 function(_kes_write_msvc_runtime_list file)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
     set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
@@ -75,7 +43,7 @@ set(VC_RUNTIME_DEBUG [==[${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}]==])
 ")
 endfunction()
 
-# GDK identity (MicrosoftGame.config). Placeholders work for local builds.
+# MicrosoftGame.config identity; the placeholders work for local builds.
 set(KES_GDK_IDENTITY_NAME "KES.Game"      CACHE STRING "GDK package identity name (3-50 chars: letters, digits, '.', '-')")
 set(KES_GDK_PUBLISHER     "CN=Publisher"  CACHE STRING "GDK publisher (distinguished name from Partner Center)")
 set(KES_GDK_MSA_APP_ID    "PleaseChangeMe" CACHE STRING "GDK MSAAppId from Partner Center")
@@ -101,10 +69,7 @@ function(_kes_read_project_value file key out)
     set(${out} "${_value}" PARENT_SCOPE)
 endfunction()
 
-# Reads Name, Company, Version and StartupMap from the game's .kproject and compiles
-# them into <target>. KES_PROJECT_NAME / _PUBLISHER / _VERSION override the file.
-# Sets _kes_name, _kes_company and _kes_version in the caller.
-# Editing the .kproject re-runs CMake on the next build.
+# Bakes the .kproject's Name, Company, Version and StartupMap into <target> (KES_PROJECT_* override).
 function(_kes_add_project_settings target project_file content_dir)
     if(NOT project_file)
         get_filename_component(_project_dir "${content_dir}" DIRECTORY)
@@ -176,7 +141,7 @@ function(_kes_add_project_settings target project_file content_dir)
     set(_kes_company "${_company}" PARENT_SCOPE)
     set(_kes_version "${_version}" PARENT_SCOPE)
     set(_kes_project_file "${project_file}" PARENT_SCOPE)
-    # First folder of EntityDefPaths (';'-separated, relative to the .kproject), "editor" when unset
+    # First EntityDefPaths folder, "editor" when unset
     string(REPLACE "\\" "/" _entity_defs "${_entity_defs}")
     set(_entity_dir "editor")
     if(_entity_defs)
@@ -200,7 +165,7 @@ function(kes_add_game target)
     set(KES_PROJECT_PUBLISHER "${_kes_company}")
     set(KES_PROJECT_VERSION "${_kes_version}")
 
-    # <target>_dec: <project>/<EntityDefPaths>/<name>.dec; engine headers only resolve base classes
+    # Engine headers are only passed to resolve base classes
     if(NOT ARG_ENTITY_SOURCE_DIR)
         set(ARG_ENTITY_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
     endif()
@@ -220,14 +185,12 @@ function(kes_add_game target)
     set(_exe_dir "$<TARGET_FILE_DIR:${target}>")
     set(_legal_notices "${_KES_LEGAL_NOTICES}")
 
-    #  Shaders: everything under CONTENT_DIR/**.slang
     kes_add_slang_shaders(${target}_shaders
         SOURCE_DIR "${ARG_CONTENT_DIR}"
         OUTPUT_DIR "${CMAKE_BINARY_DIR}/compiled_shaders/${target}"
         INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/engine/shaders")
 
-    # Development layout next to the exe. A custom target without outputs runs on
-    # every build, so content edits show up even when nothing recompiles.
+    # No outputs, so it runs every build and content edits show up without a recompile.
     set(_extra_content_commands "")
     foreach(_extra_dir IN LISTS ARG_EXTRA_CONTENT_DIRS)
         list(APPEND _extra_content_commands
@@ -236,7 +199,7 @@ function(kes_add_game target)
     set(_config_commands "")
     set(_package_config_dir "${ARG_CONFIG_DIR}")
     if(ARG_CONFIG_DIR AND KES_EMBED_CONFIG)
-        # Embedded: no loose config/ next to the exe either, so the build runs like the package.
+        # No loose config/ either, so the build runs like the package.
         kes_embed_config(${target} "${ARG_CONFIG_DIR}")
         set(_config_commands COMMAND "${CMAKE_COMMAND}" -E remove_directory "${_exe_dir}/config")
         set(_package_config_dir "")
@@ -263,7 +226,6 @@ function(kes_add_game target)
 
     kes_deploy_crash_handler(${target})
 
-    # Platform files copied to the package root 
     set(_platform_files "")
     if(KES_PLATFORM STREQUAL "GDK")
         if(NOT ARG_GDK_DIR OR NOT EXISTS "${ARG_GDK_DIR}/MicrosoftGame.config.in")
@@ -294,7 +256,6 @@ function(kes_add_game target)
     endif()
     list(APPEND _platform_files "${_legal_notices}")
 
-    # kes_package 
     set(_format "${KES_PACKAGE_FORMAT_${KES_PLATFORM_ID}}")
     if(_format STREQUAL "msixvc" AND NOT KES_PLATFORM STREQUAL "GDK")
         message(FATAL_ERROR "KES: msixvc packages are only supported for KES_PLATFORM=GDK")

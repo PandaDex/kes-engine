@@ -1,5 +1,3 @@
-# CMakeLists.txt for the Game
-#
 set(GAME_SOURCES
     "src/main.cpp"
 )

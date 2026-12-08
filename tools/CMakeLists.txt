@@ -6,7 +6,7 @@ set(KES_TOOLS_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bin" CACHE PATH "Where built 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
 
 set(KES_ENGINE_BUILT_TOOLS pakTool decGen kes-editor)
-# Ported into the KES Editor (kes-editor) as editor modules (kes-editor/src/modules); no longer built on their own
+# Engine-built tools link the engine; retired ones are now KES Editor modules
 set(KES_RETIRED_TOOLS shaderGraph modelEditor inputMappingEditor localizationEditor)
 
 file(GLOB KES_TOOL_DIRS LIST_DIRECTORIES true "${CMAKE_CURRENT_SOURCE_DIR}/*")
@@ -16,7 +16,6 @@ foreach(dir IN LISTS KES_TOOL_DIRS)
     if(NOT IS_DIRECTORY "${dir}" OR NOT EXISTS "${dir}/CMakeLists.txt")
         continue()
     endif()
-    # Built by the engine build, they link the engine target
     get_filename_component(dir_name "${dir}" NAME)
     if(dir_name IN_LIST KES_ENGINE_BUILT_TOOLS OR dir_name IN_LIST KES_RETIRED_TOOLS)
         continue()
@@ -66,8 +65,7 @@ add_custom_target(kes_tools_bin ALL
 )
 add_dependencies(kes_tools_bin ${KES_TOOL_EXECUTABLES})
 
-# The KES Editor links the engine, so it is built by the engine's own CMake project: configured
-# here as an external project with only the editor target, then copied into bin.
+# The editor links the engine, so it builds through the root project as an external project.
 option(KES_TOOLS_BUILD_EDITOR "Build the KES Editor into the tools bin folder" ON)
 if(KES_TOOLS_BUILD_EDITOR)
     include(ExternalProject)

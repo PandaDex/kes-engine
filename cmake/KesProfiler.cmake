@@ -1,19 +1,4 @@
-# KES profiler (Tracy, external/tracy).
-#
-#   KES_PROFILING            OFF  master switch. ON builds Tracy's client into the
-#                                 engine and defines KES_PROFILING=1.
-#   KES_PROFILE_<CATEGORY>   ON   per-subsystem zones (only used with KES_PROFILING):
-#                                 CORE INPUT WINDOW RENDER GPU WORLD ENTITIES
-#                                 PHYSICS ASSETS AUDIO IO UI
-#   KES_PROFILER_ON_DEMAND   OFF  ON: collect only while the Tracy viewer is
-#                                 connected (startup/map load is missed unless you
-#                                 connect first). OFF: data is buffered from launch.
-#
-# Example:
-#   cmake -S . -B out/build/profile -DKES_PROFILING=ON -DKES_PROFILE_ENTITIES=OFF
-#
-# Connect with the Tracy viewer (tracy-profiler) built from the same Tracy
-# version as external/tracy (see external/tracy/public/common/TracyVersion.hpp).
+# Tracy. The viewer must be built from the same Tracy version as external/tracy.
 
 include_guard(GLOBAL)
 
@@ -34,7 +19,7 @@ if(KES_PROFILING)
     # Tracy's options are plain option() calls; normal variables set here win (CMP0077).
     set(TRACY_ENABLE ON)
     set(TRACY_ON_DEMAND ${KES_PROFILER_ON_DEMAND})
-    # Shared with a shared engine: game code zones and the engine's must share one client.
+    # Game and engine zones must share one client.
     if(KES_ENGINE_SHARED)
         set(TRACY_STATIC OFF)
     else()
@@ -55,7 +40,6 @@ else()
     message(STATUS "KES: profiler OFF (-DKES_PROFILING=ON to enable Tracy)")
 endif()
 
-# Adds the profiler definitions (and Tracy, when enabled) to a target.
 # PUBLIC so games and tools linking the engine see the same switches.
 function(kes_target_profiler target)
     if(KES_PROFILING)

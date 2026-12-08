@@ -1,16 +1,4 @@
-# Build-time packaging script, run by the kes_package target (see KesPackage.cmake).
-#
-# Produces ${OUTPUT_DIR}/${NAME}-${PLATFORM}${SUFFIX}/ :
-#   <exe> + runtime libraries + crash handler (+ MSVC runtime with VC_RUNTIME_LIST)
-#   config/             loose, unless KES_EMBED_CONFIG compiled it into the exe
-#   content/game.pak    game content (without sources) + compiled game shaders
-#   content/engine.pak  engine assets + compiled engine shaders
-#                       CONTENT_MODE=loose writes both as plain files under content/
-#                       instead, the same layout as a development build
-#   platform files      e.g. MicrosoftGame.config + logos for GDK
-# then archives it according to FORMAT (zip, tar.gz, msixvc, folder). Symbols go by
-# SYMBOLS_MODE: archive -> ${NAME}-${PLATFORM}${SUFFIX}-symbols-${VERSION}.zip (not
-# shipped), package -> next to the binaries, both, or none.
+# Run by kes_package: stages ${OUTPUT_DIR}/${NAME}-${PLATFORM}${SUFFIX}/, then archives it per FORMAT.
 
 foreach(_var PLATFORM NAME VERSION EXE EXE_DIR PAK_TOOL GAME_CONTENT_DIR ENGINE_ASSETS_DIR OUTPUT_DIR FORMAT)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
@@ -62,7 +50,7 @@ foreach(_file IN LISTS RUNTIME_FILES)
     endif()
 endforeach()
 if(NOT PLATFORM MATCHES "^(windows|gdk)$")
-    # Linux: bundle_runtime_libs() already copied the shared libraries next to the exe.
+    # bundle_runtime_libs() already put them next to the exe.
     file(GLOB _shared_libs "${EXE_DIR}/*.so" "${EXE_DIR}/*.so.*")
     foreach(_lib IN LISTS _shared_libs)
         file(COPY "${_lib}" DESTINATION "${_stage}" FOLLOW_SYMLINK_CHAIN)
@@ -136,8 +124,7 @@ if(_symbols_to_archive AND _symbol_entries)
     message(STATUS "Symbols: ${_symbols_archive}")
 endif()
 
-# Content: game content plus compiled game shaders, engine assets (already rooted
-# at engine/) plus compiled engine shaders.
+# Content (engine assets are already rooted at engine/)
 set(_source_excludes "")
 if(STRIP_SOURCES)
     set(_source_excludes PATTERN "*.slang" EXCLUDE PATTERN "*.slangnodes" EXCLUDE PATTERN "*.fmap" EXCLUDE)

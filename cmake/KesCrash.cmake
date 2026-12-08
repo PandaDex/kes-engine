@@ -1,20 +1,12 @@
-# Crash reporting: sentry-native with its Crashpad backend (external/sentry-native,
-# a git submodule). Crashes are captured by a separate crashpad_handler process, so
-# stack overflows and heap corruption still produce a minidump. See docs/guides/crash-reporting.md.
-#
-#   KES_CRASH_REPORTER   build it in (default ON, forced OFF with KES_SANITIZE)
-#   KES_CRASH_DSN        where to upload reports; empty keeps them on the player's machine
-#
-# Provides kes_target_crash_reporter(), kes_deploy_crash_handler() and
-# KES_CRASH_RUNTIME_FILES / KES_CRASH_RUNTIME_TARGETS for packaging.
+# sentry-native with Crashpad. Crashes are caught out of process, so stack overflows and heap
+# corruption still produce a minidump. See docs/guides/crash-reporting.md.
 
 include_guard(GLOBAL)
 
 option(KES_CRASH_REPORTER "Capture crashes with Crashpad (minidumps, optional upload)" ON)
 set(KES_CRASH_DSN "" CACHE STRING "Sentry-compatible DSN for crash uploads (empty = local minidumps only)")
 
-# Release builds keep full debug info so shipped minidumps can be symbolicated.
-# The PDBs and .debug files go into a separate symbols archive, never the game package.
+# Release keeps full debug info so minidumps can be symbolicated; symbols ship separately.
 if(MSVC)
     add_compile_options("$<$<CONFIG:Release>:/Zi>" "$<$<CONFIG:Release>:/FS>")
     add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
@@ -54,9 +46,7 @@ if(_kes_crash_enabled)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     if(UNIX)
-        # Minidumps upload from crashpad_handler, which loads libcurl at runtime.
-        # sentry's own curl transport would link the game to libcurl and bundle
-        # its whole TLS stack into the package, just for non-crash events.
+        # crashpad_handler uploads minidumps; sentry's curl transport would bundle libcurl + TLS.
         set(SENTRY_TRANSPORT "none" CACHE STRING "" FORCE)
     endif()
     add_subdirectory("${_kes_sentry_dir}" "${CMAKE_BINARY_DIR}/external/sentry-native" EXCLUDE_FROM_ALL)
@@ -70,8 +60,7 @@ if(_kes_crash_enabled)
     list(APPEND KES_CRASH_RUNTIME_TARGETS crashpad_handler)
     list(APPEND KES_CRASH_RUNTIME_FILES "$<TARGET_FILE:crashpad_handler>")
     if(WIN32)
-        # Lets Windows Error Reporting hand fail-fast crashes (stack cookie
-        # failures, heap corruption) to the handler.
+        # Lets WER hand fail-fast crashes (stack cookies, heap corruption) to the handler.
         list(APPEND KES_CRASH_RUNTIME_TARGETS crashpad_wer)
         list(APPEND KES_CRASH_RUNTIME_FILES "$<TARGET_FILE:crashpad_wer>")
     endif()
