@@ -1,4 +1,7 @@
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -22,18 +25,61 @@ namespace
     void PrintUsage()
     {
         std::cout << "Usage:\n";
-        std::cout << "  Pack:   pak-tool <source-dir> <output.pak> [--encrypt <hex-key> | --generate-key]\n";
-        std::cout << "  Unpack: pak-tool --unpack <input.pak> <output-dir> [--decrypt <hex-key>]\n";
+        std::cout << "  Pack:   pak-tool <source-dir> <output-dir> --name <name> [--archive-size <MB>] [--previous <dir> [--repack]] [--encrypt <hex-key> | --generate-key]\n";
+        std::cout << "  Unpack: pak-tool --unpack <name>_master.pak <output-dir> [--decrypt <hex-key>]\n";
         std::cout << "  Strip:  pak-tool --strip-texture-sources <dir>   (removes editor-only source images from every .tex and .env)\n";
+        std::cout << "  Find:   pak-tool --find-references <dir> <text>...   (lists files containing any text, case-insensitive, \\ read as /)\n";
+        std::cout << "\nNames: engine, base, base_*, dlc_*, patch_*. Priority: patch > dlc > base > engine.\n";
+        std::cout << "--previous: folder of a shipped build; unchanged files keep their place so patches stay small.\n";
         std::cout << "\nExamples:\n";
-        std::cout << "  pak-tool game/assets out/content/game_data0.pak\n";
-        std::cout << "  pak-tool game/assets out/content/game_data0.pak --generate-key\n";
-        std::cout << "  pak-tool game/assets out/content/game_data0.pak --encrypt 001122...\n";
-        std::cout << "  pak-tool --unpack out/content/game_data0.pak extracted/\n";
-        std::cout << "  pak-tool --unpack out/content/game_data0.pak extracted/ --decrypt 001122...\n";
+        std::cout << "  pak-tool game/content out/content --name base\n";
+        std::cout << "  pak-tool dlc/winter out/content --name dlc_winter --archive-size 500\n";
+        std::cout << "  pak-tool game/content out/content --name base --encrypt 001122...\n";
+        std::cout << "  pak-tool --unpack out/content/base_master.pak extracted/ --decrypt 001122...\n";
     }
 
     enum class Mode { Pack, Unpack };
+
+    std::string LowerSlashes(std::string_view text)
+    {
+        std::string out(text);
+        for (char& ch : out)
+            ch = ch == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return out;
+    }
+
+    int FindReferences(const std::filesystem::path& dir, const std::vector<std::string>& texts)
+    {
+        namespace fs = std::filesystem;
+        std::vector<std::string> needles;
+        for (const std::string& text : texts)
+            needles.push_back(LowerSlashes(text));
+
+        std::vector<std::pair<std::string, std::string>> hits;
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir))
+        {
+            if (!entry.is_regular_file())
+                continue;
+            std::string bytes;
+            {
+                std::ifstream in(entry.path(), std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            bytes = LowerSlashes(bytes);
+            for (const std::string& needle : needles)
+            {
+                if (std::search(bytes.begin(), bytes.end(), std::boyer_moore_horspool_searcher(needle.begin(), needle.end())) != bytes.end())
+                {
+                    hits.emplace_back(fs::relative(entry.path(), dir).generic_string(), needle);
+                    break;
+                }
+            }
+        }
+        std::sort(hits.begin(), hits.end());
+        for (const auto& [file, needle] : hits)
+            std::cout << file << ": " << needle << "\n";
+        return 0;
+    }
 
     int StripTextureSources(const std::filesystem::path& dir)
     {
@@ -103,6 +149,10 @@ int main(int argc, char* argv[])
     std::vector<std::string> positional;
     std::string encryptionKeyHex;
     std::string decryptionKeyHex;
+    std::string pakName;
+    std::string previousDir;
+    bool repack = false;
+    uint64_t archiveSizeMB = 0;
     bool generateKey = false;
     Mode mode = Mode::Pack;
 
@@ -118,6 +168,20 @@ int main(int argc, char* argv[])
                 return 1;
             }
             return StripTextureSources(std::filesystem::path(argv[index + 1]));
+        }
+
+        if (argument == "--find-references")
+        {
+            if (index + 2 >= argc)
+            {
+                PrintUsage();
+                return 1;
+            }
+            std::vector<std::string> texts;
+            for (int textIndex = index + 2; textIndex < argc; ++textIndex)
+                if (argv[textIndex] && argv[textIndex][0])
+                    texts.emplace_back(argv[textIndex]);
+            return FindReferences(std::filesystem::path(argv[index + 1]), texts);
         }
 
         if (argument == "--unpack")
@@ -147,6 +211,48 @@ int main(int argc, char* argv[])
                     return 1;
                 }
                 decryptionKeyHex = argv[++index];
+            }
+            continue;
+        }
+
+        if (argument == "--repack")
+        {
+            repack = true;
+            continue;
+        }
+
+        if (argument == "--name" || argument == "--archive-size" || argument == "--previous")
+        {
+            if (index + 1 >= argc || !argv[index + 1] || !argv[index + 1][0])
+            {
+                std::cerr << "Missing value for " << argument << "\n";
+                PrintUsage();
+                return 1;
+            }
+            const std::string value = argv[++index];
+            if (argument == "--name")
+            {
+                pakName = value;
+            }
+            else if (argument == "--previous")
+            {
+                previousDir = value;
+            }
+            else
+            {
+                try
+                {
+                    archiveSizeMB = std::stoull(value);
+                }
+                catch (...)
+                {
+                    archiveSizeMB = 0;
+                }
+                if (archiveSizeMB == 0)
+                {
+                    std::cerr << "--archive-size takes a whole number of MB above zero\n";
+                    return 1;
+                }
             }
             continue;
         }
@@ -214,18 +320,56 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    if (pakName.empty())
+    {
+        std::cerr << "Packing needs --name <name>\n";
+        PrintUsage();
+        return 1;
+    }
+
     if (generateKey)
         encryptionKeyHex = GeneratePakEncryptionKeyHex();
 
+    PakBuildOptions options;
+    options.encryptionKeyHex = encryptionKeyHex;
+    if (archiveSizeMB > 0)
+        options.archiveSizeLimit = archiveSizeMB * 1024u * 1024u;
+    if (repack && previousDir.empty())
+    {
+        std::cerr << "--repack only applies with --previous\n";
+        return 1;
+    }
+    if (!previousDir.empty())
+    {
+        if (!std::filesystem::is_directory(previousDir))
+        {
+            std::cerr << "Previous build folder does not exist: " << previousDir << "\n";
+            return 1;
+        }
+        options.previousMasterPath = (std::filesystem::path(previousDir) / GetPakMasterFileName(pakName)).string();
+        options.forceRepack = repack;
+    }
+
     std::string error;
-    const char* encryptionKeyPtr = encryptionKeyHex.empty() ? nullptr : encryptionKeyHex.c_str();
-    if (!CreatePakFile(positional[0].c_str(), positional[1].c_str(), encryptionKeyPtr, &error))
+    PakBuildReport report;
+    if (!CreatePakFile(positional[0].c_str(), positional[1].c_str(), pakName.c_str(), options, &error, &report))
     {
         std::cerr << "Pak build failed: " << error << "\n";
         return 2;
     }
 
-    std::cout << "Packed " << positional[0] << " -> " << positional[1] << "\n";
+    std::cout << "Packed " << positional[0] << " -> " << (std::filesystem::path(positional[1]) / GetPakMasterFileName(pakName)).string() << "\n";
+    const auto kib = [](uint64_t bytes) { return std::to_string((bytes + 1023u) / 1024u) + " KiB"; };
+    if (report.incremental)
+    {
+        std::cout << "Layout: incremental, " << report.keptFiles << " file(s) kept in place, " << report.writtenFiles
+                  << " written (" << kib(report.appendedBytes) << " appended), " << kib(report.unusedBytes) << " of "
+                  << kib(report.archiveBytes) << " archive space unused\n";
+    }
+    else if (!previousDir.empty())
+    {
+        std::cout << "Layout: full (" << report.note << "); patches against the previous build will be large\n";
+    }
     if (encryptionKeyHex.empty())
     {
         std::cout << "Encryption: disabled\n";

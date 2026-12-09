@@ -47,6 +47,7 @@
         "keyEnv": "KES_PAK_KEY",
         "keySource": "none",
         "outputDir": "",
+        "pakArchiveSizeMB": 200,
         "projectName": "",
         "stripSources": true,
         "suffix": "-debug-pak",

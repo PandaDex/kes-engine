@@ -48,8 +48,8 @@ Output goes to `out/package/` (`KES_PACKAGE_DIR`):
 The staged folder holds:
 
 - the executable and its shared libraries
-- `content/game.pak`: game content and compiled game shaders, without `.slang`, `.slangnodes` or `.map` sources
-- `content/engine.pak`: engine assets and shaders
+- `content/base_master.pak` and `base_000.pak`, `base_001.pak`, ...: game content and compiled game shaders, without `.slang`, `.slangnodes` or `.map` sources
+- `content/engine_master.pak` and its archives: engine assets and shaders
 - the Crashpad handler
 - `config/`, unless it's compiled into the executable (`KES_EMBED_CONFIG`, on in the packaging presets)
 - platform files (GDK: `MicrosoftGame.config` and logos)
@@ -63,6 +63,8 @@ The staged folder holds:
 | `KES_PACKAGE_SYMBOLS` | `archive` (separate zip, not shipped), `package` (next to the binaries), `both`, `none` | `archive` |
 | `KES_PACKAGE_SUFFIX` | appended to the package name so variants don't overwrite each other | empty |
 | `KES_PACKAGE_STRIP_SOURCES` | leave shader and map sources out | `ON` |
+| `KES_PAK_ARCHIVE_SIZE` | largest pak data archive, in MB | `200` |
+| `KES_PAK_PREVIOUS_DIR` | content folder of a shipped build to keep the pak layout of, see [Small patches](#small-patches) | empty |
 | `KES_PACKAGE_VC_RUNTIME` | copy the MSVC runtime DLLs in. Debug builds get the debug runtime, which Microsoft doesn't allow redistributing. | `OFF` |
 | `KES_EMBED_CONFIG` | compile `config/` into the executable | `OFF`, `ON` in packaging presets |
 
@@ -74,21 +76,67 @@ A package carries every other option its build folder was configured with: `KES_
 
 ## Pak encryption
 
-Set `KES_PAK_ENCRYPTION_KEY` to 64 hex characters and packaged paks are encrypted with it. The same key is compiled into the engine so it can read them. Generate one with `pak-tool <src> <out.pak> --generate-key`.
+Set `KES_PAK_ENCRYPTION_KEY` to 64 hex characters and packaged paks are encrypted with it. The same key is compiled into the engine so it can read them. Generate one with `pak-tool <src> <out-dir> --name base --generate-key`.
 
 In the Build Launcher, take the key from an environment variable (`KES_PAK_KEY` by default) rather than storing it in the profile, which would put it in a file you might commit.
 
 Encryption keeps casual extraction out. It isn't signing and the key is inside the executable.
 
+## Paks
+
+A pak is `<name>_master.pak` (header, index and files up to 4 KB) plus data archives `<name>_000.pak`, `<name>_001.pak`, ... of at most `KES_PAK_ARCHIVE_SIZE` MB each. A file bigger than that gets an archive of its own. Splitting keeps Steam patches small: a change only touches the archives it lands in.
+
+The name picks the tier. When two paks have the same path, the higher tier wins:
+
+| Tier | Names |
+| --- | --- |
+| patch (highest) | `patch_*` |
+| dlc | `dlc_*` |
+| base | `base`, `base_*` |
+| engine (lowest) | `engine` |
+
+Names use lower case letters, digits, `_` and `-`. Within a tier the name that sorts last wins, so number patches (`patch_01`, `patch_02`). Game paks can override engine files.
+
+Every `*_master.pak` in the content folder is mounted at startup; there's no list to keep. The log names each mounted pak, and notes when a pak overrides files from another pak in the same tier, when game paks override engine files, and any `.pak` that isn't a valid master or one of its archives (left-over v1 paks, for example).
+
+A patch is a `patch_<nn>` pak with only the changed files.
+
+### Small patches
+
+Stores like Steam diff the files of each release, so a pak whose bytes shift around makes players download most of it again. To avoid that, keep the content folder of every release you ship (unzipped, outside `out/package/`, which packaging clears) and point `KES_PAK_PREVIOUS_DIR` at the last one, or set "Previous build" in the Build Launcher.
+
+Each pak is then built against the previous build's pak of the same name:
+
+- a file with the same path, size and CRC keeps its archive and offset, so archives with no changes stay byte-identical
+- new and changed files are appended to the last archive, or to new ones
+- removed and changed files leave unused space behind
+
+When more than a quarter of the archive space would be unused, the pak gets a full layout instead and the log says the next patch will be large. A pak missing from the previous build (a new DLC) also gets a full layout. The previous build must use the same encryption key, or packaging stops. The log shows the layout of each pak:
+
+```txt
+Layout: incremental, 36 file(s) kept in place, 55 written (0 KiB appended), 0 KiB of 1129 KiB archive space unused
+```
+
+Files up to 4 KB live in the master file, which is rewritten every build.
+
+### DLC
+
+Every folder in the game's `content/dlc/` is a DLC. `content/dlc/winter/` becomes `dlc_winter_master.pak` and its archives, and stays out of the base pak. Files keep their paths (`dlc/winter/maps/snow.mapc`), so references work the same in the editor, in development builds and in packages. DLC adds files; replacing base files is what patches are for.
+
+- Folder names use lower case letters, digits, `_` and `-`. Anything else, or a file directly in `content/dlc/`, stops packaging.
+- Packaging warns when base content mentions a `dlc/<name>/` path: that reference breaks for players without the DLC. The check is a text search, so it can miss paths built at runtime.
+- Loose packages keep `content/dlc/` as it is.
+
 ## pak-tool
 
 ```sh
-pak-tool <source-dir> <output.pak> [--encrypt <hex-key> | --generate-key]
-pak-tool --unpack <input.pak> <output-dir> [--decrypt <hex-key>]
+pak-tool <source-dir> <output-dir> --name <name> [--archive-size <MB>] [--previous <dir> [--repack]] [--encrypt <hex-key> | --generate-key]
+pak-tool --unpack <name>_master.pak <output-dir> [--decrypt <hex-key>]
 pak-tool --strip-texture-sources <dir>
+pak-tool --find-references <dir> <text>...
 ```
 
-`kes_package` runs it for you. It's useful for inspecting a package or building extra paks (DLC, patches). Every `.pak` in the content folder is mounted at startup, and later ones override earlier ones for the same path.
+`kes_package` runs it for you. It's useful for inspecting a package or building extra paks (DLC, patches). Packing replaces the master and removes archives of that name left over from a bigger earlier build. `--previous` builds against `<dir>/<name>_master.pak` (the output folder may be that same folder), and `--repack` forces a full layout anyway. Unpacking checks each file's CRC.
 
 ## Platforms
 

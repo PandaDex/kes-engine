@@ -352,7 +352,11 @@ bool EngineStart(EngineApp& app)
         return failStartup("The game data could not be read. Reinstalling or verifying the game files may help.");
     }
 
-    EngineLogf("Mounted %zu pak file(s) from %s.", GetMountedPakFileCount(), ENGINE_CONTENT_DIRECTORY);
+    EngineLogf("Mounted %zu pak(s) from %s.", GetMountedPakFileCount(), ENGINE_CONTENT_DIRECTORY);
+    for (const std::string& path : GetMountedPakFilePaths())
+        EngineLogf("  %s", path.c_str());
+    for (const std::string& message : GetPakMountMessages())
+        EngineLogf("Pak: %s", message.c_str());
 
     bool sdlInitOk = false;
     {

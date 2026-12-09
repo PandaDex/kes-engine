@@ -34,9 +34,9 @@ To run against another folder, pass `-assetpath <path>` (also `--assetpath=<path
 
 ## Loose files and paks
 
-The engine reads loose files first, then `.pak` archives. Every `.pak` in the content folder is mounted at startup. Later mounts override earlier ones for the same path.
+The engine reads loose files first, then paks. Every `*_master.pak` in the content folder is mounted at startup, and a path in a higher tier (patch, dlc, base, engine) wins. See [Paks](packaging.md#paks).
 
-Development builds use loose files: `kes_add_game` copies the content next to the executable on every build. Packaged builds put game content in `content/game.pak` and engine assets in `content/engine.pak`. See [Packaging](packaging.md).
+Development builds use loose files: `kes_add_game` copies the content next to the executable on every build. Packaged builds put game content in the `base` pak, each `content/dlc/<name>/` folder in a `dlc_<name>` pak, and engine assets in the `engine` pak. See [Packaging](packaging.md).
 
 ## Loading from code
 

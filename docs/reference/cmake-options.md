@@ -59,6 +59,8 @@ Pass with `-D<NAME>=<value>` when configuring. Most of them change what gets com
 | `KES_PACKAGE_FORMAT_GDK` | `msixvc` | `msixvc`, `zip`, `folder` |
 | `KES_PACKAGE_FORMAT_LINUX` | `tar.gz` | `tar.gz`, `zip`, `folder` |
 | `KES_PACKAGE_CONTENT` | `pak` | `pak` or `loose` |
+| `KES_PAK_ARCHIVE_SIZE` | `200` | largest pak data archive in MB |
+| `KES_PAK_PREVIOUS_DIR` | empty | content folder of a shipped build; paks keep its layout |
 | `KES_PACKAGE_SYMBOLS` | `archive` | `archive`, `package`, `both`, `none` |
 | `KES_PACKAGE_SUFFIX` | empty | appended to the package name |
 | `KES_PACKAGE_STRIP_SOURCES` | ON | leave `.slang`, `.slangnodes` and `.map` out |

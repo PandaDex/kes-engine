@@ -256,8 +256,8 @@ TEST_CASE("localization: languages are listed from a mounted pak")
     kestest::TempDir source;
     WriteText(source.Path("content") / "localization" / "DE.po", "msgid \"MainMenu.NewGame\"\nmsgstr \"Neues Spiel\"\n");
     kestest::TempDir pak;
-    const std::string pakPath = pak.File("game.pak");
-    REQUIRE(CreatePakFile(source.Path("content").string().c_str(), pakPath.c_str(), nullptr));
+    const std::string pakPath = pak.File("base_master.pak");
+    REQUIRE(CreatePakFile(source.Path("content").string().c_str(), pak.Root().string().c_str(), "base", PakBuildOptions()));
 
     kestest::TempDir emptyRoot;
     AssetRootScope scope(emptyRoot.Root());

@@ -14,6 +14,8 @@ set(KES_PACKAGE_FORMAT_MACOS   "zip"    CACHE STRING "Package format for macOS (
 
 set(KES_PACKAGE_CONTENT "pak" CACHE STRING "How packages carry content: pak (content/*.pak) or loose (plain files under content/)")
 set_property(CACHE KES_PACKAGE_CONTENT PROPERTY STRINGS pak loose)
+set(KES_PAK_ARCHIVE_SIZE "200" CACHE STRING "Largest pak data archive (<name>_NNN.pak) in MB; bigger files get an archive of their own")
+set(KES_PAK_PREVIOUS_DIR "" CACHE PATH "Content folder of a shipped build; paks keep its layout so patches stay small. Empty: full layout")
 set(KES_PACKAGE_SYMBOLS "archive" CACHE STRING "Debug symbols: archive (separate zip, not shipped), package (next to the binaries), both, none")
 set_property(CACHE KES_PACKAGE_SYMBOLS PROPERTY STRINGS archive package both none)
 set(KES_PACKAGE_SUFFIX "" CACHE STRING "Appended to package names: <name>-<platform><suffix>")
@@ -21,6 +23,9 @@ option(KES_PACKAGE_STRIP_SOURCES "Leave shader sources (.slang, .slangnodes) and
 option(KES_PACKAGE_VC_RUNTIME "Copy the MSVC runtime DLLs into Windows packages (the debug runtime for Debug builds, which Microsoft doesn't allow redistributing)" OFF)
 if(NOT KES_PACKAGE_CONTENT MATCHES "^(pak|loose)$")
     message(FATAL_ERROR "KES_PACKAGE_CONTENT must be pak or loose, not '${KES_PACKAGE_CONTENT}'")
+endif()
+if(NOT KES_PAK_ARCHIVE_SIZE MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "KES_PAK_ARCHIVE_SIZE must be a whole number of MB above zero, not '${KES_PAK_ARCHIVE_SIZE}'")
 endif()
 if(NOT KES_PACKAGE_SYMBOLS MATCHES "^(archive|package|both|none)$")
     message(FATAL_ERROR "KES_PACKAGE_SYMBOLS must be archive, package, both or none, not '${KES_PACKAGE_SYMBOLS}'")
@@ -300,6 +305,8 @@ function(kes_add_game target)
             "-DOBJCOPY=${CMAKE_OBJCOPY}"
             "-DPAK_TOOL=$<TARGET_FILE:pak-tool>"
             "-DPAK_KEY=${KES_PAK_ENCRYPTION_KEY}"
+            "-DPAK_ARCHIVE_SIZE=${KES_PAK_ARCHIVE_SIZE}"
+            "-DPAK_PREVIOUS_DIR=${KES_PAK_PREVIOUS_DIR}"
             "-DGAME_CONTENT_DIR=${ARG_CONTENT_DIR}"
             "-DGAME_SHADERS_DIR=${CMAKE_BINARY_DIR}/compiled_shaders/${target}"
             "-DENGINE_ASSETS_DIR=${_engine_assets}"

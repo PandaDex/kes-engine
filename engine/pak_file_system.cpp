@@ -2,9 +2,13 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdio>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <string_view>
 #include <system_error>
@@ -22,29 +26,66 @@ namespace
 
     constexpr uint32_t kPakMagic = 0x4B41504Bu; // KPAK
     constexpr uint32_t kPakIndexMagic = 0x58444E49u; // INDX
-    constexpr uint32_t kPakVersion = 1u;
+    constexpr uint32_t kPakVersion = 2u;
     constexpr uint32_t kPakFlagEncrypted = 1u << 0;
     constexpr size_t kPakEncryptionKeySize = 32u;
     constexpr size_t kPakNonceSize = 12u;
-    constexpr uint64_t kPakHeaderSize = 48u;
+    constexpr uint64_t kPakHeaderSize = 64u;
+    constexpr uint64_t kPakArchiveRecordSize = 24u;
+    constexpr uint16_t kPakInlineArchive = 0xFFFFu;
+    constexpr uint32_t kPakMaxArchives = 0xFFFFu;
+    constexpr std::string_view kPakMasterSuffix = "_master.pak";
 
     using PakEncryptionKey = std::array<uint8_t, kPakEncryptionKeySize>;
     using PakNonce = std::array<uint8_t, kPakNonceSize>;
 
+    struct PakHeader
+    {
+        uint32_t flags = 0;
+        PakTier tier = PakTier::Base;
+        uint32_t archiveCount = 0;
+        uint32_t fileCount = 0;
+        uint64_t archiveTableOffset = 0;
+        uint64_t indexOffset = 0;
+        uint64_t indexSize = 0;
+        PakNonce nonce = {};
+    };
+
+    struct PakArchive
+    {
+        std::string path;
+        uint64_t size = 0;
+        uint32_t crc = 0;
+        PakNonce nonce = {};
+    };
+
     struct MountedPakEntry
     {
         std::string path;
+        uint32_t crc = 0;
+        uint16_t archive = kPakInlineArchive;
         uint64_t offset = 0;
         uint64_t size = 0;
     };
 
+    struct PakStream
+    {
+        std::mutex lock;
+        std::ifstream file;
+    };
+
     struct MountedPakFile
     {
-        std::string pakPath;
+        std::string masterPath;
+        std::string name;
+        PakTier tier = PakTier::Base;
         bool encrypted = false;
         PakEncryptionKey key = {};
         PakNonce nonce = {};
+        std::vector<PakArchive> archives;
         std::vector<MountedPakEntry> entries;
+        // One per archive, then the master; opened on first read.
+        std::vector<std::unique_ptr<PakStream>> streams;
     };
 
     struct MountedPakLocation
@@ -55,6 +96,7 @@ namespace
 
     std::vector<MountedPakFile> gMountedPaks;
     std::unordered_map<std::string, MountedPakLocation> gMountedPakLookup;
+    std::vector<std::string> gPakMountMessages;
     std::string gPakEncryptionKeyOverride;
 
     template<typename T>
@@ -359,37 +401,118 @@ namespace
         }
     }
 
+    uint32_t UpdateCrc32(uint32_t crc, const uint8_t* data, size_t size)
+    {
+        static const std::array<uint32_t, 256> table = []
+        {
+            std::array<uint32_t, 256> values = {};
+            for (uint32_t index = 0; index < 256u; ++index)
+            {
+                uint32_t value = index;
+                for (int bit = 0; bit < 8; ++bit)
+                    value = (value & 1u) ? (0xEDB88320u ^ (value >> 1u)) : (value >> 1u);
+                values[index] = value;
+            }
+            return values;
+        }();
+
+        crc = ~crc;
+        for (size_t index = 0; index < size; ++index)
+            crc = table[(crc ^ data[index]) & 0xFFu] ^ (crc >> 8u);
+        return ~crc;
+    }
+
+    std::string ToLower(std::string value)
+    {
+        std::transform(value.begin(), value.end(), value.begin(),
+            [](unsigned char ch)
+            {
+                return static_cast<char>(std::tolower(ch));
+            });
+        return value;
+    }
+
+    bool EndsWith(std::string_view value, std::string_view suffix)
+    {
+        return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
+    }
+
+    PakNonce GenerateNonce()
+    {
+        std::random_device randomDevice;
+        PakNonce nonce = {};
+        for (uint8_t& value : nonce)
+            value = static_cast<uint8_t>(randomDevice() & 0xFFu);
+        return nonce;
+    }
+
+    std::string GetPakArchiveFileName(std::string_view name, size_t index)
+    {
+        char suffix[16] = {};
+        std::snprintf(suffix, sizeof(suffix), "_%03zu.pak", index);
+        return std::string(name) + suffix;
+    }
+
+    // "<name>_NNN.pak" -> NNN, for any name.
+    bool ParsePakArchiveIndex(std::string_view fileName, std::string_view name, size_t& outIndex)
+    {
+        if (fileName.size() < name.size() + 1u + 4u || fileName.compare(0, name.size(), name) != 0 || fileName[name.size()] != '_' || !EndsWith(fileName, ".pak"))
+            return false;
+        const std::string_view digits = fileName.substr(name.size() + 1u, fileName.size() - name.size() - 1u - 4u);
+        if (digits.size() < 3u || digits.size() > 5u)
+            return false;
+        size_t index = 0;
+        for (char ch : digits)
+        {
+            if (ch < '0' || ch > '9')
+                return false;
+            index = index * 10u + static_cast<size_t>(ch - '0');
+        }
+        outIndex = index;
+        return true;
+    }
+
+    bool RangeFits(uint64_t offset, uint64_t size, uint64_t begin, uint64_t end)
+    {
+        return offset >= begin && end >= begin && size <= end - begin && offset - begin <= end - begin - size;
+    }
+
     bool ReadPakEntryBytes(const MountedPakFile& pak, const MountedPakEntry& entry, std::vector<uint8_t>& outData, std::string* outError)
     {
-        std::ifstream file(pak.pakPath, std::ios::binary);
-        if (!file.is_open())
-        {
-            if (outError)
-                *outError = "Failed to open pak file: " + pak.pakPath;
-            return false;
-        }
-
-        file.seekg(static_cast<std::streamoff>(entry.offset), std::ios::beg);
-        if (!file.good())
-        {
-            if (outError)
-                *outError = "Failed to seek pak entry: " + pak.pakPath;
-            return false;
-        }
+        const bool inlineEntry = entry.archive == kPakInlineArchive;
+        const size_t streamIndex = inlineEntry ? pak.archives.size() : entry.archive;
+        const std::string& filePath = inlineEntry ? pak.masterPath : pak.archives[entry.archive].path;
+        PakStream& stream = *pak.streams[streamIndex];
 
         outData.resize(static_cast<size_t>(entry.size));
-        if (entry.size > 0)
-            file.read(reinterpret_cast<char*>(outData.data()), static_cast<std::streamsize>(entry.size));
-        if (!file.good())
         {
-            if (outError)
-                *outError = "Failed to read pak entry payload: " + pak.pakPath;
-            return false;
+            std::lock_guard<std::mutex> guard(stream.lock);
+            if (!stream.file.is_open())
+            {
+                stream.file.open(fs::path(filePath), std::ios::binary);
+                if (!stream.file.is_open())
+                {
+                    if (outError)
+                        *outError = "Failed to open pak file: " + filePath;
+                    return false;
+                }
+            }
+
+            stream.file.clear();
+            stream.file.seekg(static_cast<std::streamoff>(entry.offset), std::ios::beg);
+            if (entry.size > 0)
+                stream.file.read(reinterpret_cast<char*>(outData.data()), static_cast<std::streamsize>(entry.size));
+            if (!stream.file.good())
+            {
+                stream.file.clear();
+                if (outError)
+                    *outError = "Failed to read pak entry " + entry.path + " from " + filePath;
+                return false;
+            }
         }
 
         if (pak.encrypted && !outData.empty())
-            XorChaCha20(pak.key, pak.nonce, entry.offset, outData.data(), outData.size());
-
+            XorChaCha20(pak.key, inlineEntry ? pak.nonce : pak.archives[entry.archive].nonce, entry.offset, outData.data(), outData.size());
         return true;
     }
 
@@ -410,34 +533,7 @@ namespace
         return ReadPakEntryBytes(pak, pak.entries[location.entryIndex], outData, outError);
     }
 
-    bool ReadPakHeader(std::istream& stream, uint32_t& outFlags, uint32_t& outFileCount, uint64_t& outIndexOffset, uint64_t& outIndexSize, PakNonce& outNonce)
-    {
-        uint32_t magic = 0;
-        uint32_t version = 0;
-        uint32_t reserved = 0;
-        if (!ReadValue(stream, magic) ||
-            !ReadValue(stream, version) ||
-            !ReadValue(stream, outFlags) ||
-            !ReadValue(stream, outFileCount) ||
-            !ReadValue(stream, outIndexOffset) ||
-            !ReadValue(stream, outIndexSize))
-        {
-            return false;
-        }
-
-        stream.read(reinterpret_cast<char*>(outNonce.data()), outNonce.size());
-        if (!stream.good() || !ReadValue(stream, reserved))
-            return false;
-
-        if (magic != kPakMagic || version != kPakVersion)
-            return false;
-
-        return true;
-    }
-
-    // Reads, decrypts and validates the index the header points at.
-    bool ReadPakIndex(std::ifstream& file, bool encrypted, const PakEncryptionKey& key, const PakNonce& nonce, uint32_t fileCount,
-        uint64_t indexOffset, uint64_t indexSize, std::vector<MountedPakEntry>& outEntries, std::string* outError)
+    bool ReadPakHeader(std::istream& stream, PakHeader& outHeader, std::string* outError)
     {
         const auto fail = [outError](const std::string& message)
         {
@@ -446,60 +542,173 @@ namespace
             return false;
         };
 
-        file.seekg(0, std::ios::end);
-        const uint64_t fileSize = static_cast<uint64_t>(file.tellg());
-        if (indexOffset > fileSize || indexSize > fileSize || indexOffset + indexSize > fileSize)
-            return fail("Pak index range is invalid");
-
-        file.seekg(static_cast<std::streamoff>(indexOffset), std::ios::beg);
-        std::vector<uint8_t> indexBytes(static_cast<size_t>(indexSize));
-        if (indexSize > 0)
-            file.read(reinterpret_cast<char*>(indexBytes.data()), static_cast<std::streamsize>(indexSize));
-        if (!file.good())
-            return fail("Failed to read pak index");
-
-        if (encrypted && !indexBytes.empty())
-            XorChaCha20(key, nonce, indexOffset, indexBytes.data(), indexBytes.size());
-
-        BinaryReader index(indexBytes);
-        const uint32_t indexMagic = index.u32();
-        const uint32_t indexedFileCount = index.u32();
-        if (!index.ok())
-            return fail("Failed to read pak index header");
-        if (indexMagic != kPakIndexMagic || indexedFileCount != fileCount)
-            return fail("Pak index header is invalid");
-        if (!index.count(fileCount, 20))
-            return fail("Failed to parse pak index");
-
-        outEntries.resize(fileCount);
-        for (MountedPakEntry& entry : outEntries)
+        uint32_t magic = 0;
+        uint32_t version = 0;
+        uint32_t tier = 0;
+        uint32_t reserved = 0;
+        if (!ReadValue(stream, magic) ||
+            !ReadValue(stream, version) ||
+            !ReadValue(stream, outHeader.flags) ||
+            !ReadValue(stream, tier) ||
+            !ReadValue(stream, outHeader.archiveCount) ||
+            !ReadValue(stream, outHeader.fileCount) ||
+            !ReadValue(stream, outHeader.archiveTableOffset) ||
+            !ReadValue(stream, outHeader.indexOffset) ||
+            !ReadValue(stream, outHeader.indexSize))
         {
-            entry.path = index.string();
-            entry.offset = index.read<uint64_t>();
-            entry.size = index.read<uint64_t>();
-            if (!index.ok())
-                return fail("Failed to parse pak index");
-
-            entry.path = NormalizePakEntryPath(entry.path);
-            if (entry.path.empty())
-                return fail("Pak contains an empty file path");
-            if (entry.offset > fileSize || entry.size > fileSize || entry.offset + entry.size > fileSize || entry.offset < kPakHeaderSize)
-                return fail("Pak entry range is invalid for " + entry.path);
+            return fail("Invalid pak header");
         }
+
+        stream.read(reinterpret_cast<char*>(outHeader.nonce.data()), outHeader.nonce.size());
+        if (!stream.good() || !ReadValue(stream, reserved))
+            return fail("Invalid pak header");
+        if (magic != kPakMagic)
+            return fail("Invalid pak header");
+        if (version != kPakVersion)
+            return fail("Unsupported pak version " + std::to_string(version) + " (expected " + std::to_string(kPakVersion) + "); rebuild it with pak-tool");
+        if (tier > static_cast<uint32_t>(PakTier::Patch))
+            return fail("Invalid pak tier");
+        if (outHeader.archiveCount > kPakMaxArchives)
+            return fail("Pak has too many archives");
+
+        outHeader.tier = static_cast<PakTier>(tier);
         return true;
     }
 
-    bool WritePakHeader(std::ostream& stream, uint32_t flags, uint32_t fileCount, uint64_t indexOffset, uint64_t indexSize, const PakNonce& nonce)
+    bool WritePakHeader(std::ostream& stream, const PakHeader& header)
     {
         const uint32_t reserved = 0;
         return WriteValue(stream, kPakMagic) &&
             WriteValue(stream, kPakVersion) &&
-            WriteValue(stream, flags) &&
-            WriteValue(stream, fileCount) &&
-            WriteValue(stream, indexOffset) &&
-            WriteValue(stream, indexSize) &&
-            static_cast<bool>(stream.write(reinterpret_cast<const char*>(nonce.data()), nonce.size())) &&
+            WriteValue(stream, header.flags) &&
+            WriteValue(stream, static_cast<uint32_t>(header.tier)) &&
+            WriteValue(stream, header.archiveCount) &&
+            WriteValue(stream, header.fileCount) &&
+            WriteValue(stream, header.archiveTableOffset) &&
+            WriteValue(stream, header.indexOffset) &&
+            WriteValue(stream, header.indexSize) &&
+            static_cast<bool>(stream.write(reinterpret_cast<const char*>(header.nonce.data()), header.nonce.size())) &&
             WriteValue(stream, reserved);
+    }
+
+    // Reads the master file's header, archive table and index, and checks the
+    // archives are there with the sizes the master expects.
+    bool LoadPakDescription(const char* masterPath, const std::string& keyHex, MountedPakFile& outPak, std::string* outError)
+    {
+        const auto fail = [outError](const std::string& message)
+        {
+            if (outError)
+                *outError = message;
+            return false;
+        };
+
+        const fs::path master = fs::path(masterPath).lexically_normal();
+        const std::string fileName = master.filename().string();
+        if (!EndsWith(ToLower(fileName), kPakMasterSuffix))
+            return fail("Pak index files are named <name>_master.pak: " + master.string());
+
+        // Archive names keep the master's case; tier and lookups use lower case.
+        const std::string fileStem = fileName.substr(0, fileName.size() - kPakMasterSuffix.size());
+        outPak.name = ToLower(fileStem);
+        if (!GetPakTierFromName(outPak.name, outPak.tier))
+            return fail("Pak name must be engine, base, base_*, dlc_* or patch_*: " + master.string());
+
+        std::ifstream file(master, std::ios::binary);
+        if (!file.is_open())
+            return fail("Failed to open pak file: " + master.string());
+
+        PakHeader header;
+        std::string headerError;
+        if (!ReadPakHeader(file, header, &headerError))
+            return fail(headerError + ": " + master.string());
+        if (header.tier != outPak.tier)
+            return fail(std::string("Pak header says tier ") + GetPakTierName(header.tier) + " but the file name says " + GetPakTierName(outPak.tier) + ": " + master.string());
+
+        outPak.masterPath = master.string();
+        outPak.encrypted = (header.flags & kPakFlagEncrypted) != 0;
+        outPak.nonce = header.nonce;
+        if (outPak.encrypted)
+        {
+            if (keyHex.empty())
+                return fail("Pak is encrypted and no key was given (ENGINE_PAK_ENCRYPTION_KEY_HEX is empty): " + master.string());
+            if (!ParsePakEncryptionKeyHex(keyHex, outPak.key, outError))
+                return false;
+        }
+
+        file.seekg(0, std::ios::end);
+        const uint64_t masterSize = static_cast<uint64_t>(file.tellg());
+        const uint64_t tableSize = static_cast<uint64_t>(header.archiveCount) * kPakArchiveRecordSize;
+        if (!RangeFits(header.archiveTableOffset, tableSize, kPakHeaderSize, masterSize) ||
+            !RangeFits(header.indexOffset, header.indexSize, kPakHeaderSize, masterSize))
+        {
+            return fail("Pak index range is invalid: " + master.string());
+        }
+
+        file.seekg(static_cast<std::streamoff>(header.archiveTableOffset), std::ios::beg);
+        outPak.archives.resize(header.archiveCount);
+        for (size_t index = 0; index < outPak.archives.size(); ++index)
+        {
+            PakArchive& archive = outPak.archives[index];
+            uint32_t reserved = 0;
+            if (!ReadValue(file, archive.size) || !ReadValue(file, archive.crc))
+                return fail("Failed to read pak archive table: " + master.string());
+            file.read(reinterpret_cast<char*>(archive.nonce.data()), archive.nonce.size());
+            if (!file.good() || !ReadValue(file, reserved))
+                return fail("Failed to read pak archive table: " + master.string());
+
+            const fs::path archivePath = master.parent_path() / GetPakArchiveFileName(fileStem, index);
+            archive.path = archivePath.string();
+            std::error_code sizeError;
+            const uint64_t actualSize = fs::file_size(archivePath, sizeError);
+            if (sizeError)
+                return fail("Missing pak archive: " + archive.path);
+            if (actualSize != archive.size)
+                return fail("Pak archive has the wrong size (expected " + std::to_string(archive.size) + " bytes, found " + std::to_string(actualSize) + "): " + archive.path);
+        }
+
+        file.seekg(static_cast<std::streamoff>(header.indexOffset), std::ios::beg);
+        std::vector<uint8_t> indexBytes(static_cast<size_t>(header.indexSize));
+        if (header.indexSize > 0)
+            file.read(reinterpret_cast<char*>(indexBytes.data()), static_cast<std::streamsize>(header.indexSize));
+        if (!file.good())
+            return fail("Failed to read pak index: " + master.string());
+        if (outPak.encrypted && !indexBytes.empty())
+            XorChaCha20(outPak.key, outPak.nonce, header.indexOffset, indexBytes.data(), indexBytes.size());
+
+        BinaryReader index(indexBytes);
+        const uint32_t indexMagic = index.u32();
+        const uint32_t indexedFileCount = index.u32();
+        if (!index.ok() || indexMagic != kPakIndexMagic || indexedFileCount != header.fileCount)
+            return fail("Pak index header is invalid (wrong key?): " + master.string());
+        if (!index.count(header.fileCount, 26))
+            return fail("Failed to parse pak index: " + master.string());
+
+        outPak.entries.resize(header.fileCount);
+        for (MountedPakEntry& entry : outPak.entries)
+        {
+            entry.path = index.string();
+            entry.crc = index.u32();
+            entry.archive = index.read<uint16_t>();
+            entry.offset = index.read<uint64_t>();
+            entry.size = index.read<uint64_t>();
+            if (!index.ok())
+                return fail("Failed to parse pak index: " + master.string());
+
+            entry.path = NormalizePakEntryPath(entry.path);
+            if (entry.path.empty())
+                return fail("Pak contains an empty file path: " + master.string());
+
+            const bool fits = entry.archive == kPakInlineArchive
+                ? RangeFits(entry.offset, entry.size, kPakHeaderSize, header.archiveTableOffset)
+                : entry.archive < outPak.archives.size() && RangeFits(entry.offset, entry.size, 0, outPak.archives[entry.archive].size);
+            if (!fits)
+                return fail("Pak entry range is invalid for " + entry.path + ": " + master.string());
+        }
+
+        outPak.streams.clear();
+        for (size_t streamIndex = 0; streamIndex <= outPak.archives.size(); ++streamIndex)
+            outPak.streams.push_back(std::make_unique<PakStream>());
+        return true;
     }
 
     void AppendBytes(std::vector<uint8_t>& buffer, const void* data, size_t size)
@@ -521,6 +730,52 @@ namespace
         if (length > 0)
             AppendBytes(buffer, value.data(), length);
     }
+}
+
+bool GetPakTierFromName(std::string_view name, PakTier& outTier)
+{
+    if (name.empty())
+        return false;
+    for (char ch : name)
+    {
+        const bool valid = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        if (!valid)
+            return false;
+    }
+
+    const auto hasPrefix = [name](std::string_view prefix)
+    {
+        return name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0;
+    };
+
+    if (name == "engine")
+        outTier = PakTier::Engine;
+    else if (name == "base" || hasPrefix("base_"))
+        outTier = PakTier::Base;
+    else if (hasPrefix("dlc_"))
+        outTier = PakTier::Dlc;
+    else if (hasPrefix("patch_"))
+        outTier = PakTier::Patch;
+    else
+        return false;
+    return true;
+}
+
+const char* GetPakTierName(PakTier tier)
+{
+    switch (tier)
+    {
+    case PakTier::Engine: return "engine";
+    case PakTier::Base: return "base";
+    case PakTier::Dlc: return "dlc";
+    case PakTier::Patch: return "patch";
+    }
+    return "unknown";
+}
+
+std::string GetPakMasterFileName(std::string_view name)
+{
+    return std::string(name) + std::string(kPakMasterSuffix);
 }
 
 bool LoadAssetFileBytes(const char* path, std::vector<uint8_t>& outData, std::string* outError)
@@ -647,6 +902,7 @@ void ClearMountedPakFiles()
 {
     gMountedPaks.clear();
     gMountedPakLookup.clear();
+    gPakMountMessages.clear();
 }
 
 void SetPakEncryptionKeyOverride(const char* hexKey)
@@ -659,65 +915,75 @@ std::string GetPakEncryptionKeyOverride()
     return gPakEncryptionKeyOverride;
 }
 
-bool MountPakFile(const char* pakPath, std::string* outError)
+bool MountPakFile(const char* masterPath, std::string* outError)
 {
     KES_ZONE_FN(IO);
-    KES_ZONE_TEXTF(IO, "%s", pakPath ? pakPath : "<null>");
-    if (!pakPath || !pakPath[0])
+    KES_ZONE_TEXTF(IO, "%s", masterPath ? masterPath : "<null>");
+    if (!masterPath || !masterPath[0])
     {
         if (outError)
             *outError = "Missing pak path";
         return false;
     }
 
-    std::ifstream file(pakPath, std::ios::binary);
-    if (!file.is_open())
-    {
-        if (outError)
-            *outError = "Failed to open pak file";
+    MountedPakFile pak;
+    if (!LoadPakDescription(masterPath, GetEffectivePakEncryptionKeyHex(), pak, outError))
         return false;
-    }
 
-    uint32_t flags = 0;
-    uint32_t fileCount = 0;
-    uint64_t indexOffset = 0;
-    uint64_t indexSize = 0;
-    PakNonce nonce = {};
-    if (!ReadPakHeader(file, flags, fileCount, indexOffset, indexSize, nonce))
+    for (const MountedPakFile& mounted : gMountedPaks)
     {
-        if (outError)
-            *outError = "Invalid pak header";
-        return false;
-    }
-
-    PakEncryptionKey key = {};
-    const bool encrypted = (flags & kPakFlagEncrypted) != 0;
-    if (encrypted)
-    {
-        const std::string keyHex = GetEffectivePakEncryptionKeyHex();
-        if (keyHex.empty())
+        if (mounted.name == pak.name)
         {
             if (outError)
-                *outError = "Pak is encrypted but ENGINE_PAK_ENCRYPTION_KEY_HEX is empty";
+                *outError = "A pak named " + pak.name + " is already mounted (" + mounted.masterPath + ")";
             return false;
         }
-
-        if (!ParsePakEncryptionKeyHex(keyHex, key, outError))
-            return false;
     }
-
-    MountedPakFile pak = {};
-    pak.pakPath = fs::path(pakPath).lexically_normal().string();
-    pak.encrypted = encrypted;
-    pak.key = key;
-    pak.nonce = nonce;
-    if (!ReadPakIndex(file, encrypted, key, nonce, fileCount, indexOffset, indexSize, pak.entries, outError))
-        return false;
 
     const size_t pakIndex = gMountedPaks.size();
     gMountedPaks.push_back(std::move(pak));
-    for (size_t entryIndex = 0; entryIndex < gMountedPaks[pakIndex].entries.size(); ++entryIndex)
-        gMountedPakLookup[gMountedPaks[pakIndex].entries[entryIndex].path] = { pakIndex, entryIndex };
+    const MountedPakFile& added = gMountedPaks[pakIndex];
+
+    struct Overrides
+    {
+        size_t count = 0;
+        std::string example;
+    };
+    std::map<size_t, Overrides> sameTier;
+    Overrides engineFiles;
+
+    for (size_t entryIndex = 0; entryIndex < added.entries.size(); ++entryIndex)
+    {
+        const std::string& path = added.entries[entryIndex].path;
+        const auto [found, inserted] = gMountedPakLookup.try_emplace(path, MountedPakLocation{ pakIndex, entryIndex });
+        if (inserted)
+            continue;
+
+        const size_t previousIndex = found->second.pakIndex;
+        const PakTier previousTier = gMountedPaks[previousIndex].tier;
+        if (previousTier > added.tier)
+            continue;
+
+        Overrides* overrides = nullptr;
+        if (previousTier == added.tier)
+            overrides = &sameTier[previousIndex];
+        else if (previousTier == PakTier::Engine)
+            overrides = &engineFiles;
+        if (overrides && overrides->count++ == 0)
+            overrides->example = path;
+        found->second = { pakIndex, entryIndex };
+    }
+
+    for (const auto& [previousIndex, overrides] : sameTier)
+    {
+        gPakMountMessages.push_back("Pak " + added.name + " overrides " + std::to_string(overrides.count) +
+            " file(s) from " + gMountedPaks[previousIndex].name + " in the same tier, e.g. " + overrides.example);
+    }
+    if (engineFiles.count > 0)
+    {
+        gPakMountMessages.push_back("Pak " + added.name + " overrides " + std::to_string(engineFiles.count) +
+            " engine file(s), e.g. " + engineFiles.example);
+    }
     return true;
 }
 
@@ -737,7 +1003,14 @@ bool MountContentPakFiles(std::string* outError, String executablePath)
     if (!fs::exists(pakRoot, error) || error)
         return true;
 
-    std::vector<fs::path> pakFiles;
+    struct MasterFile
+    {
+        fs::path path;
+        std::string name;
+        PakTier tier = PakTier::Base;
+    };
+    std::vector<MasterFile> masters;
+    std::vector<fs::path> otherPaks;
     for (const fs::directory_entry& entry : fs::directory_iterator(pakRoot, error))
     {
         if (error)
@@ -745,14 +1018,24 @@ bool MountContentPakFiles(std::string* outError, String executablePath)
         if (!entry.is_regular_file())
             continue;
 
-        std::string extension = entry.path().extension().string();
-        std::transform(extension.begin(), extension.end(), extension.begin(),
-            [](unsigned char ch)
-            {
-                return static_cast<char>(std::tolower(ch));
-            });
-        if (extension == ".pak")
-            pakFiles.push_back(entry.path());
+        const std::string fileName = ToLower(entry.path().filename().string());
+        if (!EndsWith(fileName, ".pak"))
+            continue;
+        if (!EndsWith(fileName, kPakMasterSuffix))
+        {
+            otherPaks.push_back(entry.path());
+            continue;
+        }
+
+        MasterFile master;
+        master.path = entry.path();
+        master.name = fileName.substr(0, fileName.size() - kPakMasterSuffix.size());
+        if (!GetPakTierFromName(master.name, master.tier))
+        {
+            gPakMountMessages.push_back("Ignoring " + entry.path().filename().string() + ": pak names are engine, base, base_*, dlc_* or patch_*");
+            continue;
+        }
+        masters.push_back(std::move(master));
     }
 
     if (error)
@@ -763,14 +1046,35 @@ bool MountContentPakFiles(std::string* outError, String executablePath)
         return false;
     }
 
-    std::sort(pakFiles.begin(), pakFiles.end());
-    for (const fs::path& pakFile : pakFiles)
+    std::sort(masters.begin(), masters.end(),
+        [](const MasterFile& left, const MasterFile& right)
+        {
+            if (left.tier != right.tier)
+                return left.tier < right.tier;
+            return left.name < right.name;
+        });
+
+    for (const MasterFile& master : masters)
     {
-        if (!MountPakFile(pakFile.string().c_str(), outError))
+        if (!MountPakFile(master.path.string().c_str(), outError))
         {
             ClearMountedPakFiles();
             return false;
         }
+    }
+
+    std::vector<std::string> archiveNames;
+    for (const MountedPakFile& pak : gMountedPaks)
+    {
+        for (const PakArchive& archive : pak.archives)
+            archiveNames.push_back(ToLower(fs::path(archive.path).filename().string()));
+    }
+    std::sort(otherPaks.begin(), otherPaks.end());
+    for (const fs::path& path : otherPaks)
+    {
+        const std::string fileName = ToLower(path.filename().string());
+        if (std::find(archiveNames.begin(), archiveNames.end(), fileName) == archiveNames.end())
+            gPakMountMessages.push_back("Ignoring " + path.filename().string() + ": no _master.pak lists it");
     }
 
     return true;
@@ -786,8 +1090,13 @@ std::vector<std::string> GetMountedPakFilePaths()
     std::vector<std::string> paths;
     paths.reserve(gMountedPaks.size());
     for (const MountedPakFile& pak : gMountedPaks)
-        paths.push_back(pak.pakPath);
+        paths.push_back(pak.masterPath);
     return paths;
+}
+
+std::vector<std::string> GetPakMountMessages()
+{
+    return gPakMountMessages;
 }
 
 std::string GeneratePakEncryptionKeyHex()
@@ -806,33 +1115,49 @@ std::string GeneratePakEncryptionKeyHex()
     return hexValue;
 }
 
-bool CreatePakFile(const char* sourceDirectory, const char* outputPath, const char* encryptionKeyHex, std::string* outError)
+bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, const char* name, const PakBuildOptions& options,
+    std::string* outError, PakBuildReport* outReport)
 {
-    if (!sourceDirectory || !sourceDirectory[0] || !outputPath || !outputPath[0])
+    const auto fail = [outError](const std::string& message)
     {
         if (outError)
-            *outError = "Usage requires a source directory and output pak path";
+            *outError = message;
         return false;
-    }
+    };
+
+    if (!sourceDirectory || !sourceDirectory[0] || !outputDirectory || !outputDirectory[0] || !name)
+        return fail("Usage requires a source directory, an output directory and a pak name");
+
+    PakTier tier = PakTier::Base;
+    if (!GetPakTierFromName(name, tier))
+        return fail(std::string("Pak name must be engine, base, base_*, dlc_* or patch_* (lower case, digits, '_' or '-'): ") + name);
+    if (options.archiveSizeLimit == 0)
+        return fail("Archive size limit must be above zero");
 
     const fs::path sourceRoot = fs::absolute(fs::path(sourceDirectory)).lexically_normal();
     if (!fs::exists(sourceRoot) || !fs::is_directory(sourceRoot))
-    {
-        if (outError)
-            *outError = "Source directory does not exist";
-        return false;
-    }
+        return fail("Source directory does not exist");
 
-    const fs::path pakOutputPath = fs::absolute(fs::path(outputPath)).lexically_normal();
-    if (!pakOutputPath.parent_path().empty())
-        fs::create_directories(pakOutputPath.parent_path());
+    fs::path outputRoot = fs::absolute(fs::path(outputDirectory)).lexically_normal();
+    if (!outputRoot.has_filename())
+        outputRoot = outputRoot.parent_path();
+    std::error_code createError;
+    fs::create_directories(outputRoot, createError);
+    if (createError)
+        return fail("Failed to create output directory: " + outputRoot.string());
 
-    const std::string keyHex = encryptionKeyHex ? std::string(encryptionKeyHex) : std::string();
     PakEncryptionKey key = {};
-    if (!keyHex.empty() && !ParsePakEncryptionKeyHex(keyHex, key, outError))
+    const bool encrypted = !options.encryptionKeyHex.empty();
+    if (encrypted && !ParsePakEncryptionKeyHex(options.encryptionKeyHex, key, outError))
         return false;
 
-    std::vector<std::pair<fs::path, std::string>> filesToPack;
+    struct SourceFile
+    {
+        fs::path file;
+        std::string path;
+        const MountedPakEntry* reuse = nullptr;
+    };
+    std::vector<SourceFile> filesToPack;
     std::error_code walkError;
     for (const fs::directory_entry& entry : fs::recursive_directory_iterator(sourceRoot, walkError))
     {
@@ -842,7 +1167,7 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputPath, const ch
             continue;
 
         const fs::path filePath = entry.path().lexically_normal();
-        if (filePath == pakOutputPath)
+        if (filePath.parent_path() == outputRoot && ToLower(filePath.extension().string()) == ".pak")
             continue;
 
         std::error_code relativeError;
@@ -852,162 +1177,297 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputPath, const ch
 
         const std::string archivePath = NormalizePakEntryPath(relativePath);
         if (!archivePath.empty())
-            filesToPack.emplace_back(filePath, archivePath);
+            filesToPack.push_back({ filePath, archivePath });
     }
-
     if (walkError)
-    {
-        if (outError)
-            *outError = "Failed to enumerate source directory";
-        return false;
-    }
+        return fail("Failed to enumerate source directory");
 
     std::sort(filesToPack.begin(), filesToPack.end(),
-        [](const auto& left, const auto& right)
+        [](const SourceFile& left, const SourceFile& right)
         {
-            return left.second < right.second;
+            return left.path < right.path;
         });
 
-    std::ofstream file(pakOutputPath, std::ios::binary | std::ios::trunc);
-    if (!file.is_open())
+    PakBuildReport report;
+    MountedPakFile previous;
+    if (!options.previousMasterPath.empty())
     {
-        if (outError)
-            *outError = "Failed to open pak output path";
-        return false;
+        std::error_code existsError;
+        if (options.forceRepack)
+        {
+            report.note = "repack requested";
+        }
+        else if (!fs::exists(options.previousMasterPath, existsError))
+        {
+            report.note = "no previous build of " + std::string(name);
+        }
+        else
+        {
+            std::string previousError;
+            if (!LoadPakDescription(options.previousMasterPath.c_str(), options.encryptionKeyHex, previous, &previousError))
+                return fail("Can't read the previous build (" + previousError + "). Use the same key, or write a full layout");
+            if (previous.name != name)
+                return fail("The previous build is pak " + previous.name + ", not " + name);
+            if (previous.encrypted != encrypted)
+                return fail(std::string("The previous build ") + (previous.encrypted ? "is" : "isn't") + " encrypted and this one " +
+                    (encrypted ? "is" : "isn't") + ". Write a full layout");
+            report.incremental = true;
+        }
     }
 
-    const bool encrypted = !keyHex.empty();
-    const uint32_t flags = encrypted ? kPakFlagEncrypted : 0u;
-    PakNonce nonce = {};
+    // A file keeps its place when path, size and CRC match an archived file of the previous build.
+    if (report.incremental)
+    {
+        std::unordered_map<std::string, const MountedPakEntry*> previousEntries;
+        for (const MountedPakEntry& entry : previous.entries)
+        {
+            if (entry.archive != kPakInlineArchive)
+                previousEntries.emplace(entry.path, &entry);
+        }
+
+        uint64_t previousBytes = 0;
+        for (const PakArchive& archive : previous.archives)
+            previousBytes += archive.size;
+
+        uint64_t keptBytes = 0;
+        for (SourceFile& file : filesToPack)
+        {
+            const auto found = previousEntries.find(file.path);
+            if (found == previousEntries.end() || found->second->size <= options.inlineSizeLimit)
+                continue;
+            std::error_code sizeError;
+            const uint64_t size = fs::file_size(file.file, sizeError);
+            if (sizeError || size != found->second->size)
+                continue;
+
+            std::vector<uint8_t> data;
+            if (!LoadDiskFileBytes(file.file, data))
+                return fail("Failed to read source file for packing: " + file.file.string());
+            if (UpdateCrc32(0, data.data(), data.size()) == found->second->crc)
+            {
+                file.reuse = found->second;
+                keptBytes += size;
+            }
+        }
+
+        const uint64_t unusedBytes = previousBytes - keptBytes;
+        if (previousBytes > 0 && static_cast<double>(unusedBytes) > options.repackWasteRatio * static_cast<double>(previousBytes))
+        {
+            report.note = std::to_string(unusedBytes * 100u / previousBytes) + "% of the previous archives is no longer used";
+            report.incremental = false;
+            for (SourceFile& file : filesToPack)
+                file.reuse = nullptr;
+        }
+    }
+
+    std::vector<PakArchive> archives;
+    if (report.incremental)
+    {
+        for (size_t index = 0; index < previous.archives.size(); ++index)
+        {
+            PakArchive archive = previous.archives[index];
+            const fs::path target = outputRoot / GetPakArchiveFileName(name, index);
+            std::error_code sameError;
+            if (!fs::equivalent(archive.path, target, sameError))
+            {
+                std::error_code copyError;
+                fs::copy_file(archive.path, target, fs::copy_options::overwrite_existing, copyError);
+                if (copyError)
+                    return fail("Failed to copy " + archive.path + " to " + target.string());
+            }
+            archive.path = target.string();
+            archives.push_back(std::move(archive));
+        }
+    }
+
+    const fs::path masterPath = outputRoot / GetPakMasterFileName(name);
+    std::ofstream master(masterPath, std::ios::binary | std::ios::trunc);
+    if (!master.is_open())
+        return fail("Failed to open " + masterPath.string());
+
+    PakHeader header;
+    header.flags = encrypted ? kPakFlagEncrypted : 0u;
+    header.tier = tier;
+    header.fileCount = static_cast<uint32_t>(filesToPack.size());
     if (encrypted)
-    {
-        std::random_device randomDevice;
-        for (uint8_t& value : nonce)
-            value = static_cast<uint8_t>(randomDevice() & 0xFFu);
-    }
+        header.nonce = GenerateNonce();
+    if (!WritePakHeader(master, header))
+        return fail("Failed to write pak header");
 
-    if (!WritePakHeader(file, flags, static_cast<uint32_t>(filesToPack.size()), 0, 0, nonce))
+    // Only the last archive is ever written to: appended to if it has room, else a new one is started.
+    std::ofstream archiveFile;
+    const auto closeArchive = [&]() -> bool
     {
-        if (outError)
-            *outError = "Failed to write pak header";
-        return false;
-    }
+        if (!archiveFile.is_open())
+            return true;
+        archiveFile.close();
+        return !archiveFile.fail();
+    };
+    const auto openArchiveFor = [&](uint64_t size) -> bool
+    {
+        const bool full = !archives.empty() && archives.back().size > 0 && archives.back().size + size > options.archiveSizeLimit;
+        if (!archives.empty() && !full && archiveFile.is_open())
+            return true;
+        if (!closeArchive())
+            return fail("Failed to write " + archives.back().path);
+
+        if (archives.empty() || full)
+        {
+            if (archives.size() >= kPakMaxArchives)
+                return fail("Pak needs more than 65535 archives; raise the archive size limit");
+            PakArchive next;
+            next.path = (outputRoot / GetPakArchiveFileName(name, archives.size())).string();
+            if (encrypted)
+                next.nonce = GenerateNonce();
+            archives.push_back(std::move(next));
+            archiveFile.open(fs::path(archives.back().path), std::ios::binary | std::ios::trunc);
+        }
+        else
+        {
+            archiveFile.open(fs::path(archives.back().path), std::ios::binary | std::ios::in | std::ios::out);
+            archiveFile.seekp(0, std::ios::end);
+            if (archiveFile.is_open() && static_cast<uint64_t>(archiveFile.tellp()) != archives.back().size)
+                return fail("Archive changed size while packing: " + archives.back().path);
+        }
+        if (!archiveFile.is_open())
+            return fail("Failed to open " + archives.back().path);
+        return true;
+    };
 
     std::vector<MountedPakEntry> entries;
     entries.reserve(filesToPack.size());
-    for (const auto& [filePath, archivePath] : filesToPack)
+    for (const SourceFile& file : filesToPack)
     {
-        std::vector<uint8_t> data;
-        if (!LoadDiskFileBytes(filePath, data))
+        if (file.reuse)
         {
-            if (outError)
-                *outError = "Failed to read source file for packing: " + filePath.string();
-            return false;
+            entries.push_back(*file.reuse);
+            ++report.keptFiles;
+            continue;
         }
 
-        MountedPakEntry entry = {};
-        entry.path = archivePath;
-        entry.offset = static_cast<uint64_t>(file.tellp());
+        std::vector<uint8_t> data;
+        if (!LoadDiskFileBytes(file.file, data))
+            return fail("Failed to read source file for packing: " + file.file.string());
+
+        MountedPakEntry entry;
+        entry.path = file.path;
         entry.size = static_cast<uint64_t>(data.size());
+        entry.crc = UpdateCrc32(0, data.data(), data.size());
+
+        std::ostream* out = &master;
+        const PakNonce* nonce = &header.nonce;
+        PakArchive* archive = nullptr;
+        if (entry.size > options.inlineSizeLimit)
+        {
+            if (!openArchiveFor(entry.size))
+                return false;
+            archive = &archives.back();
+            out = &archiveFile;
+            nonce = &archive->nonce;
+            entry.archive = static_cast<uint16_t>(archives.size() - 1u);
+            entry.offset = archive->size;
+        }
+        else
+        {
+            entry.archive = kPakInlineArchive;
+            entry.offset = static_cast<uint64_t>(master.tellp());
+        }
 
         if (encrypted && !data.empty())
-            XorChaCha20(key, nonce, entry.offset, data.data(), data.size());
-
+            XorChaCha20(key, *nonce, entry.offset, data.data(), data.size());
         if (!data.empty())
-            file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-        if (!file.good())
+            out->write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        if (!out->good())
+            return fail("Failed to write pak data for " + entry.path);
+        if (archive)
         {
-            if (outError)
-                *outError = "Failed to write pak payload";
-            return false;
+            archive->crc = UpdateCrc32(archive->crc, data.data(), data.size());
+            archive->size += entry.size;
+            report.appendedBytes += entry.size;
         }
 
+        ++report.writtenFiles;
         entries.push_back(std::move(entry));
+    }
+    if (!closeArchive())
+        return fail("Failed to write " + archives.back().path);
+
+    header.archiveCount = static_cast<uint32_t>(archives.size());
+    header.archiveTableOffset = static_cast<uint64_t>(master.tellp());
+    for (const PakArchive& archive : archives)
+    {
+        const uint32_t reserved = 0;
+        if (!WriteValue(master, archive.size) || !WriteValue(master, archive.crc) ||
+            !master.write(reinterpret_cast<const char*>(archive.nonce.data()), archive.nonce.size()) ||
+            !WriteValue(master, reserved))
+        {
+            return fail("Failed to write pak archive table");
+        }
+        report.archiveBytes += archive.size;
     }
 
     std::vector<uint8_t> indexBytes;
     AppendValue(indexBytes, kPakIndexMagic);
     AppendValue(indexBytes, static_cast<uint32_t>(entries.size()));
+    uint64_t referencedBytes = 0;
     for (const MountedPakEntry& entry : entries)
     {
         AppendString(indexBytes, entry.path);
+        AppendValue(indexBytes, entry.crc);
+        AppendValue(indexBytes, entry.archive);
         AppendValue(indexBytes, entry.offset);
         AppendValue(indexBytes, entry.size);
+        if (entry.archive != kPakInlineArchive)
+            referencedBytes += entry.size;
     }
+    report.unusedBytes = report.archiveBytes - referencedBytes;
 
-    const uint64_t indexOffset = static_cast<uint64_t>(file.tellp());
-    const uint64_t indexSize = static_cast<uint64_t>(indexBytes.size());
-    if (encrypted && !indexBytes.empty())
-        XorChaCha20(key, nonce, indexOffset, indexBytes.data(), indexBytes.size());
+    header.indexOffset = static_cast<uint64_t>(master.tellp());
+    header.indexSize = static_cast<uint64_t>(indexBytes.size());
+    if (encrypted)
+        XorChaCha20(key, header.nonce, header.indexOffset, indexBytes.data(), indexBytes.size());
+    master.write(reinterpret_cast<const char*>(indexBytes.data()), static_cast<std::streamsize>(indexBytes.size()));
+    if (!master.good())
+        return fail("Failed to write pak index");
 
-    if (!indexBytes.empty())
-        file.write(reinterpret_cast<const char*>(indexBytes.data()), static_cast<std::streamsize>(indexBytes.size()));
-    if (!file.good())
+    master.seekp(0, std::ios::beg);
+    if (!WritePakHeader(master, header))
+        return fail("Failed to finalize pak header");
+    master.close();
+    if (master.fail())
+        return fail("Failed to write " + masterPath.string());
+
+    // Archives left over from an earlier, larger build of this pak.
+    std::error_code listError;
+    for (const fs::directory_entry& entry : fs::directory_iterator(outputRoot, listError))
     {
-        if (outError)
-            *outError = "Failed to write pak index";
-        return false;
+        size_t archiveIndex = 0;
+        if (entry.is_regular_file() && ParsePakArchiveIndex(entry.path().filename().string(), name, archiveIndex) && archiveIndex >= archives.size())
+        {
+            std::error_code removeError;
+            fs::remove(entry.path(), removeError);
+            if (removeError)
+                return fail("Failed to remove stale archive " + entry.path().string());
+        }
     }
 
-    file.seekp(0, std::ios::beg);
-    if (!WritePakHeader(file, flags, static_cast<uint32_t>(entries.size()), indexOffset, indexSize, nonce))
-    {
-        if (outError)
-            *outError = "Failed to finalize pak header";
-        return false;
-    }
-
+    if (outReport)
+        *outReport = std::move(report);
     return true;
 }
 
-bool ExtractPakFile(const char* pakPath, const char* outputDirectory, std::string* outError, const char* encryptionKeyHex)
+bool ExtractPakFile(const char* masterPath, const char* outputDirectory, std::string* outError, const char* encryptionKeyHex)
 {
-    if (!pakPath || !pakPath[0] || !outputDirectory || !outputDirectory[0])
+    if (!masterPath || !masterPath[0] || !outputDirectory || !outputDirectory[0])
     {
         if (outError)
             *outError = "Usage requires an input pak path and output directory";
         return false;
     }
 
-    std::ifstream file(pakPath, std::ios::binary);
-    if (!file.is_open())
-    {
-        if (outError)
-            *outError = "Failed to open pak file: " + std::string(pakPath);
-        return false;
-    }
-
-    uint32_t flags = 0;
-    uint32_t fileCount = 0;
-    uint64_t indexOffset = 0;
-    uint64_t indexSize = 0;
-    PakNonce nonce = {};
-    if (!ReadPakHeader(file, flags, fileCount, indexOffset, indexSize, nonce))
-    {
-        if (outError)
-            *outError = "Invalid pak header: " + std::string(pakPath);
-        return false;
-    }
-
-    MountedPakFile pakDesc;
-    pakDesc.pakPath = fs::path(pakPath).lexically_normal().string();
-    pakDesc.encrypted = (flags & kPakFlagEncrypted) != 0;
-    pakDesc.nonce = nonce;
-    if (pakDesc.encrypted)
-    {
-        const std::string keyHex = encryptionKeyHex && encryptionKeyHex[0] ? std::string(encryptionKeyHex) : GetEffectivePakEncryptionKeyHex();
-        if (keyHex.empty())
-        {
-            if (outError)
-                *outError = "Pak is encrypted; pass the key";
-            return false;
-        }
-        if (!ParsePakEncryptionKeyHex(keyHex, pakDesc.key, outError))
-            return false;
-    }
-
-    std::vector<MountedPakEntry> entries;
-    if (!ReadPakIndex(file, pakDesc.encrypted, pakDesc.key, nonce, fileCount, indexOffset, indexSize, entries, outError))
+    const std::string keyHex = encryptionKeyHex && encryptionKeyHex[0] ? std::string(encryptionKeyHex) : GetEffectivePakEncryptionKeyHex();
+    MountedPakFile pak;
+    if (!LoadPakDescription(masterPath, keyHex, pak, outError))
         return false;
 
     // A trailing separator would leave an empty last path element.
@@ -1015,7 +1475,7 @@ bool ExtractPakFile(const char* pakPath, const char* outputDirectory, std::strin
     if (!outputRoot.has_filename())
         outputRoot = outputRoot.parent_path();
 
-    for (const MountedPakEntry& entry : entries)
+    for (const MountedPakEntry& entry : pak.entries)
     {
         const fs::path entryRelative = fs::path(entry.path).lexically_normal();
         if (entryRelative.is_absolute() || entryRelative.begin()->string() == "..")
@@ -1043,8 +1503,14 @@ bool ExtractPakFile(const char* pakPath, const char* outputDirectory, std::strin
         }
 
         std::vector<uint8_t> data;
-        if (!ReadPakEntryBytes(pakDesc, entry, data, outError))
+        if (!ReadPakEntryBytes(pak, entry, data, outError))
             return false;
+        if (UpdateCrc32(0, data.data(), data.size()) != entry.crc)
+        {
+            if (outError)
+                *outError = "Pak entry is damaged (CRC mismatch): " + entry.path;
+            return false;
+        }
 
         std::ofstream outFile(destPath, std::ios::binary | std::ios::trunc);
         if (!outFile.is_open())
