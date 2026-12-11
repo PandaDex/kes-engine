@@ -42,6 +42,7 @@ namespace
             options.encryptionKeyHex = key;
             options.archiveSizeLimit = 100;
             options.inlineSizeLimit = 4;
+            options.compressionLevel = 0;
             return options;
         }
 
@@ -482,4 +483,129 @@ TEST_CASE("pak: an incremental rebuild refuses a previous build with other encry
     options.previousMasterPath = fixture.master;
     CHECK(!CreatePakFile(fixture.source.c_str(), fixture.dir.File("next").c_str(), "base", options, &error));
     CHECK(error.find("previous build") != std::string::npos);
+}
+
+namespace
+{
+    std::vector<uint8_t> NoiseBytes(size_t size)
+    {
+        std::vector<uint8_t> bytes(size);
+        uint32_t state = 12345u;
+        for (uint8_t& value : bytes)
+        {
+            state = state * 1664525u + 1013904223u;
+            value = static_cast<uint8_t>(state >> 24u);
+        }
+        return bytes;
+    }
+
+    std::string TextBytes(size_t lines)
+    {
+        std::string text;
+        for (size_t line = 0; line < lines; ++line)
+            text += "material.albedo = textures/wall_" + std::to_string(line % 7) + ".tex\n";
+        return text;
+    }
+}
+
+TEST_CASE("pak: compressed files round-trip and incompressible ones are stored")
+{
+    PakFixture fixture;
+    const fs::path source(fixture.source);
+    const std::vector<uint8_t> text = Bytes(TextBytes(400));
+    const std::vector<uint8_t> noise = NoiseBytes(9000);
+    kestest::WriteBytes((source / "text.txt").string(), text);
+    kestest::WriteBytes((source / "noise.bin").string(), noise);
+
+    std::string error;
+    PakBuildOptions options;
+    options.inlineSizeLimit = 16;
+    PakBuildReport report;
+    REQUIRE(CreatePakFile(fixture.source.c_str(), fixture.out.c_str(), "base", options, &error, &report));
+    CHECK(report.storedBytes < report.sourceBytes);
+    // Noise can't shrink, the rest shrinks a lot.
+    CHECK(report.storedBytes > noise.size());
+    CHECK(report.storedBytes < noise.size() + text.size() / 4u);
+
+    REQUIRE(MountPakFile(fixture.master.c_str(), &error));
+    CHECK(LoadMounted("text.txt") == text);
+    CHECK(LoadMounted("noise.bin") == noise);
+    CHECK(LoadMounted("nested/large.bin") == fixture.large);
+    CHECK(LoadMounted("hello.txt") == fixture.hello);
+
+    const fs::path output = fixture.dir.Path("extracted");
+    REQUIRE(ExtractPakFile(fixture.master.c_str(), output.string().c_str(), &error));
+    CHECK(kestest::ReadBytes((output / "text.txt").string()) == text);
+}
+
+TEST_CASE("pak: compression works with encryption and incremental builds")
+{
+    PakFixture fixture;
+    const fs::path source(fixture.source);
+    const std::vector<uint8_t> text = Bytes(TextBytes(400));
+    kestest::WriteBytes((source / "text.txt").string(), text);
+    const std::string key = GeneratePakEncryptionKeyHex();
+
+    PakBuildOptions options;
+    options.encryptionKeyHex = key;
+    options.inlineSizeLimit = 16;
+    std::string error;
+    REQUIRE(CreatePakFile(fixture.source.c_str(), fixture.out.c_str(), "base", options, &error));
+    const std::vector<uint8_t> archive0 = kestest::ReadBytes(fixture.Archive(0));
+
+    const std::vector<uint8_t> changed = Bytes(TextBytes(50));
+    kestest::WriteBytes((source / "zz_new.txt").string(), changed);
+    options.previousMasterPath = fixture.master;
+    PakBuildReport report;
+    const std::string next = fixture.dir.File("next");
+    REQUIRE(CreatePakFile(fixture.source.c_str(), next.c_str(), "base", options, &error, &report));
+    CHECK(report.incremental);
+    CHECK(report.keptFiles >= 2);
+    const std::vector<uint8_t> nextArchive0 = kestest::ReadBytes((fs::path(next) / "base_000.pak").string());
+    REQUIRE(nextArchive0.size() >= archive0.size());
+    CHECK(std::equal(archive0.begin(), archive0.end(), nextArchive0.begin()));
+
+    SetPakEncryptionKeyOverride(key.c_str());
+    REQUIRE(MountPakFile((fs::path(next) / "base_master.pak").string().c_str(), &error));
+    CHECK(LoadMounted("text.txt") == text);
+    CHECK(LoadMounted("zz_new.txt") == changed);
+}
+
+TEST_CASE("pak: compression level is checked")
+{
+    PakFixture fixture;
+    PakBuildOptions options;
+    options.compressionLevel = 99;
+    std::string error;
+    CHECK(!CreatePakFile(fixture.source.c_str(), fixture.out.c_str(), "base", options, &error));
+    CHECK(error.find("Compression level") != std::string::npos);
+}
+
+TEST_CASE("pak: verify passes a good pak and reports damage")
+{
+    PakFixture fixture;
+    const fs::path source(fixture.source);
+    kestest::WriteBytes((source / "text.txt").string(), Bytes(TextBytes(400)));
+    PakBuildOptions options;
+    options.inlineSizeLimit = 16;
+    std::string error;
+    REQUIRE(CreatePakFile(fixture.source.c_str(), fixture.out.c_str(), "base", options, &error));
+
+    std::vector<std::string> problems;
+    REQUIRE(VerifyPakFile(fixture.master.c_str(), problems, &error));
+    CHECK(problems.empty());
+
+    std::vector<uint8_t> archive = kestest::ReadBytes(fixture.Archive(0));
+    REQUIRE(archive.size() > 10);
+    archive[archive.size() / 2] ^= 0x40;
+    kestest::WriteBytes(fixture.Archive(0), archive);
+    REQUIRE(VerifyPakFile(fixture.master.c_str(), problems, &error));
+    CHECK(!problems.empty());
+    CHECK(std::any_of(problems.begin(), problems.end(), [](const std::string& problem)
+        { return problem.find("Archive is damaged") != std::string::npos; }));
+    CHECK(problems.size() >= 2);
+
+    fs::remove(fixture.Archive(0));
+    CHECK(!VerifyPakFile(fixture.master.c_str(), problems, &error));
+    CHECK(error.find("Missing pak archive") != std::string::npos);
 }

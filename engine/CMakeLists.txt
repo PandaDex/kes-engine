@@ -203,7 +203,7 @@ target_include_directories(engine PRIVATE "${KES_RMLUI_BACKENDS_DIR}")
 target_compile_definitions(engine PRIVATE RMLUI_SDL_VERSION_MAJOR=3)
 target_link_libraries(engine PUBLIC RmlUi::RmlUi)
 
-target_link_libraries(engine PRIVATE box3d::box3d meshoptimizer CMP_Core)
+target_link_libraries(engine PRIVATE box3d::box3d meshoptimizer CMP_Core kes_zstd)
 
 if(KES_HAS_MOC)
     target_link_libraries(engine PRIVATE MaskedOcclusionCulling)

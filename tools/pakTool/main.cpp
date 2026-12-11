@@ -25,12 +25,14 @@ namespace
     void PrintUsage()
     {
         std::cout << "Usage:\n";
-        std::cout << "  Pack:   pak-tool <source-dir> <output-dir> --name <name> [--archive-size <MB>] [--previous <dir> [--repack]] [--encrypt <hex-key> | --generate-key]\n";
+        std::cout << "  Pack:   pak-tool <source-dir> <output-dir> --name <name> [--archive-size <MB>] [--compression <0-22>] [--previous <dir> [--repack]] [--encrypt <hex-key> | --generate-key]\n";
         std::cout << "  Unpack: pak-tool --unpack <name>_master.pak <output-dir> [--decrypt <hex-key>]\n";
+        std::cout << "  Verify: pak-tool --verify <name>_master.pak [--decrypt <hex-key>]\n";
         std::cout << "  Strip:  pak-tool --strip-texture-sources <dir>   (removes editor-only source images from every .tex and .env)\n";
         std::cout << "  Find:   pak-tool --find-references <dir> <text>...   (lists files containing any text, case-insensitive, \\ read as /)\n";
         std::cout << "\nNames: engine, base, base_*, dlc_*, patch_*. Priority: patch > dlc > base > engine.\n";
         std::cout << "--previous: folder of a shipped build; unchanged files keep their place so patches stay small.\n";
+        std::cout << "--compression: zstd level, 0 stores files uncompressed (default 9).\n";
         std::cout << "\nExamples:\n";
         std::cout << "  pak-tool game/content out/content --name base\n";
         std::cout << "  pak-tool dlc/winter out/content --name dlc_winter --archive-size 500\n";
@@ -38,7 +40,7 @@ namespace
         std::cout << "  pak-tool --unpack out/content/base_master.pak extracted/ --decrypt 001122...\n";
     }
 
-    enum class Mode { Pack, Unpack };
+    enum class Mode { Pack, Unpack, Verify };
 
     std::string LowerSlashes(std::string_view text)
     {
@@ -153,6 +155,7 @@ int main(int argc, char* argv[])
     std::string previousDir;
     bool repack = false;
     uint64_t archiveSizeMB = 0;
+    int compressionLevel = -1;
     bool generateKey = false;
     Mode mode = Mode::Pack;
 
@@ -190,6 +193,12 @@ int main(int argc, char* argv[])
             continue;
         }
 
+        if (argument == "--verify")
+        {
+            mode = Mode::Verify;
+            continue;
+        }
+
         if (argument == "--generate-key")
         {
             generateKey = true;
@@ -221,7 +230,7 @@ int main(int argc, char* argv[])
             continue;
         }
 
-        if (argument == "--name" || argument == "--archive-size" || argument == "--previous")
+        if (argument == "--name" || argument == "--archive-size" || argument == "--previous" || argument == "--compression")
         {
             if (index + 1 >= argc || !argv[index + 1] || !argv[index + 1][0])
             {
@@ -237,6 +246,22 @@ int main(int argc, char* argv[])
             else if (argument == "--previous")
             {
                 previousDir = value;
+            }
+            else if (argument == "--compression")
+            {
+                try
+                {
+                    compressionLevel = std::stoi(value);
+                }
+                catch (...)
+                {
+                    compressionLevel = -1;
+                }
+                if (compressionLevel < 0 || compressionLevel > 22)
+                {
+                    std::cerr << "--compression takes a zstd level from 0 (off) to 22\n";
+                    return 1;
+                }
             }
             else
             {
@@ -289,6 +314,31 @@ int main(int argc, char* argv[])
         positional.push_back(argument);
     }
 
+    if (mode == Mode::Verify)
+    {
+        if (positional.size() != 1)
+        {
+            PrintUsage();
+            return 1;
+        }
+        std::string error;
+        std::vector<std::string> problems;
+        if (!VerifyPakFile(positional[0].c_str(), problems, &error, decryptionKeyHex.c_str()))
+        {
+            std::cerr << "Pak verify failed: " << error << "\n";
+            return 2;
+        }
+        for (const std::string& problem : problems)
+            std::cerr << problem << "\n";
+        if (!problems.empty())
+        {
+            std::cerr << problems.size() << " problem(s) in " << positional[0] << "\n";
+            return 2;
+        }
+        std::cout << "OK: " << positional[0] << "\n";
+        return 0;
+    }
+
     if (generateKey && mode == Mode::Unpack)
     {
         std::cerr << "--generate-key cannot be used with --unpack\n";
@@ -334,6 +384,8 @@ int main(int argc, char* argv[])
     options.encryptionKeyHex = encryptionKeyHex;
     if (archiveSizeMB > 0)
         options.archiveSizeLimit = archiveSizeMB * 1024u * 1024u;
+    if (compressionLevel >= 0)
+        options.compressionLevel = compressionLevel;
     if (repack && previousDir.empty())
     {
         std::cerr << "--repack only applies with --previous\n";
@@ -360,6 +412,10 @@ int main(int argc, char* argv[])
 
     std::cout << "Packed " << positional[0] << " -> " << (std::filesystem::path(positional[1]) / GetPakMasterFileName(pakName)).string() << "\n";
     const auto kib = [](uint64_t bytes) { return std::to_string((bytes + 1023u) / 1024u) + " KiB"; };
+    std::cout << "Stored " << kib(report.sourceBytes) << " as " << kib(report.storedBytes);
+    if (report.sourceBytes > 0)
+        std::cout << " (" << (report.storedBytes * 100u / report.sourceBytes) << "%)";
+    std::cout << "\n";
     if (report.incremental)
     {
         std::cout << "Layout: incremental, " << report.keptFiles << " file(s) kept in place, " << report.writtenFiles

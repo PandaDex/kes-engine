@@ -281,7 +281,7 @@ A pak is `<name>_master.pak` plus data archives `<name>_000.pak`, `<name>_001.pa
 | Field | Type |
 | --- | --- |
 | magic | `KPAK` |
-| version | u32, 2 |
+| version | u32, 3 |
 | flags | u32, bit 0 = encrypted |
 | tier | u32: 0 engine, 1 base, 2 dlc, 3 patch; must match the name |
 | archive count | u32 |
@@ -296,6 +296,6 @@ The 64-byte header is followed by inline files, the archive table and the index.
 
 Archive table, one 24-byte record per archive: u64 size, u32 CRC-32 of the stored bytes, 12-byte nonce. The engine checks every archive's size when it mounts.
 
-Index: `INDX`, u32 file count, then per file: u32 length + path (content-relative, lower case), u32 CRC-32 of the plain data, u16 archive (`0xFFFF` = inline in the master), u64 offset, u64 size.
+Index: `INDX`, u32 file count, then per file: u32 length + path (content-relative, lower case), u32 CRC-32 of the uncompressed data, u16 archive (`0xFFFF` = inline in the master), u8 codec (0 stored, 1 zstd), u64 offset, u64 stored size, u64 size.
 
-Archives are raw file data with no header. Optional encryption uses a ChaCha20-style stream cipher with a 32-byte key, keyed per file by its nonce and the byte offset; it isn't authenticated.
+Archives hold the stored bytes of each file with no header. A file is zstd-compressed when that saves at least 1/16 of it, then encrypted if the pak is. Optional encryption uses a ChaCha20-style stream cipher with a 32-byte key, keyed per file by its nonce and the byte offset; it isn't authenticated.

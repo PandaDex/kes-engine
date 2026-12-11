@@ -33,7 +33,7 @@ Documentation is located in the `docs` directory, start with `docs/index.md`. Th
 - Input handling with input maps
 - UI system (HTML/CSS via RmlUi: `.rml` documents, `.rcss` style sheets, data binding, no scripting; showcase sample in `samples/ui`, see `docs/guides/ui.md`)
 - Localization (key-based `.po` files, `docs/guides/localization.md`)
-- Asset system with loose files or `.pak` archives (optional encryption)
+- Asset system with loose files or `.pak` archives (zstd compression, optional encryption, small patches, DLC paks)
 - Crash reporting (Crashpad minidumps, optional upload with player consent; see `docs/guides/crash-reporting.md`)
 - Profiling with Tracy (`docs/guides/profiling.md`)
 
@@ -54,7 +54,7 @@ Documentation is located in the `docs` directory, start with `docs/index.md`. Th
 
 ## Submodules
 
-Tracy, RmlUi, FreeType, sentry-native, Box3D, meshoptimizer, VulkanMemoryAllocator, MaskedOcclusionCulling, the KES Editor and the Build Launcher are git submodules. Clone with `--recursive`, or fetch them afterwards: <br/>
+Tracy, RmlUi, FreeType, sentry-native, Box3D, meshoptimizer, zstd, VulkanMemoryAllocator, MaskedOcclusionCulling, the KES Editor and the Build Launcher are git submodules. Clone with `--recursive`, or fetch them afterwards: <br/>
 `git submodule update --init --recursive` <br/>
 
 ## External binaries

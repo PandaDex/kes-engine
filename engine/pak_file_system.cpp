@@ -15,6 +15,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include <zstd.h>
+
 #include "binary_reader.h"
 #include "engine_configuration.h"
 #include "file_paths.h"
@@ -26,7 +28,10 @@ namespace
 
     constexpr uint32_t kPakMagic = 0x4B41504Bu; // KPAK
     constexpr uint32_t kPakIndexMagic = 0x58444E49u; // INDX
-    constexpr uint32_t kPakVersion = 2u;
+    constexpr uint32_t kPakVersion = 3u;
+    constexpr uint8_t kPakCodecNone = 0u;
+    constexpr uint8_t kPakCodecZstd = 1u;
+    constexpr size_t kPakMinCompressSize = 64u;
     constexpr uint32_t kPakFlagEncrypted = 1u << 0;
     constexpr size_t kPakEncryptionKeySize = 32u;
     constexpr size_t kPakNonceSize = 12u;
@@ -62,9 +67,11 @@ namespace
     struct MountedPakEntry
     {
         std::string path;
-        uint32_t crc = 0;
+        uint32_t crc = 0; // of the uncompressed data
         uint16_t archive = kPakInlineArchive;
+        uint8_t codec = kPakCodecNone;
         uint64_t offset = 0;
+        uint64_t storedSize = 0;
         uint64_t size = 0;
     };
 
@@ -477,6 +484,17 @@ namespace
         return offset >= begin && end >= begin && size <= end - begin && offset - begin <= end - begin - size;
     }
 
+    ZSTD_DCtx* GetDecompressionContext()
+    {
+        struct Context
+        {
+            ZSTD_DCtx* value = ZSTD_createDCtx();
+            ~Context() { ZSTD_freeDCtx(value); }
+        };
+        thread_local Context context;
+        return context.value;
+    }
+
     bool ReadPakEntryBytes(const MountedPakFile& pak, const MountedPakEntry& entry, std::vector<uint8_t>& outData, std::string* outError)
     {
         const bool inlineEntry = entry.archive == kPakInlineArchive;
@@ -484,7 +502,9 @@ namespace
         const std::string& filePath = inlineEntry ? pak.masterPath : pak.archives[entry.archive].path;
         PakStream& stream = *pak.streams[streamIndex];
 
-        outData.resize(static_cast<size_t>(entry.size));
+        std::vector<uint8_t> compressed;
+        std::vector<uint8_t>& stored = entry.codec == kPakCodecNone ? outData : compressed;
+        stored.resize(static_cast<size_t>(entry.storedSize));
         {
             std::lock_guard<std::mutex> guard(stream.lock);
             if (!stream.file.is_open())
@@ -500,8 +520,8 @@ namespace
 
             stream.file.clear();
             stream.file.seekg(static_cast<std::streamoff>(entry.offset), std::ios::beg);
-            if (entry.size > 0)
-                stream.file.read(reinterpret_cast<char*>(outData.data()), static_cast<std::streamsize>(entry.size));
+            if (entry.storedSize > 0)
+                stream.file.read(reinterpret_cast<char*>(stored.data()), static_cast<std::streamsize>(entry.storedSize));
             if (!stream.file.good())
             {
                 stream.file.clear();
@@ -511,8 +531,20 @@ namespace
             }
         }
 
-        if (pak.encrypted && !outData.empty())
-            XorChaCha20(pak.key, inlineEntry ? pak.nonce : pak.archives[entry.archive].nonce, entry.offset, outData.data(), outData.size());
+        if (pak.encrypted && !stored.empty())
+            XorChaCha20(pak.key, inlineEntry ? pak.nonce : pak.archives[entry.archive].nonce, entry.offset, stored.data(), stored.size());
+
+        if (entry.codec == kPakCodecZstd)
+        {
+            outData.resize(static_cast<size_t>(entry.size));
+            const size_t result = ZSTD_decompressDCtx(GetDecompressionContext(), outData.data(), outData.size(), compressed.data(), compressed.size());
+            if (ZSTD_isError(result) || result != entry.size)
+            {
+                if (outError)
+                    *outError = "Pak entry is damaged (decompression failed): " + entry.path;
+                return false;
+            }
+        }
         return true;
     }
 
@@ -680,7 +712,7 @@ namespace
         const uint32_t indexedFileCount = index.u32();
         if (!index.ok() || indexMagic != kPakIndexMagic || indexedFileCount != header.fileCount)
             return fail("Pak index header is invalid (wrong key?): " + master.string());
-        if (!index.count(header.fileCount, 26))
+        if (!index.count(header.fileCount, 35))
             return fail("Failed to parse pak index: " + master.string());
 
         outPak.entries.resize(header.fileCount);
@@ -689,7 +721,9 @@ namespace
             entry.path = index.string();
             entry.crc = index.u32();
             entry.archive = index.read<uint16_t>();
+            entry.codec = index.u8();
             entry.offset = index.read<uint64_t>();
+            entry.storedSize = index.read<uint64_t>();
             entry.size = index.read<uint64_t>();
             if (!index.ok())
                 return fail("Failed to parse pak index: " + master.string());
@@ -698,9 +732,11 @@ namespace
             if (entry.path.empty())
                 return fail("Pak contains an empty file path: " + master.string());
 
+            if (entry.codec > kPakCodecZstd || (entry.codec == kPakCodecNone && entry.storedSize != entry.size))
+                return fail("Pak entry has an invalid codec for " + entry.path + ": " + master.string());
             const bool fits = entry.archive == kPakInlineArchive
-                ? RangeFits(entry.offset, entry.size, kPakHeaderSize, header.archiveTableOffset)
-                : entry.archive < outPak.archives.size() && RangeFits(entry.offset, entry.size, 0, outPak.archives[entry.archive].size);
+                ? RangeFits(entry.offset, entry.storedSize, kPakHeaderSize, header.archiveTableOffset)
+                : entry.archive < outPak.archives.size() && RangeFits(entry.offset, entry.storedSize, 0, outPak.archives[entry.archive].size);
             if (!fits)
                 return fail("Pak entry range is invalid for " + entry.path + ": " + master.string());
         }
@@ -1133,6 +1169,8 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
         return fail(std::string("Pak name must be engine, base, base_*, dlc_* or patch_* (lower case, digits, '_' or '-'): ") + name);
     if (options.archiveSizeLimit == 0)
         return fail("Archive size limit must be above zero");
+    if (options.compressionLevel < 0 || options.compressionLevel > ZSTD_maxCLevel())
+        return fail("Compression level must be 0 (off) to " + std::to_string(ZSTD_maxCLevel()));
 
     const fs::path sourceRoot = fs::absolute(fs::path(sourceDirectory)).lexically_normal();
     if (!fs::exists(sourceRoot) || !fs::is_directory(sourceRoot))
@@ -1233,7 +1271,7 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
         for (SourceFile& file : filesToPack)
         {
             const auto found = previousEntries.find(file.path);
-            if (found == previousEntries.end() || found->second->size <= options.inlineSizeLimit)
+            if (found == previousEntries.end())
                 continue;
             std::error_code sizeError;
             const uint64_t size = fs::file_size(file.file, sizeError);
@@ -1246,7 +1284,7 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
             if (UpdateCrc32(0, data.data(), data.size()) == found->second->crc)
             {
                 file.reuse = found->second;
-                keptBytes += size;
+                keptBytes += found->second->storedSize;
             }
         }
 
@@ -1279,6 +1317,10 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
             archives.push_back(std::move(archive));
         }
     }
+
+    std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> compressor(nullptr, &ZSTD_freeCCtx);
+    if (options.compressionLevel > 0)
+        compressor.reset(ZSTD_createCCtx());
 
     const fs::path masterPath = outputRoot / GetPakMasterFileName(name);
     std::ofstream master(masterPath, std::ios::binary | std::ios::trunc);
@@ -1342,6 +1384,8 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
         {
             entries.push_back(*file.reuse);
             ++report.keptFiles;
+            report.sourceBytes += file.reuse->size;
+            report.storedBytes += file.reuse->storedSize;
             continue;
         }
 
@@ -1354,12 +1398,30 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
         entry.size = static_cast<uint64_t>(data.size());
         entry.crc = UpdateCrc32(0, data.data(), data.size());
 
+        // Kept only when it saves at least 1/16 of the file.
+        if (compressor && data.size() >= kPakMinCompressSize)
+        {
+            std::vector<uint8_t> compressed(ZSTD_compressBound(data.size()));
+            const size_t written = ZSTD_compressCCtx(compressor.get(), compressed.data(), compressed.size(), data.data(), data.size(), options.compressionLevel);
+            if (ZSTD_isError(written))
+                return fail("Failed to compress " + file.path + ": " + ZSTD_getErrorName(written));
+            if (written <= data.size() - data.size() / 16u)
+            {
+                compressed.resize(written);
+                data.swap(compressed);
+                entry.codec = kPakCodecZstd;
+            }
+        }
+        entry.storedSize = static_cast<uint64_t>(data.size());
+        report.sourceBytes += entry.size;
+        report.storedBytes += entry.storedSize;
+
         std::ostream* out = &master;
         const PakNonce* nonce = &header.nonce;
         PakArchive* archive = nullptr;
-        if (entry.size > options.inlineSizeLimit)
+        if (entry.storedSize > options.inlineSizeLimit)
         {
-            if (!openArchiveFor(entry.size))
+            if (!openArchiveFor(entry.storedSize))
                 return false;
             archive = &archives.back();
             out = &archiveFile;
@@ -1382,8 +1444,8 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
         if (archive)
         {
             archive->crc = UpdateCrc32(archive->crc, data.data(), data.size());
-            archive->size += entry.size;
-            report.appendedBytes += entry.size;
+            archive->size += entry.storedSize;
+            report.appendedBytes += entry.storedSize;
         }
 
         ++report.writtenFiles;
@@ -1415,10 +1477,12 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
         AppendString(indexBytes, entry.path);
         AppendValue(indexBytes, entry.crc);
         AppendValue(indexBytes, entry.archive);
+        AppendValue(indexBytes, entry.codec);
         AppendValue(indexBytes, entry.offset);
+        AppendValue(indexBytes, entry.storedSize);
         AppendValue(indexBytes, entry.size);
         if (entry.archive != kPakInlineArchive)
-            referencedBytes += entry.size;
+            referencedBytes += entry.storedSize;
     }
     report.unusedBytes = report.archiveBytes - referencedBytes;
 
@@ -1528,6 +1592,49 @@ bool ExtractPakFile(const char* masterPath, const char* outputDirectory, std::st
                 *outError = "Failed to write output file: " + destPath.string();
             return false;
         }
+    }
+    return true;
+}
+
+bool VerifyPakFile(const char* masterPath, std::vector<std::string>& outProblems, std::string* outError, const char* encryptionKeyHex)
+{
+    outProblems.clear();
+    if (!masterPath || !masterPath[0])
+    {
+        if (outError)
+            *outError = "Missing pak path";
+        return false;
+    }
+
+    const std::string keyHex = encryptionKeyHex && encryptionKeyHex[0] ? std::string(encryptionKeyHex) : GetEffectivePakEncryptionKeyHex();
+    MountedPakFile pak;
+    if (!LoadPakDescription(masterPath, keyHex, pak, outError))
+        return false;
+
+    std::vector<char> buffer(1u << 20u);
+    for (const PakArchive& archive : pak.archives)
+    {
+        std::ifstream file(fs::path(archive.path), std::ios::binary);
+        uint32_t crc = 0;
+        while (file)
+        {
+            file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            crc = UpdateCrc32(crc, reinterpret_cast<const uint8_t*>(buffer.data()), static_cast<size_t>(file.gcount()));
+        }
+        if (!file.eof())
+            outProblems.push_back("Failed to read " + archive.path);
+        else if (crc != archive.crc)
+            outProblems.push_back("Archive is damaged (CRC mismatch): " + archive.path);
+    }
+
+    for (const MountedPakEntry& entry : pak.entries)
+    {
+        std::vector<uint8_t> data;
+        std::string entryError;
+        if (!ReadPakEntryBytes(pak, entry, data, &entryError))
+            outProblems.push_back(entryError);
+        else if (UpdateCrc32(0, data.data(), data.size()) != entry.crc)
+            outProblems.push_back("File is damaged (CRC mismatch): " + entry.path);
     }
     return true;
 }

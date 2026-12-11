@@ -64,6 +64,7 @@ The staged folder holds:
 | `KES_PACKAGE_SUFFIX` | appended to the package name so variants don't overwrite each other | empty |
 | `KES_PACKAGE_STRIP_SOURCES` | leave shader and map sources out | `ON` |
 | `KES_PAK_ARCHIVE_SIZE` | largest pak data archive, in MB | `200` |
+| `KES_PAK_COMPRESSION_LEVEL` | zstd level for pak files, 1-22; `0` stores them uncompressed | `9` |
 | `KES_PAK_PREVIOUS_DIR` | content folder of a shipped build to keep the pak layout of, see [Small patches](#small-patches) | empty |
 | `KES_PACKAGE_VC_RUNTIME` | copy the MSVC runtime DLLs in. Debug builds get the debug runtime, which Microsoft doesn't allow redistributing. | `OFF` |
 | `KES_EMBED_CONFIG` | compile `config/` into the executable | `OFF`, `ON` in packaging presets |
@@ -84,7 +85,9 @@ Encryption keeps casual extraction out. It isn't signing and the key is inside t
 
 ## Paks
 
-A pak is `<name>_master.pak` (header, index and files up to 4 KB) plus data archives `<name>_000.pak`, `<name>_001.pak`, ... of at most `KES_PAK_ARCHIVE_SIZE` MB each. A file bigger than that gets an archive of its own. Splitting keeps Steam patches small: a change only touches the archives it lands in.
+Files in paks are compressed with zstd when it saves at least 1/16 of the file; the rest are stored as they are. Higher levels pack smaller but take longer to build. Files are decompressed as they load. The packaging log shows the result per pak (`Stored 1228 KiB as 442 KiB (35%)`).
+
+A pak is `<name>_master.pak` (header, index and files up to 4 KB once compressed) plus data archives `<name>_000.pak`, `<name>_001.pak`, ... of at most `KES_PAK_ARCHIVE_SIZE` MB each. A file bigger than that gets an archive of its own. Splitting keeps Steam patches small: a change only touches the archives it lands in.
 
 The name picks the tier. When two paks have the same path, the higher tier wins:
 
@@ -130,13 +133,14 @@ Every folder in the game's `content/dlc/` is a DLC. `content/dlc/winter/` become
 ## pak-tool
 
 ```sh
-pak-tool <source-dir> <output-dir> --name <name> [--archive-size <MB>] [--previous <dir> [--repack]] [--encrypt <hex-key> | --generate-key]
+pak-tool <source-dir> <output-dir> --name <name> [--archive-size <MB>] [--compression <0-22>] [--previous <dir> [--repack]] [--encrypt <hex-key> | --generate-key]
 pak-tool --unpack <name>_master.pak <output-dir> [--decrypt <hex-key>]
+pak-tool --verify <name>_master.pak [--decrypt <hex-key>]
 pak-tool --strip-texture-sources <dir>
 pak-tool --find-references <dir> <text>...
 ```
 
-`kes_package` runs it for you. It's useful for inspecting a package or building extra paks (DLC, patches). Packing replaces the master and removes archives of that name left over from a bigger earlier build. `--previous` builds against `<dir>/<name>_master.pak` (the output folder may be that same folder), and `--repack` forces a full layout anyway. Unpacking checks each file's CRC.
+`kes_package` runs it for you. It's useful for inspecting a package or building extra paks (DLC, patches). Packing replaces the master and removes archives of that name left over from a bigger earlier build. `--previous` builds against `<dir>/<name>_master.pak` (the output folder may be that same folder), and `--repack` forces a full layout anyway. Unpacking checks each file's CRC. `--verify` checks every archive's CRC and every file's CRC after decompression, lists what's damaged and exits with 2 if anything is. The engine offers the same check as `VerifyPakFile`, e.g. for a "verify game files" option.
 
 ## Platforms
 

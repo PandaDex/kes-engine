@@ -15,6 +15,7 @@ set(KES_PACKAGE_FORMAT_MACOS   "zip"    CACHE STRING "Package format for macOS (
 set(KES_PACKAGE_CONTENT "pak" CACHE STRING "How packages carry content: pak (content/*.pak) or loose (plain files under content/)")
 set_property(CACHE KES_PACKAGE_CONTENT PROPERTY STRINGS pak loose)
 set(KES_PAK_ARCHIVE_SIZE "200" CACHE STRING "Largest pak data archive (<name>_NNN.pak) in MB; bigger files get an archive of their own")
+set(KES_PAK_COMPRESSION_LEVEL "9" CACHE STRING "zstd level for pak files, 1-22; 0 stores them uncompressed")
 set(KES_PAK_PREVIOUS_DIR "" CACHE PATH "Content folder of a shipped build; paks keep its layout so patches stay small. Empty: full layout")
 set(KES_PACKAGE_SYMBOLS "archive" CACHE STRING "Debug symbols: archive (separate zip, not shipped), package (next to the binaries), both, none")
 set_property(CACHE KES_PACKAGE_SYMBOLS PROPERTY STRINGS archive package both none)
@@ -26,6 +27,9 @@ if(NOT KES_PACKAGE_CONTENT MATCHES "^(pak|loose)$")
 endif()
 if(NOT KES_PAK_ARCHIVE_SIZE MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "KES_PAK_ARCHIVE_SIZE must be a whole number of MB above zero, not '${KES_PAK_ARCHIVE_SIZE}'")
+endif()
+if(NOT KES_PAK_COMPRESSION_LEVEL MATCHES "^([0-9]|1[0-9]|2[0-2])$")
+    message(FATAL_ERROR "KES_PAK_COMPRESSION_LEVEL must be 0 (off) to 22, not '${KES_PAK_COMPRESSION_LEVEL}'")
 endif()
 if(NOT KES_PACKAGE_SYMBOLS MATCHES "^(archive|package|both|none)$")
     message(FATAL_ERROR "KES_PACKAGE_SYMBOLS must be archive, package, both or none, not '${KES_PACKAGE_SYMBOLS}'")
@@ -307,6 +311,7 @@ function(kes_add_game target)
             "-DPAK_KEY=${KES_PAK_ENCRYPTION_KEY}"
             "-DPAK_ARCHIVE_SIZE=${KES_PAK_ARCHIVE_SIZE}"
             "-DPAK_PREVIOUS_DIR=${KES_PAK_PREVIOUS_DIR}"
+            "-DPAK_COMPRESSION_LEVEL=${KES_PAK_COMPRESSION_LEVEL}"
             "-DGAME_CONTENT_DIR=${ARG_CONTENT_DIR}"
             "-DGAME_SHADERS_DIR=${CMAKE_BINARY_DIR}/compiled_shaders/${target}"
             "-DENGINE_ASSETS_DIR=${_engine_assets}"

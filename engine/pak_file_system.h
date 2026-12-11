@@ -24,6 +24,8 @@ struct PakBuildOptions
     std::string encryptionKeyHex;
     uint64_t archiveSizeLimit = 200ull * 1024u * 1024u;
     uint64_t inlineSizeLimit = 4096u;
+    // zstd level, 0 stores files as they are.
+    int compressionLevel = 9;
     // An earlier build's <name>_master.pak. Unchanged files keep their archive
     // and offset and everything else is appended, so unchanged archives stay
     // byte-identical and patches stay small. Missing file: full layout.
@@ -43,6 +45,8 @@ struct PakBuildReport
     uint64_t appendedBytes = 0;
     uint64_t archiveBytes = 0;
     uint64_t unusedBytes = 0;
+    uint64_t sourceBytes = 0;
+    uint64_t storedBytes = 0;
 };
 
 bool GetPakTierFromName(std::string_view name, PakTier& outTier);
@@ -67,4 +71,6 @@ std::string GeneratePakEncryptionKeyHex();
 // archives of the same name. The output may be the previous build's folder.
 bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, const char* name, const PakBuildOptions& options,
     std::string* outError = nullptr, PakBuildReport* outReport = nullptr);
+// Checks every archive's CRC and every file's CRC after decompression.
+bool VerifyPakFile(const char* masterPath, std::vector<std::string>& outProblems, std::string* outError, const char* encryptionKeyHex = nullptr);
 bool ExtractPakFile(const char* masterPath, const char* outputDirectory, std::string* outError, const char* encryptionKeyHex = nullptr);

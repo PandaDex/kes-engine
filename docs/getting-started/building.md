@@ -21,7 +21,7 @@ Crash reporting on Linux also needs the libcurl and zlib development packages (`
 
 ## Get the source
 
-Most third-party code is in git submodules (Tracy, RmlUi, FreeType, sentry-native, Box3D, meshoptimizer, VulkanMemoryAllocator, MaskedOcclusionCulling, the KES Editor and the Build Launcher):
+Most third-party code is in git submodules (Tracy, RmlUi, FreeType, sentry-native, Box3D, meshoptimizer, zstd, VulkanMemoryAllocator, MaskedOcclusionCulling, the KES Editor and the Build Launcher):
 
 ```sh
 git clone --recursive https://github.com/PandaDex/kes-engine.git
