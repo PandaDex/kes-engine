@@ -22,6 +22,7 @@
 #include "ent_player.h"
 #include "ent_player_start.h"
 #include "ent_fog_volume.h"
+#include "ent_water_volume.h"
 #include "ent_post_process_volume.h"
 #include "ent_skybox.h"
 #include "ent_trigger.h"
@@ -143,6 +144,8 @@ void World::Update(float dt)
         scene.GetFog() = {};
         scene.ClearSubmittedPostProcessLayers();
         scene.ClearSubmittedPointLights();
+        scene.ClearSubmittedWaterSurfaces();
+        scene.UpdateWaterRipples(dt);
         entities.Update(dt);
         mapScript.Update(dt);
         entities.DestroyPending();
@@ -502,6 +505,7 @@ void World::RegisterBuiltInEntityClasses()
     RegisterBuiltInEntityClass<SkyboxEntity>(entityFactories, "SkyboxEntity");
     RegisterBuiltInEntityClass<CameraEntity>(entityFactories, "CameraEntity");
     RegisterBuiltInEntityClass<FogVolumeEntity>(entityFactories, "FogVolumeEntity");
+    RegisterBuiltInEntityClass<WaterVolumeEntity>(entityFactories, "WaterVolumeEntity");
     RegisterBuiltInEntityClass<PostProcessVolumeEntity>(entityFactories, "PostProcessVolumeEntity");
     RegisterBuiltInEntityClass<AudioSourceEntity>(entityFactories, "AudioSourceEntity");
     RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "SkinnedModelEntity");

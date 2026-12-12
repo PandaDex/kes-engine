@@ -1,0 +1,12 @@
+Material {
+    BaseColor = "1,1,1,1"
+    BaseTexture = "engine/textures/water_droplet.bmp"
+    Emissive = "0,0,0"
+    Metallic = 0
+    Roughness = 0.5
+    AlphaCutoff = 0
+    Lit = false
+    Transparent = true
+    DoubleSided = true
+    CastShadows = false
+}

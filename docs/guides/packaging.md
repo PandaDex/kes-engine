@@ -11,13 +11,13 @@ The Build Launcher (`tools/bin/kesBuildLauncher`) and its command-line twin `kes
 
 The stock profiles:
 
-| Profile | Makes |
-| --- | --- |
-| Development | Debug build with loose content next to the exe; starts it |
-| Shipping | Release package with paks and the crash reporter, no debug tools |
-| Debug Pak | Debug package with paks, no crash reporter, symbols and debug runtime in the folder |
-| Release Loose | Release package with loose content |
-| Profiling | RelWithDebInfo package with Tracy |
+| Profile       | Makes                                                                               |
+| ------------- | ----------------------------------------------------------------------------------- |
+| Development   | Debug build with loose content next to the exe; starts it                           |
+| Shipping      | Release package with paks and the crash reporter, no debug tools                    |
+| Debug Pak     | Debug package with paks, no crash reporter, symbols and debug runtime in the folder |
+| Release Loose | Release package with loose content                                                  |
+| Profiling     | RelWithDebInfo package with Tracy                                                   |
 
 Each profile builds into its own folder (`out/build/profile-<name>`), because most options are configure-time. Switching profiles never reconfigures another profile's build. The **Commands** tab shows the exact `cmake` commands a profile runs, and the editor warns about combinations that can't work. Select several profiles and **Build Selected** runs them in order.
 
@@ -39,11 +39,11 @@ cmake --build out/build/package-windows --config Release --target kes_package
 
 Output goes to `out/package/` (`KES_PACKAGE_DIR`):
 
-| Platform | Staged folder | Package |
-| --- | --- | --- |
-| Windows | `<name>-windows/` | `<name>-windows-<version>.zip` |
-| GDK | `<name>-gdk/` | `<name>-gdk-msixvc/*.msixvc` (made with makepkg, with the submission validator log) |
-| Linux | `<name>-linux/` | `<name>-linux-<version>.tar.gz` |
+| Platform | Staged folder     | Package                                                                             |
+| -------- | ----------------- | ----------------------------------------------------------------------------------- |
+| Windows  | `<name>-windows/` | `<name>-windows-<version>.zip`                                                      |
+| GDK      | `<name>-gdk/`     | `<name>-gdk-msixvc/*.msixvc` (made with makepkg, with the submission validator log) |
+| Linux    | `<name>-linux/`   | `<name>-linux-<version>.tar.gz`                                                     |
 
 The staged folder holds:
 
@@ -56,18 +56,18 @@ The staged folder holds:
 
 ### Package options
 
-| Variable | Values | Default |
-| --- | --- | --- |
-| `KES_PACKAGE_CONTENT` | `pak`, or `loose` (plain files under `content/`) | `pak` |
-| `KES_PACKAGE_FORMAT_<PLATFORM>` | `zip`, `tar.gz`, `msixvc` (GDK only), `folder` | `zip` / `msixvc` / `tar.gz` |
-| `KES_PACKAGE_SYMBOLS` | `archive` (separate zip, not shipped), `package` (next to the binaries), `both`, `none` | `archive` |
-| `KES_PACKAGE_SUFFIX` | appended to the package name so variants don't overwrite each other | empty |
-| `KES_PACKAGE_STRIP_SOURCES` | leave shader and map sources out | `ON` |
-| `KES_PAK_ARCHIVE_SIZE` | largest pak data archive, in MB | `200` |
-| `KES_PAK_COMPRESSION_LEVEL` | zstd level for pak files, 1-22; `0` stores them uncompressed | `9` |
-| `KES_PAK_PREVIOUS_DIR` | content folder of a shipped build to keep the pak layout of, see [Small patches](#small-patches) | empty |
-| `KES_PACKAGE_VC_RUNTIME` | copy the MSVC runtime DLLs in. Debug builds get the debug runtime, which Microsoft doesn't allow redistributing. | `OFF` |
-| `KES_EMBED_CONFIG` | compile `config/` into the executable | `OFF`, `ON` in packaging presets |
+| Variable                        | Values                                                                                                           | Default                          |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `KES_PACKAGE_CONTENT`           | `pak`, or `loose` (plain files under `content/`)                                                                 | `pak`                            |
+| `KES_PACKAGE_FORMAT_<PLATFORM>` | `zip`, `tar.gz`, `msixvc` (GDK only), `folder`                                                                   | `zip` / `msixvc` / `tar.gz`      |
+| `KES_PACKAGE_SYMBOLS`           | `archive` (separate zip, not shipped), `package` (next to the binaries), `both`, `none`                          | `archive`                        |
+| `KES_PACKAGE_SUFFIX`            | appended to the package name so variants don't overwrite each other                                              | empty                            |
+| `KES_PACKAGE_STRIP_SOURCES`     | leave shader and map sources out                                                                                 | `ON`                             |
+| `KES_PAK_ARCHIVE_SIZE`          | largest pak data archive, in MB                                                                                  | `256`                            |
+| `KES_PAK_COMPRESSION_LEVEL`     | zstd level for pak files, 1-22; `0` stores them uncompressed                                                     | `9`                              |
+| `KES_PAK_PREVIOUS_DIR`          | content folder of a shipped build to keep the pak layout of, see [Small patches](#small-patches)                 | empty                            |
+| `KES_PACKAGE_VC_RUNTIME`        | copy the MSVC runtime DLLs in. Debug builds get the debug runtime, which Microsoft doesn't allow redistributing. | `OFF`                            |
+| `KES_EMBED_CONFIG`              | compile `config/` into the executable                                                                            | `OFF`, `ON` in packaging presets |
 
 A package carries every other option its build folder was configured with: `KES_CRASH_REPORTER`, `KES_DEBUG_TOOLS`, `KES_PROFILING`, the renderer list. See [CMake options](../reference/cmake-options.md).
 
@@ -91,12 +91,12 @@ A pak is `<name>_master.pak` (header, index and files up to 4 KB once compressed
 
 The name picks the tier. When two paks have the same path, the higher tier wins:
 
-| Tier | Names |
-| --- | --- |
-| patch (highest) | `patch_*` |
-| dlc | `dlc_*` |
-| base | `base`, `base_*` |
-| engine (lowest) | `engine` |
+| Tier            | Names            |
+| --------------- | ---------------- |
+| patch (highest) | `patch_*`        |
+| dlc             | `dlc_*`          |
+| base            | `base`, `base_*` |
+| engine (lowest) | `engine`         |
 
 Names use lower case letters, digits, `_` and `-`. Within a tier the name that sorts last wins, so number patches (`patch_01`, `patch_02`). Game paks can override engine files.
 
@@ -146,11 +146,11 @@ pak-tool --find-references <dir> <text>...
 
 `KES_PLATFORM` picks the target at configure time:
 
-| `KES_PLATFORM` | Builds | Defines |
-| --- | --- | --- |
-| `Windows` (default on Windows) | Win32 desktop | `PLATFORM_WINDOWS` |
-| `GDK` | Microsoft GDK for PC | `PLATFORM_WINDOWS`, `PLATFORM_GDK`, `_GAMING_DESKTOP` |
-| `Linux` (default on Linux) | Linux desktop | `PLATFORM_LINUX` |
+| `KES_PLATFORM`                 | Builds               | Defines                                               |
+| ------------------------------ | -------------------- | ----------------------------------------------------- |
+| `Windows` (default on Windows) | Win32 desktop        | `PLATFORM_WINDOWS`                                    |
+| `GDK`                          | Microsoft GDK for PC | `PLATFORM_WINDOWS`, `PLATFORM_GDK`, `_GAMING_DESKTOP` |
+| `Linux` (default on Linux)     | Linux desktop        | `PLATFORM_LINUX`                                      |
 
 The defines are public on the engine target, so game code can use them.
 
@@ -164,10 +164,10 @@ The defines are public on the engine target, so game code can use them.
 
 ## Renderer backends
 
-| Backend | Platforms |
-| --- | --- |
+| Backend  | Platforms           |
+| -------- | ------------------- |
 | `vulkan` | Windows, GDK, Linux |
-| `d3d11` | Windows, GDK |
+| `d3d11`  | Windows, GDK        |
 
 The backends compiled in are set per platform, in priority order:
 

@@ -53,6 +53,15 @@ struct RigidShape
     float halfHeight = 0.5f;
 };
 
+enum class RotationLock
+{
+    Free,
+    Fixed,
+    SpinX,
+    SpinY,
+    SpinZ
+};
+
 struct RigidBodyDesc
 {
     ColliderMotion motion = ColliderMotion::Dynamic;
@@ -62,6 +71,59 @@ struct RigidBodyDesc
     float friction = 0.6f;
     float restitution = 0.0f;
     float rollingResistance = 0.1f; // spheres: without it they roll forever on a flat floor
+    float linearDamping = 0.0f;
+    float angularDamping = 0.0f;
+    float gravityScale = 1.0f;
+    bool bullet = false;
+    bool lockX = false;
+    bool lockY = false;
+    bool lockZ = false;
+    RotationLock rotationLock = RotationLock::Free;
+    float buoyancy = 1.0f;
+    float waterDrag = 1.0f;
+};
+
+using WaterHandle = uint32_t;
+
+struct WaterVolumeDesc
+{
+    Vector3 boundsMin = {};
+    Vector3 boundsMax = {};
+    float density = 1000.0f;
+    float linearDrag = 2.0f;
+    float angularDrag = 1.0f;
+    Vector3 flow = {};
+    float waveHeight = 0.0f;
+    float waveLength = 8.0f;
+    float waveSpeed = 1.0f;
+    Vector3 waveDirection = { 1.0f, 0.0f, 0.0f };
+};
+
+enum class WaterEventType
+{
+    Enter,
+    Exit,
+    Wake
+};
+
+struct WaterEvent
+{
+    WaterEventType type = WaterEventType::Enter;
+    ColliderHandle body = 0;
+    Vector3 position = {};
+    Vector3 velocity = {};
+    float size = 0.0f;
+    float submerged = 0.0f;
+};
+
+struct WaterSample
+{
+    bool inside = false;
+    WaterHandle water = 0;
+    float surfaceHeight = 0.0f;
+    float depth = 0.0f;
+    Vector3 flow = {};
+    float density = 0.0f;
 };
 
 struct CollisionHit
@@ -138,6 +200,7 @@ public:
     // Pose of a dynamic body between the last two steps, `alpha` 0 = previous, 1 = latest.
     bool GetBodyPose(ColliderHandle handle, float alpha, Vector3& outPosition, Vector3& outRotation) const;
     void ApplyImpulse(ColliderHandle handle, const Vector3& impulse);
+    void ApplyForce(ColliderHandle handle, const Vector3& force);
     void SetLinearVelocity(ColliderHandle handle, const Vector3& velocity);
     Vector3 GetLinearVelocity(ColliderHandle handle) const;
 
@@ -155,6 +218,20 @@ public:
     // of what it overlaps. Returns the new position. Dynamic bodies are soft:
     // they don't stop the capsule, its kinematic body pushes them instead.
     Vector3 MoveCapsule(const Vector3& position, const Vector3& delta, float radius, float halfHeight, ColliderHandle ignore = 0) const;
+
+    WaterHandle AddWaterVolume(const WaterVolumeDesc& desc);
+    void SetWaterVolume(WaterHandle handle, const WaterVolumeDesc& desc);
+    void SetWaterVolumeActive(WaterHandle handle, bool active);
+    bool RemoveWaterVolume(WaterHandle handle);
+    size_t DrainWaterEvents(WaterHandle handle, std::vector<WaterEvent>& outEvents);
+    WaterSample SampleWater(const Vector3& point) const;
+    float GetSubmergedFraction(ColliderHandle handle) const;
+    void SetWaterResponse(ColliderHandle handle, float buoyancy, float waterDrag);
+
+    // Takes effect at the next Clear.
+    static void SetDefaultWorkerCount(int count);
+    int GetWorkerCount() const;
+    double GetSimulationTime() const;
 
     void Clear();
 

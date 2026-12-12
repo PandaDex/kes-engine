@@ -48,6 +48,13 @@ cbuffer SceneCB : register(b0)
     float4 uTaaParams;             // xy = this frame's jitter in uv, z = 1 TAA on, w = 1 history valid
     float4 uMotionBlurParams;      // x = intensity (shutter fraction), y = max length (uv), z = 1 on
     float4 uDecalParams;           // x = decal count, y = deepest decal atlas mip, z = atlas size in texels
+    float4 uWaterParams;
+    float4 uWaterRipples[64];
+    float4 uWaterRippleShapes[64];
+    float4 uWaterSurfaceBounds[4];
+    float4 uWaterSurfaceWaves[4];
+    float4 uWaterSurfaceParams[4];
+    float4 uWaterSurfaceLook[4];
 };
 
 bool KesScreenReflectionsEnabled()

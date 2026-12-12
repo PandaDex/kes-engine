@@ -2,6 +2,7 @@ add_executable(kes_tests
     "test_main.cpp"
     "test_audio.cpp"
     "test_collision.cpp"
+    "test_water.cpp"
     "test_command_line.cpp"
     "test_entity_manager.cpp"
     "test_file_formats.cpp"

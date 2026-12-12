@@ -187,6 +187,8 @@ namespace kes::d3d11
         ID3D11ShaderResourceView* ssrSRV = nullptr;
         ID3D11Texture2D* historyColor = nullptr; // copy of the scene color
         ID3D11ShaderResourceView* historySRV = nullptr;
+        ID3D11Texture2D* refractionColor = nullptr;
+        ID3D11ShaderResourceView* refractionSRV = nullptr;
         // Scene color passes (taa / dof / motion_blur.slang): each reads a copy of
         // the scene color (historyColor) and writes the scene color. TAA also
         // reads and then refreshes taaHistory.

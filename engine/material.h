@@ -18,6 +18,7 @@ enum MaterialFlags : uint32_t
     MaterialFlag_HasOcclusionTexture = 1 << 6,
     MaterialFlag_HasEmissiveTexture = 1 << 7,
     MaterialFlag_CastShadows = 1 << 8,
+    MaterialFlag_Refraction = 1 << 9,
 };
 
 // Metallic/roughness PBR material (glTF conventions). Textures:

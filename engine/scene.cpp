@@ -112,6 +112,34 @@ const Decal* Scene::FindDecal(uint32_t id) const
     return const_cast<Scene*>(this)->FindDecal(id);
 }
 
+void Scene::AddWaterRipple(const WaterRipple& ripple)
+{
+    if (ripple.lifetime <= 0.0f || ripple.amplitude == 0.0f)
+        return;
+    if (waterRipples.size() >= kMaxWaterRipples)
+    {
+        auto oldest = std::max_element(waterRipples.begin(), waterRipples.end(), [](const WaterRipple& a, const WaterRipple& b)
+            { return a.age / a.lifetime < b.age / b.lifetime; });
+        *oldest = ripple;
+        return;
+    }
+    waterRipples.push_back(ripple);
+}
+
+void Scene::UpdateWaterRipples(float dt)
+{
+    for (WaterRipple& ripple : waterRipples)
+        ripple.age += dt;
+    waterRipples.erase(std::remove_if(waterRipples.begin(), waterRipples.end(), [](const WaterRipple& r)
+        { return r.age >= r.lifetime; }), waterRipples.end());
+}
+
+void Scene::SubmitWaterSurface(const WaterSurfaceWaves& surface)
+{
+    if (waterSurfaces.size() < kMaxWaterSurfaces)
+        waterSurfaces.push_back(surface);
+}
+
 void Scene::Clear()
 {
     objects.clear();
@@ -123,6 +151,8 @@ void Scene::Clear()
     submittedPostProcessLayers.clear();
     particles.Clear();
     submittedPointLights.clear();
+    waterRipples.clear();
+    waterSurfaces.clear();
     ++exposureResetSerial;
     nextObjectId = 1;
     nextLightId = 1;

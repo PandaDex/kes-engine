@@ -136,6 +136,8 @@ float KesLightAttenuation(GPULight light, float3 worldPos, out float3 l)
 [[vk::binding(7, 2)]] Texture2D<float4> uDecalBaseAtlas : register(t13);
 [[vk::binding(8, 2)]] Texture2D<float4> uDecalNormalAtlas : register(t14);
 [[vk::binding(9, 2)]] Texture2D<float4> uDecalMaskAtlas : register(t15);
+[[vk::binding(10, 2)]] Texture2D<float4> uRefractionColor : register(t16);
+[[vk::binding(11, 2)]] Texture2D<float> uRefractionDepth : register(t17);
 
 // Screen-space reflection of the opaque surface at this pixel: rgb radiance, a = weight.
 float4 KesScreenReflection(float3 worldPos)

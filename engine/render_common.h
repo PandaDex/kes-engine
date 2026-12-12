@@ -149,6 +149,13 @@ namespace render
         float taaParams[4]; // xy = jitter in uv, z = 1 TAA on, w = 1 history valid
         float motionBlurParams[4]; // x = intensity, y = max length in uv, z = 1 on
         float decalParams[4]; // x = decal count, y = deepest atlas mip, z = atlas size in texels
+        float waterParams[4]; // x = ripple count, y = surface count, z/w = refraction colour/depth valid
+        float waterRipples[64][4]; // x, z, age, amplitude
+        float waterRippleShapes[64][4]; // wavelength, speed, lifetime, surface height
+        float waterSurfaceBounds[4][4]; // min x, min z, max x, max z
+        float waterSurfaceWaves[4][4]; // direction x, direction z, height, length
+        float waterSurfaceParams[4][4]; // speed, wave time, surface height
+        float waterSurfaceLook[4][4]; // refraction, clarity (m), caustics, shore foam
     };
 
     struct MaterialCBData
@@ -274,7 +281,8 @@ namespace render
     static_assert(offsetof(SceneCBData, invViewProj) == 11136, "SceneCB layout");
     static_assert(offsetof(SceneCBData, prevViewProj) == 11264, "SceneCB layout");
     static_assert(offsetof(SceneCBData, decalParams) == 11392, "SceneCB layout");
-    static_assert(sizeof(SceneCBData) == 11408, "SceneCB layout");
+    static_assert(offsetof(SceneCBData, waterRipples) == 11424, "SceneCB layout");
+    static_assert(sizeof(SceneCBData) == 13728, "SceneCB layout");
     static_assert(sizeof(SceneCBData) <= 16384, "SceneCB must fit Vulkan's minimum maxUniformBufferRange");
     static_assert(sizeof(GPULight) == 64, "GPULight layout");
     static_assert(sizeof(GPUDecal) == 160, "GPUDecal layout");
@@ -414,6 +422,18 @@ namespace render
         ShadowAtlasCache shadowCache; // kept across frames
         DecalAtlas decalAtlas; // kept across frames
     };
+    void FillWaterConstants(SceneCBData& cb, const Scene& scene);
+    void SetRefractionAvailability(SceneCBData& cb, bool color, bool depth);
+    template <typename DrawItems>
+    bool AnyRefractiveDraw(const DrawItems& items)
+    {
+        for (const auto& item : items)
+        {
+            if (item.material && (item.material->flags & MaterialFlag_Refraction) != 0)
+                return true;
+        }
+        return false;
+    }
     void BuildFrameSetup(FrameSetup& out, const SceneState& state, const Camera& camera, const Scene& scene,
         float aspect, const GraphicsOptions& options);
     // After the draw lists: compares the casters with the previous frame and

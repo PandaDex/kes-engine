@@ -995,27 +995,32 @@ namespace kes::vk
 
     // HDR color (+ depth); with MSAA the color resolves into a single-sample
     // attachment that the tonemap samples.
-    static bool CreateSceneRenderPass(Renderer& r)
+    enum class ScenePassKind { Whole, Opaque, Resume };
+
+    static bool CreateSceneRenderPass(Renderer& r, ScenePassKind kind, VkRenderPass& out)
     {
         const bool msaa = r.msaaSamples != VK_SAMPLE_COUNT_1_BIT;
+        const bool storeAll = kind == ScenePassKind::Opaque;
+        const bool resume = kind == ScenePassKind::Resume;
         VkAttachmentDescription attachments[3] = {};
 
         attachments[0].format = kSceneColorFormat;
         attachments[0].samples = r.msaaSamples;
-        attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[0].storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[0].loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachments[0].storeOp = msaa && !storeAll ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
         attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachments[0].initialLayout = !resume ? VK_IMAGE_LAYOUT_UNDEFINED
+            : msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         attachments[0].finalLayout = msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         attachments[1].format = r.depthFormat;
         attachments[1].samples = r.msaaSamples;
-        attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachments[1].loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachments[1].storeOp = storeAll ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[1].stencilLoadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachments[1].stencilStoreOp = storeAll ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[1].initialLayout = resume ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
         attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
         attachments[2].format = kSceneColorFormat;
@@ -1065,8 +1070,30 @@ namespace kes::vk
         passInfo.dependencyCount = 2;
         passInfo.pDependencies = dependencies;
 
-        VK_CHECK_RET(vkCreateRenderPass(r.device, &passInfo, nullptr, &r.sceneRenderPass), "vkCreateRenderPass (scene)", false);
+        // Must match in all three scene passes or Vulkan treats them as incompatible.
+        dependencies[0].srcStageMask |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        dependencies[0].srcAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        dependencies[0].dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+        VK_CHECK_RET(vkCreateRenderPass(r.device, &passInfo, nullptr, &out), "vkCreateRenderPass (scene)", false);
         return true;
+    }
+
+    static bool CreateSceneRenderPasses(Renderer& r)
+    {
+        return CreateSceneRenderPass(r, ScenePassKind::Whole, r.sceneRenderPass) &&
+            CreateSceneRenderPass(r, ScenePassKind::Opaque, r.sceneOpaqueRenderPass) &&
+            CreateSceneRenderPass(r, ScenePassKind::Resume, r.sceneResumeRenderPass);
+    }
+
+    static void DestroySceneRenderPasses(Renderer& r)
+    {
+        for (VkRenderPass* pass : { &r.sceneRenderPass, &r.sceneOpaqueRenderPass, &r.sceneResumeRenderPass })
+        {
+            if (*pass)
+                vkDestroyRenderPass(r.device, *pass, nullptr);
+            *pass = VK_NULL_HANDLE;
+        }
     }
 
     // Depth only. Shadow images live in DEPTH_STENCIL_READ_ONLY_OPTIMAL between
@@ -1305,7 +1332,7 @@ namespace kes::vk
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &materialLayoutInfo, nullptr, &r.materialSetLayout), "vkCreateDescriptorSetLayout (material)", false);
 
         // set 2: environment cube, cascade + local shadow arrays, linear + compare samplers.
-        VkDescriptorSetLayoutBinding globalBindings[10] = {};
+        VkDescriptorSetLayoutBinding globalBindings[12] = {};
         for (uint32_t i = 0; i < 3; ++i)
         {
             globalBindings[i].binding = i;
@@ -1332,8 +1359,12 @@ namespace kes::vk
             globalBindings[i] = globalBindings[0];
             globalBindings[i].binding = i; // decal atlases
         }
+        globalBindings[10] = globalBindings[0];
+        globalBindings[10].binding = 10;
+        globalBindings[11] = globalBindings[0];
+        globalBindings[11].binding = 11;
         VkDescriptorSetLayoutCreateInfo globalLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-        globalLayoutInfo.bindingCount = 10;
+        globalLayoutInfo.bindingCount = 12;
         globalLayoutInfo.pBindings = globalBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &globalLayoutInfo, nullptr, &r.globalSetLayout), "vkCreateDescriptorSetLayout (global)", false);
 
@@ -1495,7 +1526,7 @@ namespace kes::vk
         poolSizes[0] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8 };
         poolSizes[1] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8 };
         poolSizes[2] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384 };
-        poolSizes[3] = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 80 };
+        poolSizes[3] = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 96 };
         poolSizes[4] = { VK_DESCRIPTOR_TYPE_SAMPLER, 16 };
         poolSizes[5] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8 }; // CMAA2
         poolSizes[6] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32 + 3 * kMaxFramesInFlight }; // CMAA2, eye adaptation, tonemap, clusters, decals
@@ -1616,11 +1647,27 @@ namespace kes::vk
         VkDescriptorImageInfo decalImages[render::DecalAtlas_Count] = {};
         for (int i = 0; i < render::DecalAtlas_Count; ++i)
             decalImages[i] = { VK_NULL_HANDLE, r.decalAtlas[i].view ? r.decalAtlas[i].view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet writes[16] = {};
+        // Prepass depth only in the set used on frames that ran the prepass.
+        const VkDescriptorImageInfo refractionImages[3] = {
+            { VK_NULL_HANDLE, r.refractionColor.view ? r.refractionColor.view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { VK_NULL_HANDLE, r.prepassDepth.view ? r.prepassDepth.view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { VK_NULL_HANDLE, r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        };
+        VkWriteDescriptorSet writes[20] = {};
         uint32_t count = 0;
         for (VkDescriptorSet set : { r.globalDescriptorSet, r.globalNoSslDescriptorSet })
         {
             const bool withSsl = set == r.globalDescriptorSet;
+            for (uint32_t i = 0; i < 2; ++i)
+            {
+                VkWriteDescriptorSet& write = writes[count++];
+                write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+                write.dstSet = set;
+                write.dstBinding = 10 + i;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                write.pImageInfo = i == 0 ? &refractionImages[0] : withSsl ? &refractionImages[1] : &refractionImages[2];
+            }
             for (uint32_t i = 0; i < 5; ++i)
             {
                 VkWriteDescriptorSet& write = writes[count++];
@@ -2150,6 +2197,7 @@ namespace kes::vk
         DestroyScreenSpaceTargets(r);
         DestroyPostAATargets(r);
         DestroyBloomTargets(r);
+        DestroyGPUTexture(r, r.refractionColor);
         FreeDescriptorSet(r, r.tonemapDescriptorSet);
         FreeDescriptorSet(r, r.tonemapNoBloomDescriptorSet);
         FreeDescriptorSet(r, r.sceneColorDescriptorSet);
@@ -2196,7 +2244,7 @@ namespace kes::vk
         {
             ImageDesc ms = color;
             ms.samples = r.msaaSamples;
-            ms.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            ms.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
             if (!CreateImage(r, ms, r.sceneColorMSImage, r.sceneColorMSMemory))
                 return false;
             r.sceneColorMSView = CreateImageView(r, r.sceneColorMSImage, kSceneColorFormat, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -2231,6 +2279,11 @@ namespace kes::vk
         r.exposureDescriptorSet = AllocateExposureDescriptorSet(r);
         if (!r.sceneColorDescriptorSet || !r.tonemapDescriptorSet || !r.tonemapNoBloomDescriptorSet || !r.exposureDescriptorSet)
             return false;
+        if (!CreateColorImage(r, color.width, color.height, kSceneColorFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                r.refractionColor))
+            return false;
+        r.refractionInitialized = false;
+        r.globalSetDirty = true;
         CreatePostAATargets(r);
         CreateBloomTargets(r);
         CreateScreenSpaceTargets(r);
@@ -4350,7 +4403,7 @@ namespace kes::vk
         if (ok)
             r.msaaSamples = ChooseMsaaSamples(r, r.options.msaaSamples);
         ok = ok && CreateSamplers(r) && CreateDescriptorSetLayouts(r) && CreatePipelineLayouts(r) && CreateDescriptorPool(r) &&
-            CreateUboDescriptorSets(r) && CreateCommandObjects(r) && CreateSceneRenderPass(r) && CreateShadowRenderPass(r) &&
+            CreateUboDescriptorSets(r) && CreateCommandObjects(r) && CreateSceneRenderPasses(r) && CreateShadowRenderPass(r) &&
             CreateExposureBuffers(r) && CreateRenderTargets(r) && CreateMeshPrograms(r) && CreateSkyPipeline(r) && CreateTonemapPipeline(r) &&
             CreateUiPipeline(r) && CreateConstantBuffers(r) && CreateWhiteTexture(r) &&
             CreateShadowArray(r, r.dummyShadows, 1, 1, false);
@@ -4471,10 +4524,9 @@ namespace kes::vk
                 vkDestroyPipeline(r.device, r.skyPipeline, nullptr);
                 r.skyPipeline = VK_NULL_HANDLE;
             }
-            vkDestroyRenderPass(r.device, r.sceneRenderPass, nullptr);
-            r.sceneRenderPass = VK_NULL_HANDLE;
+            DestroySceneRenderPasses(r);
             r.msaaSamples = samples;
-            if (!CreateSceneRenderPass(r) || !CreateSceneTargets(r) || !CreateSkyPipeline(r))
+            if (!CreateSceneRenderPasses(r) || !CreateSceneTargets(r) || !CreateSkyPipeline(r))
                 EngineLog("Recreating the scene pass for the new MSAA setting failed.");
         }
         else
@@ -5336,6 +5388,15 @@ namespace kes::vk
         if (!ReserveDynamicConstants(r))
             return;
 
+        const bool refraction = r.refractionColor.view && render::AnyRefractiveDraw(transparentItems);
+        if (refraction && r.prepassFramebuffer && !r.globalSetDirty)
+            r.prepassThisFrame = true;
+        render::SetRefractionAvailability(r.frame.scene, refraction, refraction && r.prepassThisFrame && r.prepassDepth.view);
+        std::memcpy(static_cast<uint8_t*>(r.frames[r.frameIndex].sceneCBMapped) + offsetof(render::SceneCBData, waterParams),
+            r.frame.scene.waterParams, sizeof(r.frame.scene.waterParams));
+
+        if (r.refractionColor.view)
+            EnsureShaderReadable(r, r.refractionColor, r.refractionInitialized);
         RenderShadowMaps(r, assets);
         if (r.prepassThisFrame)
             RenderScreenSpaceLighting(r, assets);
@@ -5348,7 +5409,7 @@ namespace kes::vk
         clearValues[1].depthStencil = { 1.0f, 0 };
 
         VkRenderPassBeginInfo passBegin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-        passBegin.renderPass = r.sceneRenderPass;
+        passBegin.renderPass = refraction ? r.sceneOpaqueRenderPass : r.sceneRenderPass;
         passBegin.framebuffer = r.sceneFramebuffer;
         passBegin.renderArea.extent = { static_cast<uint32_t>(r.renderWidth), static_cast<uint32_t>(r.renderHeight) };
         passBegin.clearValueCount = r.msaaSamples != VK_SAMPLE_COUNT_1_BIT ? 3u : 2u;
@@ -5370,6 +5431,19 @@ namespace kes::vk
             KES_VK_GPU_ZONE(r, "Opaque");
             for (const DrawItem& item : opaqueItems)
                 DrawSceneObject(r, state, item, r.frame.viewProj, r.frame.frustum, assets, MeshPass::Scene, scene.wireframe, false);
+        }
+        if (refraction)
+        {
+            vkCmdEndRenderPass(r.commandBuffer);
+            CopySceneColor(r, r.refractionColor, r.refractionInitialized);
+            passBegin.renderPass = r.sceneResumeRenderPass;
+            passBegin.clearValueCount = 0;
+            passBegin.pClearValues = nullptr;
+            vkCmdBeginRenderPass(r.commandBuffer, &passBegin, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(r.commandBuffer, 0, 1, &viewport);
+            vkCmdSetScissor(r.commandBuffer, 0, 1, &scissor);
+            vkCmdBindDescriptorSets(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r.meshPipelineLayout, 2, 1, &globalSet, 0, nullptr);
+            state = DrawState();
         }
         {
             KES_ZONE(RENDER, "Draw transparent");
@@ -6004,7 +6078,7 @@ namespace kes::vk
         DestroyScreenSpacePipelines(r);
         DestroyBuffer(r, r.histogramBuffer, r.histogramMemory);
         DestroyBuffer(r, r.exposureStateBuffer, r.exposureStateMemory);
-        for (VkRenderPass* pass : { &r.sceneRenderPass, &r.shadowRenderPass, &r.shadowAtlasRenderPass, &r.backbufferRenderPass })
+        for (VkRenderPass* pass : { &r.sceneRenderPass, &r.sceneOpaqueRenderPass, &r.sceneResumeRenderPass, &r.shadowRenderPass, &r.shadowAtlasRenderPass, &r.backbufferRenderPass })
         {
             if (*pass)
             {

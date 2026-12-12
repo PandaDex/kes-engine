@@ -236,6 +236,8 @@ namespace kes::vk
 
         // Render passes
         VkRenderPass sceneRenderPass = VK_NULL_HANDLE; // HDR color (+ resolve) + depth, msaaSamples
+        VkRenderPass sceneOpaqueRenderPass = VK_NULL_HANDLE;
+        VkRenderPass sceneResumeRenderPass = VK_NULL_HANDLE;
         VkRenderPass shadowRenderPass = VK_NULL_HANDLE; // depth only
         VkRenderPass shadowAtlasRenderPass = VK_NULL_HANDLE; // same, loads (cached local shadow tiles)
         VkRenderPass backbufferRenderPass = VK_NULL_HANDLE;
@@ -410,6 +412,8 @@ namespace kes::vk
         bool taaHistoryValid = false;
         uint32_t taaFrameIndex = 0;
         bool historyInitialized = false; // left UNDEFINED until the first transition
+        GPUTexture refractionColor;
+        bool refractionInitialized = false;
         bool historyValid = false; // holds a scene color
         float prevViewProj[16] = {};
         bool havePrevViewProj = false;

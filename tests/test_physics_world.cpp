@@ -5,6 +5,7 @@
 #include "ent_brush.h"
 #include "ent_player.h"
 #include "ent_skinned_model.h"
+#include "ent_water_volume.h"
 #include "file_paths.h"
 #include "input.h"
 #include "animation_clip.h"
@@ -23,6 +24,12 @@ namespace
     {
         const std::string roots = KES_TEST_CONTENT_DIRS;
         return roots.substr(0, roots.find('|'));
+    }
+
+    std::string EngineAssetDirectory()
+    {
+        const std::string roots = KES_TEST_CONTENT_DIRS;
+        return roots.substr(roots.find('|') + 1);
     }
 
     struct LoadedWorld
@@ -519,6 +526,70 @@ TEST_CASE("world: a dynamic brush falls and its scene object follows")
     brush->Destroy();
     loaded.Run(1);
     CHECK(loaded.world.GetScene().GetObjects().size() == objectsBefore);
+}
+
+TEST_CASE("world: a water volume floats a dynamic model at its surface")
+{
+    LoadedWorld loaded;
+    Vector3 start;
+    const float surface = loaded.FindDropPoint(start);
+    REQUIRE(surface > -1e8f);
+
+    auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
+    water->ApplyProperty("Size", "6 2 6");
+    water->ApplyProperty("SplashEffect", EngineAssetDirectory() + "/engine/particles/water_splash.kfx");
+    water->Teleport(start);
+    auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
+    ball->ApplyProperty("Model", "meshes/ball.mdl");
+    ball->ApplyProperty("Collider", "Sphere");
+    ball->ApplyProperty("Dynamic", "true");
+    ball->ApplyProperty("Density", "500");
+    ball->ApplyProperty("Scale", "0.25 0.25 0.25");
+    ball->Teleport({ start.x, start.y + 2.0f, start.z });
+
+    bool rippled = false, spawned = false;
+    for (int step = 0; step < 60; ++step)
+    {
+        loaded.Run(1);
+        rippled = rippled || !loaded.world.GetScene().GetWaterRipples().empty();
+        spawned = spawned || loaded.world.GetParticles().GetSystemCount() > 0;
+    }
+    CHECK(water->GetSplashCount() == 1);
+    CHECK(rippled);
+    CHECK(spawned);
+    REQUIRE(water->GetSurfaceObject() != 0);
+    const SceneObject* surfaceObject = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
+    REQUIRE(surfaceObject != nullptr);
+    CHECK(surfaceObject->active);
+
+    loaded.Run(440);
+    CHECK_NEAR(ball->Position.y, start.y + 1.0f, 0.05);
+    const WaterSample sample = loaded.Collision().SampleWater({ start.x, start.y, start.z });
+    CHECK(sample.inside);
+    CHECK_NEAR(sample.depth, 1.0, 1e-3);
+
+    water->AcceptInput("Disable", {});
+    loaded.Run(200);
+    CHECK(ball->Position.y < start.y);
+}
+
+TEST_CASE("world: the shipped water assets load")
+{
+    LoadedWorld loaded;
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
+    for (const char* path : { "engine/particles/water_splash.kfx", "engine/particles/water_drip.kfx", "engine/particles/water_wake.kfx" })
+        CHECK(loaded.world.GetParticles().LoadSystem(path) != nullptr);
+    const MaterialHandle material = loaded.world.GetAssets().LoadMaterial("engine/materials/water.mat");
+    const MaterialData* data = loaded.world.GetAssets().GetMaterial(material);
+    REQUIRE(data != nullptr);
+    CHECK(data->shader != 0);
+    CHECK((data->flags & MaterialFlag_Transparent) != 0);
+
+    const MeshData mesh = WaterVolumeEntity::BuildSurfaceMesh({ 4.0f, 2.0f, 1.0f }, 0.5f);
+    CHECK(mesh.vertices.size() == 9u * 3u);
+    CHECK(mesh.indices.size() == 8u * 2u * 6u);
+    CHECK(mesh.vertices.front().py == 1.0f);
+    CHECK(WaterVolumeEntity::BuildSurfaceMesh({ 1000.0f, 1.0f, 1000.0f }, 0.1f).vertices.size() == 257u * 257u);
 }
 
 TEST_CASE("world: the same scene simulates identically twice")

@@ -95,6 +95,8 @@ add_library(engine ${_kes_engine_type}
     "ent_skybox.cpp"
     "ent_fog_volume.h"
     "ent_fog_volume.cpp"
+    "ent_water_volume.h"
+    "ent_water_volume.cpp"
     "ent_decal.h"
     "ent_decal.cpp"
     "ent_post_process_volume.h"

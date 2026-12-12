@@ -162,6 +162,13 @@ bool LoadMaterialFile(const char* path, MaterialFileData& outMaterialFile, std::
                 else
                     outMaterialFile.authorFlags &= ~MaterialFlag_Transparent;
             }
+            if (const std::string* refraction = FindTextBlockProperty(block, "Refraction"))
+            {
+                if (textparse::ParseBool(*refraction, false))
+                    outMaterialFile.authorFlags |= MaterialFlag_Refraction;
+                else
+                    outMaterialFile.authorFlags &= ~MaterialFlag_Refraction;
+            }
             if (const std::string* doubleSided = FindTextBlockProperty(block, "DoubleSided"))
             {
                 if (textparse::ParseBool(*doubleSided, false))
@@ -249,6 +256,8 @@ bool SaveMaterialFile(const char* path, const MaterialFileData& materialFile, st
     file << "    Transparent = " << (((materialFile.authorFlags & MaterialFlag_Transparent) != 0) ? "true" : "false") << "\n";
     file << "    DoubleSided = " << (((materialFile.authorFlags & MaterialFlag_DoubleSided) != 0) ? "true" : "false") << "\n";
     file << "    CastShadows = " << (((materialFile.authorFlags & MaterialFlag_CastShadows) != 0) ? "true" : "false") << "\n";
+    if ((materialFile.authorFlags & MaterialFlag_Refraction) != 0)
+        file << "    Refraction = true\n";
     file << "}\n";
 
     for (const MaterialNode& node : materialFile.nodes)

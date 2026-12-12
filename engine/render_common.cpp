@@ -1098,6 +1098,47 @@ namespace render
         }
     }
 
+    void FillWaterConstants(SceneCBData& cb, const Scene& scene)
+    {
+        static_assert(kMaxWaterRipples == 64 && kMaxWaterSurfaces == 4, "water arrays in SceneCBData and kes_scene.slang");
+        const std::vector<WaterRipple>& ripples = scene.GetWaterRipples();
+        const size_t rippleCount = std::min(ripples.size(), kMaxWaterRipples);
+        for (size_t i = 0; i < rippleCount; ++i)
+        {
+            const WaterRipple& r = ripples[i];
+            const float ripple[4] = { r.position.x, r.position.z, r.age, r.amplitude };
+            const float shape[4] = { std::max(r.wavelength, 0.01f), r.speed, std::max(r.lifetime, 0.01f), r.position.y };
+            std::memcpy(cb.waterRipples[i], ripple, sizeof(ripple));
+            std::memcpy(cb.waterRippleShapes[i], shape, sizeof(shape));
+        }
+        const std::vector<WaterSurfaceWaves>& surfaces = scene.GetWaterSurfaces();
+        const size_t surfaceCount = std::min(surfaces.size(), kMaxWaterSurfaces);
+        for (size_t i = 0; i < surfaceCount; ++i)
+        {
+            const WaterSurfaceWaves& w = surfaces[i];
+            Vector3 direction = { w.direction.x, 0.0f, w.direction.z };
+            direction = Vector3LengthSq(direction) > 1e-6f ? Vector3Normalize(direction) : Vector3{ 1.0f, 0.0f, 0.0f };
+            const float bounds[4] = { w.boundsMin.x, w.boundsMin.z, w.boundsMax.x, w.boundsMax.z };
+            const float waves[4] = { direction.x, direction.z, std::max(w.height, 0.0f), std::max(w.length, 0.01f) };
+            const float params[4] = { w.speed, w.time, w.boundsMax.y, 0.0f };
+            const float look[4] = { w.refraction, w.clarity, w.caustics, w.shoreFoam };
+            std::memcpy(cb.waterSurfaceLook[i], look, sizeof(look));
+            std::memcpy(cb.waterSurfaceBounds[i], bounds, sizeof(bounds));
+            std::memcpy(cb.waterSurfaceWaves[i], waves, sizeof(waves));
+            std::memcpy(cb.waterSurfaceParams[i], params, sizeof(params));
+        }
+        cb.waterParams[0] = static_cast<float>(rippleCount);
+        cb.waterParams[1] = static_cast<float>(surfaceCount);
+        cb.waterParams[2] = 0.0f;
+        cb.waterParams[3] = 0.0f;
+    }
+
+    void SetRefractionAvailability(SceneCBData& cb, bool color, bool depth)
+    {
+        cb.waterParams[2] = color ? 1.0f : 0.0f;
+        cb.waterParams[3] = depth ? 1.0f : 0.0f;
+    }
+
     void BuildFrameSetup(FrameSetup& out, const SceneState& state, const Camera& camera, const Scene& scene,
         float aspect, const GraphicsOptions& options)
     {
@@ -1266,6 +1307,7 @@ namespace render
         cb.fogParams[1] = std::max(fog.farDistance, fog.nearDistance + 0.01f);
         cb.fogParams[2] = fog.active ? 1.0f : 0.0f;
         cb.fogParams[3] = 1.0f;
+        FillWaterConstants(cb, scene);
         (void)state;
     }
 

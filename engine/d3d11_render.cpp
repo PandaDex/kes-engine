@@ -433,6 +433,8 @@ namespace kes::d3d11
         DestroyScreenSpaceTargets(r);
         DestroyPostAATargets(r);
         DestroyBloomTargets(r);
+        SafeRelease(r.refractionSRV);
+        SafeRelease(r.refractionColor);
         SafeRelease(r.sceneColorSRV);
         SafeRelease(r.sceneColorRTV);
         SafeRelease(r.sceneColor);
@@ -514,6 +516,14 @@ namespace kes::d3d11
         {
             EngineLogf("Create depth target failed: 0x%08X", static_cast<unsigned>(hr));
             return false;
+        }
+        D3D11_TEXTURE2D_DESC refractionDesc = desc;
+        refractionDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(r.device->CreateTexture2D(&refractionDesc, nullptr, &r.refractionColor)) ||
+            FAILED(r.device->CreateShaderResourceView(r.refractionColor, nullptr, &r.refractionSRV)))
+        {
+            SafeRelease(r.refractionColor);
+            EngineLog("Create refraction copy target failed; refractive materials draw without it.");
         }
         CreatePostAATargets(r);
         CreateBloomTargets(r);
@@ -2694,8 +2704,7 @@ namespace kes::d3d11
         render::SetScreenSpaceLighting(r.frame.scene, sceneObj.GetPostProcess(), r.options, r.renderWidth, r.renderHeight, screenSpaceAvailability);
         std::memcpy(r.prevViewProj, unjitteredViewProj, sizeof(r.prevViewProj));
         r.havePrevViewProj = true;
-        const bool prepass = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted || (r.options.depthPrepass && r.prepassDepthSRV);
-        r.prepassThisFrame = prepass;
+        bool prepass = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted || (r.options.depthPrepass && r.prepassDepthSRV);
         std::memcpy(r.debugViewProj, unjitteredViewProj, sizeof(r.debugViewProj));
         r.debugNearPlane = camera.nearPlane;
         r.debugFarPlane = camera.farPlane;
@@ -2808,6 +2817,13 @@ namespace kes::d3d11
             render::GatherShadowCasters(opaqueItems, [](const MaterialData* m) { return CastsShadows(m); }, r.shadowCasters);
             render::UpdateLocalShadows(r.frame, r.shadowCasters);
         }
+        const bool refraction = r.refractionSRV && render::AnyRefractiveDraw(transparentItems);
+        if (refraction && r.prepassDepthSRV)
+            prepass = true;
+        r.prepassThisFrame = prepass;
+        render::SetRefractionAvailability(r.frame.scene, refraction, refraction && prepass && r.prepassDepthSRV);
+        if (refraction)
+            r.context->UpdateSubresource(r.sceneCB, 0, nullptr, &r.frame.scene, 0, 0);
         RenderShadowMaps(r, assets);
         if (prepass)
             RenderScreenSpaceLighting(r, assets);
@@ -2855,6 +2871,16 @@ namespace kes::d3d11
             for (const DrawItem& item : opaqueItems)
                 DrawSceneObject(r, state, item, r.frame.viewProj, r.frame.frustum, assets, false, scene.wireframe);
         }
+        if (refraction)
+        {
+            KES_D3D11_GPU_ZONE(r, "Refraction copy");
+            if (r.msaaSamples > 1)
+                r.context->ResolveSubresource(r.refractionColor, 0, r.sceneColorMS, 0, kSceneColorFormat);
+            else
+                r.context->CopyResource(r.refractionColor, r.sceneColor);
+            ID3D11ShaderResourceView* refractionViews[2] = { r.refractionSRV, prepass && r.prepassDepthSRV ? r.prepassDepthSRV : r.whiteTexture.srv };
+            r.context->PSSetShaderResources(16, 2, refractionViews);
+        }
         {
             KES_ZONE(RENDER, "Draw transparent");
             KES_D3D11_GPU_ZONE(r, "Transparent");
@@ -2877,6 +2903,11 @@ namespace kes::d3d11
             r.context->ResolveSubresource(r.sceneColor, 0, r.sceneColorMS, 0, kSceneColorFormat);
         }
         r.context->OMSetRenderTargets(0, nullptr, nullptr);
+        if (refraction)
+        {
+            ID3D11ShaderResourceView* nullViews[2] = {};
+            r.context->PSSetShaderResources(16, 2, nullViews);
+        }
         if (prepass)
             RenderSceneColorPasses(r, reflectionsWanted);
         r.historyValid = prepass && reflectionsWanted;

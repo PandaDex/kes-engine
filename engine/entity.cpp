@@ -57,6 +57,62 @@ bool Entity::ApplyRigidBodyProperty(RigidBodyDesc& desc, const std::string& name
         desc.rollingResistance = entityprops::ParseFloat(value, desc.rollingResistance);
         return true;
     }
+    if (name == "LinearDamping")
+    {
+        desc.linearDamping = entityprops::ParseFloat(value, desc.linearDamping);
+        return true;
+    }
+    if (name == "AngularDamping")
+    {
+        desc.angularDamping = entityprops::ParseFloat(value, desc.angularDamping);
+        return true;
+    }
+    if (name == "GravityScale")
+    {
+        desc.gravityScale = entityprops::ParseFloat(value, desc.gravityScale);
+        return true;
+    }
+    if (name == "Bullet")
+    {
+        desc.bullet = entityprops::ParseBool(value, desc.bullet);
+        return true;
+    }
+    if (name == "Buoyancy")
+    {
+        desc.buoyancy = entityprops::ParseFloat(value, desc.buoyancy);
+        return true;
+    }
+    if (name == "WaterDrag")
+    {
+        desc.waterDrag = entityprops::ParseFloat(value, desc.waterDrag);
+        return true;
+    }
+    // Lock keys use editor axes (Z up); the engine is Y up.
+    if (name == "LockMoveX")
+    {
+        desc.lockX = entityprops::ParseBool(value, desc.lockX);
+        return true;
+    }
+    if (name == "LockMoveY")
+    {
+        desc.lockZ = entityprops::ParseBool(value, desc.lockZ);
+        return true;
+    }
+    if (name == "LockMoveZ")
+    {
+        desc.lockY = entityprops::ParseBool(value, desc.lockY);
+        return true;
+    }
+    if (name == "LockRotation")
+    {
+        const std::string lock = entityprops::ParseString(value);
+        desc.rotationLock = lock == "Fixed" ? RotationLock::Fixed
+            : lock == "Yaw"                 ? RotationLock::SpinY
+            : lock == "X"                   ? RotationLock::SpinX
+            : lock == "Y"                   ? RotationLock::SpinZ
+                                            : RotationLock::Free;
+        return true;
+    }
     return false;
 }
 

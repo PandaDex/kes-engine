@@ -293,6 +293,34 @@ struct SceneParticles
 // Blends `layers` (any order) over `base`.
 PostProcessSettings ResolvePostProcessLayers(const PostProcessSettings& base, const PostProcessLayer* const* layers, size_t count);
 
+struct WaterRipple
+{
+    Vector3 position;
+    float amplitude = 0.05f;
+    float wavelength = 0.6f;
+    float speed = 1.2f;
+    float lifetime = 2.5f;
+    float age = 0.0f;
+};
+
+struct WaterSurfaceWaves
+{
+    Vector3 boundsMin;
+    Vector3 boundsMax;
+    Vector3 direction = { 1.0f, 0.0f, 0.0f };
+    float height = 0.0f;
+    float length = 8.0f;
+    float speed = 1.0f;
+    float time = 0.0f;
+    float refraction = 1.0f;
+    float clarity = 10.0f;
+    float caustics = 1.0f;
+    float shoreFoam = 1.0f;
+};
+
+constexpr size_t kMaxWaterRipples = 64;
+constexpr size_t kMaxWaterSurfaces = 4;
+
 class Scene
 {
 public:
@@ -353,6 +381,13 @@ public:
     void ClearSubmittedPointLights() { submittedPointLights.clear(); }
     const std::vector<ScenePointLight>& GetSubmittedPointLights() const { return submittedPointLights; }
 
+    void AddWaterRipple(const WaterRipple& ripple);
+    void UpdateWaterRipples(float dt);
+    const std::vector<WaterRipple>& GetWaterRipples() const { return waterRipples; }
+    void SubmitWaterSurface(const WaterSurfaceWaves& surface);
+    void ClearSubmittedWaterSurfaces() { waterSurfaces.clear(); }
+    const std::vector<WaterSurfaceWaves>& GetWaterSurfaces() const { return waterSurfaces; }
+
     // Keeps the post-process defaults and the code layers.
     void Clear();
 
@@ -393,6 +428,8 @@ private:
     std::vector<PostProcessLayer> submittedPostProcessLayers;
     SceneParticles particles;
     std::vector<ScenePointLight> submittedPointLights;
+    std::vector<WaterRipple> waterRipples;
+    std::vector<WaterSurfaceWaves> waterSurfaces;
     PostProcessLayerId nextPostProcessLayerId = 1;
     uint32_t exposureResetSerial = 0;
     EntityManager* entityManager = nullptr;
