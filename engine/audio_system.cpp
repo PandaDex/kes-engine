@@ -90,7 +90,9 @@ bool AudioSystem::Init()
 void AudioSystem::Shutdown()
 {
     KES_ZONE_FN(AUDIO);
-    EngineLog("Audio system shutdown begin.");
+    const bool running = stream || mutex;
+    if (running)
+        EngineLog("Audio system shutdown begin.");
     if (stream)
     {
         // Closes the device; the callback is not called again afterwards.
@@ -109,7 +111,8 @@ void AudioSystem::Shutdown()
         SDL_DestroyMutex(mutex);
         mutex = nullptr;
     }
-    EngineLog("Audio system shutdown complete.");
+    if (running)
+        EngineLog("Audio system shutdown complete.");
 }
 
 void AudioSystem::Update(float dt)

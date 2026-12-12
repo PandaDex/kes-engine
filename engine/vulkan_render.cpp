@@ -472,6 +472,7 @@ namespace kes::vk
 
     // Instance / device / swap chain creation
 
+#ifndef NDEBUG
     static VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessengerCallback(
         VkDebugUtilsMessageSeverityFlagBitsEXT severity,
         VkDebugUtilsMessageTypeFlagsEXT type,
@@ -484,6 +485,7 @@ namespace kes::vk
             EngineLogf("[vulkan] %s", callbackData->pMessage);
         return VK_FALSE;
     }
+#endif
 
 #if !defined(_WIN32)
     // VkXlibSurfaceCreateInfoKHR without the X11 headers (their macros clash with engine names).

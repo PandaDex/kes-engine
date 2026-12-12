@@ -447,7 +447,12 @@ bool EngineStart(EngineApp& app)
         app.onMapLoadBegin(app, app.startupMap);
     const bool startupLoaded = app.world.LoadMap(app.startupMap.c_str());
     if (!startupLoaded)
+    {
         EngineLogf("Startup map %s could not be loaded; starting with an empty level.", app.startupMap.c_str());
+        const std::string message = "The startup map \"" + app.startupMap + "\" could not be loaded:\n" +
+            app.world.GetLastMapLoadError() + "\n\nStarting with an empty level.\nLog: " + GetCurrentLogFilePath();
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, BuildInfoName(), message.c_str(), nullptr);
+    }
     PreloadLevel(app);
     if (app.onMapLoaded)
         app.onMapLoaded(app, app.startupMap, startupLoaded);

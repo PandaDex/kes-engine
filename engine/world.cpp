@@ -34,6 +34,16 @@ namespace
 {
     constexpr const char* kBuiltInPlayerClassName = ENGINE_DEFAULT_PLAYER_CLASS_NAME;
 
+    std::string ExpandShortMapName(std::string name)
+    {
+        const size_t slash = name.find_last_of("/\\");
+        if (name.find('.', slash == std::string::npos ? 0 : slash) == std::string::npos)
+            name += ".mapc";
+        if (slash == std::string::npos)
+            name = "maps/" + name;
+        return name;
+    }
+
     template<typename T>
     static void RegisterBuiltInEntityClass(EntityFactoryRegistry& registry, const char* className)
     {
@@ -114,6 +124,7 @@ bool World::Init(Camera* mainCamera, InputState* input)
     RegisterBuiltInEntityClasses();
     for (const auto& [className, factory] : customEntityFactories)
         entityFactories.Register(className, factory);
+    initialized = true;
     EngineLog("World initialization complete.");
     return true;
 }
@@ -121,7 +132,10 @@ bool World::Init(Camera* mainCamera, InputState* input)
 void World::Shutdown()
 {
     KES_ZONE_FN(WORLD);
-    EngineLog("World shutdown begin.");
+    const bool wasInitialized = initialized;
+    initialized = false;
+    if (wasInitialized)
+        EngineLog("World shutdown begin.");
     pendingMapLoad.clear();
     currentMapName.clear();
     paused = false;
@@ -131,7 +145,8 @@ void World::Shutdown()
     gameContext.mainCamera = nullptr;
     gameContext.input = nullptr;
     SyncContext();
-    EngineLog("World shutdown complete.");
+    if (wasInitialized)
+        EngineLog("World shutdown complete.");
 }
 
 void World::Update(float dt)
@@ -201,8 +216,23 @@ bool World::LoadMap(const char* mapName)
 
     CompiledMap map;
     std::string error;
-    if (!mapName || !mapName[0] || !LoadCompiledMap(mapName, map, &error))
+    std::string shortName;
+    bool loaded = mapName && mapName[0] && LoadCompiledMap(mapName, map, &error);
+    if (!loaded && mapName && mapName[0])
     {
+        shortName = ExpandShortMapName(mapName);
+        if (shortName != mapName && LoadCompiledMap(shortName.c_str(), map, nullptr))
+        {
+            mapName = shortName.c_str();
+            loaded = true;
+        }
+        else if (shortName != mapName)
+            error += " (also tried " + shortName + ")";
+    }
+    lastMapLoadError.clear();
+    if (!loaded)
+    {
+        lastMapLoadError = (mapName && mapName[0]) ? error : "No map name given.";
         // The file is read before anything is torn down, so a bad map name
         // (typo in a trigger, missing pak) leaves the current level playable.
         EngineLogf("LoadMap failed for %s: %s%s", mapName ? mapName : "<null>", error.c_str(),

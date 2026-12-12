@@ -21,7 +21,6 @@ struct SceneState
     float deltaTime = 0.0f; // seconds since the last frame (eye adaptation)
 
     bool wireframe = false;
-    bool animDebug = false;
     bool occlusionDisabled = false; // F5 (debug builds)
 };
 

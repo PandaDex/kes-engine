@@ -535,12 +535,12 @@ TEST_CASE("world: a water volume floats a dynamic model at its surface")
     const float surface = loaded.FindDropPoint(start);
     REQUIRE(surface > -1e8f);
 
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
     auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
     water->ApplyProperty("Size", "6 2 6");
-    water->ApplyProperty("SplashEffect", EngineAssetDirectory() + "/engine/particles/water_splash.kfx");
     water->Teleport(start);
     auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    ball->ApplyProperty("Model", "meshes/ball.mdl");
+    ball->ApplyProperty("Model", GameContentDirectory() + "/meshes/ball.mdl");
     ball->ApplyProperty("Collider", "Sphere");
     ball->ApplyProperty("Dynamic", "true");
     ball->ApplyProperty("Density", "500");
@@ -561,6 +561,9 @@ TEST_CASE("world: a water volume floats a dynamic model at its surface")
     const SceneObject* surfaceObject = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
     REQUIRE(surfaceObject != nullptr);
     CHECK(surfaceObject->active);
+    const MaterialData* surfaceMaterial = loaded.world.GetAssets().GetMaterial(surfaceObject->material);
+    REQUIRE(surfaceMaterial != nullptr);
+    CHECK((surfaceMaterial->flags & MaterialFlag_Refraction) != 0);
 
     loaded.Run(440);
     CHECK_NEAR(ball->Position.y, start.y + 1.0f, 0.05);
@@ -717,4 +720,15 @@ TEST_CASE("world: deferred map loads wait for their owner")
     // A failed load keeps the level and its generation.
     CHECK(!loaded.world.LoadMap("maps/missing.mapc"));
     CHECK(loaded.world.GetLevelGeneration() == generation + 1);
+    CHECK(!loaded.world.GetLastMapLoadError().empty());
+}
+
+TEST_CASE("world: LoadMap accepts a bare map name")
+{
+    LoadedWorld loaded;
+    REQUIRE(loaded.world.LoadMap("startup"));
+    CHECK(loaded.world.GetCurrentMapName() == "maps/startup.mapc");
+    CHECK(loaded.world.GetLastMapLoadError().empty());
+    CHECK(!loaded.world.LoadMap("missing"));
+    CHECK(loaded.world.GetCurrentMapName() == "maps/startup.mapc");
 }
