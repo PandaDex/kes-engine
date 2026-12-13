@@ -1,7 +1,3 @@
-// Screen-space lighting from the depth + normal prepass, at the render
-// resolution: ambient occlusion (normal-oriented hemisphere, 12 samples) in r
-// and the contact shadow of one directional light (short ray march) in g.
-// screen_space_lighting_blur.slang then filters it.
 #include "fullscreen.slang"
 #include "kes_scene.slang"
 
@@ -41,7 +37,6 @@ float AmbientOcclusion(float3 position, float3 normal, float viewDepth, float no
     float bias = 0.02 + viewDepth * 0.002;
     for (int i = 0; i < kAOSamples; i++)
     {
-        // Spiral over the hemisphere, denser near the centre.
         float fi = (float(i) + 0.5) / float(kAOSamples);
         float phi = float(i) * 2.3999632;
         float cosTheta = sqrt(1.0 - fi);
@@ -85,7 +80,6 @@ float ContactShadow(float3 position, float3 normal, float viewDepth, float noise
         float delta = rayDepth - sceneDepth;
         if (delta > 0.0 && delta < thickness)
         {
-            // Fade near the screen edge and the end of the ray.
             float2 edge = saturate((0.5 - abs(uv - 0.5)) * 20.0);
             return 1.0 - edge.x * edge.y * (1.0 - float(i) / float(kContactSteps));
         }

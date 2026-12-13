@@ -424,7 +424,6 @@ bool SaveKModelFile(const char* path, const KModelData& model, std::string* outE
 
 namespace
 {
-    // Everything later code indexes without checking.
     const char* FindKModelError(const KModelData& model)
     {
         const int32_t materialCount = (int32_t)model.materials.size();
@@ -541,7 +540,6 @@ bool LoadKModelFile(const char* path, KModelData& outModel, std::string* outErro
     const uint32_t meshCount = file.u32();
     const uint32_t nodeCount = file.u32();
     const uint32_t boneCount = file.u32();
-    // Smallest possible size of each element in the file.
     if (!file.count(materialCount, 8) || !file.count(meshCount, 16) || !file.count(nodeCount, 56) || !file.count(boneCount, 76))
         return fail("Failed to read kmodel counts");
 
@@ -927,8 +925,7 @@ size_t CarryOverKModelAttachments(const char* existingPath, KModelData& model)
     if (model.defaultMaterial.empty())
         model.defaultMaterial = existing.defaultMaterial;
 
-    // LOD levels: hand-made LODs keep their tuned screen sizes; generated ones keep their settings
-    // (the caller regenerates the mesh LODs).
+    // Hand-made LODs keep their tuned screen sizes; generated ones keep their settings.
     if (!model.lods.empty())
     {
         if (existing.lods.size() == model.lods.size())
@@ -950,7 +947,6 @@ size_t CarryOverKModelAttachments(const char* existingPath, KModelData& model)
         if (index >= 0 && model.materials[(size_t)index].materialPath.empty())
             model.materials[(size_t)index].materialPath = slot.materialPath;
     }
-    // Slots picked in the model editor for parts the source left without a material.
     for (KModelMesh& mesh : model.meshes)
     {
         const auto old = std::find_if(existing.meshes.begin(), existing.meshes.end(),

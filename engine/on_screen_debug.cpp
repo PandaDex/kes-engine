@@ -11,44 +11,8 @@
 namespace
 {
     constexpr size_t kMaxMessages = 40;
-    constexpr const char* kDocumentId = "kes-on-screen-debug";
 
-    constexpr const char* kDocumentRml = R"(<rml>
-<head>
-    <title>On-screen debug</title>
-    <link type="text/rcss" href="/engine/ui/kes.rcss"/>
-    <style>
-        body
-        {
-            pointer-events: none;
-            padding: 10dp;
-            box-sizing: border-box;
-            z-index: 1000;
-        }
-        .row
-        {
-            display: block;
-            pointer-events: none;
-            margin-bottom: 10dp;
-        }
-        /* inline-block: as wide as its text, wrapping at the screen edge. No
-           percentage max-width: RmlUi resolves it to 0 while measuring the text. */
-        .message
-        {
-            display: inline-block;
-            pointer-events: none;
-            padding: 4dp 6dp;
-            line-height: 24dp;
-            font-size: 15dp;
-            color: #ffffff;
-        }
-        .info    { border-left: 4dp #1573ff; background-color: #1573ff50; }
-        .warning { border-left: 4dp #ff9a15; background-color: #ff9a1559; }
-        .error   { border-left: 4dp #ff1515; background-color: #ff151550; }
-    </style>
-</head>
-<body id="kes-on-screen-debug"></body>
-</rml>)";
+    constexpr const char* kDocumentPath = "engine/ui/on_screen_debug.rml";
 
     struct Message
     {
@@ -64,6 +28,7 @@ namespace
         std::mutex mutex;
         std::vector<Message> messages; // oldest first
         bool dirty = false;
+        bool loadFailed = false;
         Rml::ElementDocument* document = nullptr;
     };
 
@@ -200,15 +165,18 @@ void OnScreenDebugUpdate(UiSystem& ui, float dt)
 
     if (!ui.IsInitialized())
         return;
-    Rml::Context* context = ui.GetContext();
-    // Game code may have closed every document.
-    if (state.document && context->GetDocument(kDocumentId) != state.document)
-        state.document = nullptr;
+    Rml::ElementDocument* current = ui.GetDocument(kDocumentPath);
+    if (current != state.document)
+    {
+        state.document = current;
+        state.dirty = true;
+    }
     if (!state.document)
     {
-        if (state.messages.empty())
+        if (state.messages.empty() || state.loadFailed)
             return;
-        state.document = ui.LoadDocumentFromMemory(kDocumentRml, "[on-screen debug]");
+        state.document = ui.LoadDocument(kDocumentPath);
+        state.loadFailed = !state.document;
         if (!state.document)
             return;
         state.dirty = true;
@@ -237,9 +205,13 @@ void OnScreenDebugShutdown(UiSystem& ui)
 {
     State& state = GetState();
     std::lock_guard<std::mutex> lock(state.mutex);
-    if (state.document && ui.IsInitialized() && ui.GetContext()->GetDocument(kDocumentId) == state.document)
-        ui.CloseDocument(state.document);
+    if (ui.IsInitialized())
+    {
+        if (Rml::ElementDocument* document = ui.GetDocument(kDocumentPath))
+            ui.CloseDocument(document);
+    }
     state.document = nullptr;
+    state.loadFailed = false;
     state.messages.clear();
     state.dirty = false;
 }

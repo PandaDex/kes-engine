@@ -19,7 +19,6 @@
 
 #if KES_PROFILE_GPU
 #include <tracy/TracyD3D11.hpp>
-// GPU timestamp zone on the immediate context (shows in Tracy's GPU lane).
 #define KES_D3D11_GPU_ZONE(r, name) TracyD3D11Zone((r).gpuProfiler, name)
 #else
 #define KES_D3D11_GPU_ZONE(r, name) ((void)0)
@@ -71,9 +70,6 @@ namespace kes::d3d11
     static void DestroyRendererAssetCaches(Renderer& r);
     static void SetFatalError(Renderer& r, const char* call, HRESULT result);
 
-    // Shaders are authored once in Slang (engine/shaders/*.slang) and compiled to
-    // DXBC at build time (cmake/KesShaders.cmake). Nothing is compiled at runtime.
-
     static const D3D11_INPUT_ELEMENT_DESC kMeshInputLayout[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -102,9 +98,6 @@ namespace kes::d3d11
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
     };
 
-    // Creates a VS/PS pair from precompiled DXBC. When outLayout is non-null the
-    // input layout (mesh layout by default) is created against the vertex
-    // shader's signature.
     static bool CreateShaderPairFromBinaries(
         Renderer& r,
         const std::string& vsSource,
@@ -192,7 +185,7 @@ namespace kes::d3d11
 
     static bool CreateCmaa2Targets(Renderer& r, UINT width, UINT height)
     {
-        // An edges group covers 28x28 pixels (14x14 quads inside a one quad border).
+        // A group covers 28x28 pixels (14x14 quads plus a one-quad border).
         r.cmaa2GroupsX = (width + 27) / 28;
         r.cmaa2GroupsY = (height + 27) / 28;
         const UINT quadsX = r.cmaa2GroupsX * 14;
@@ -210,12 +203,12 @@ namespace kes::d3d11
             bool raw;
         };
         const BufferSpec specs[Renderer::kCmaa2BufferCount] = {
-            { std::max(pixels / 4, 1u), 4, false }, // shape candidates
-            { std::max((pixels + 3) / 6, 1u), 4, false }, // blend locations
-            { std::max(pixels / 2, 1u), 8, false }, // blend items (uint2)
-            { 16, 4, true }, // control counters
+            { std::max(pixels / 4, 1u), 4, false },
+            { std::max((pixels + 3) / 6, 1u), 4, false },
+            { std::max(pixels / 2, 1u), 8, false },
+            { 16, 4, true },
             { 4, 4, true }
-        }; // indirect dispatch args
+        };
         const uint32_t zeros[16] = {};
         for (int i = 0; i < Renderer::kCmaa2BufferCount; ++i)
         {
@@ -242,7 +235,6 @@ namespace kes::d3d11
         return true;
     }
 
-    // Non-fatal: on failure post AA stays off.
     static void CreatePostAATargets(Renderer& r)
     {
         const PostAntiAliasing mode = r.options.postAntiAliasing;
@@ -289,7 +281,6 @@ namespace kes::d3d11
         r.bloomLevelCount = 0;
     }
 
-    // Non-fatal: on failure bloom stays off.
     static void CreateBloomTargets(Renderer& r)
     {
         if (!r.options.bloom || !r.bloomAvailable || r.bloomLevelCount > 0)
@@ -365,7 +356,6 @@ namespace kes::d3d11
             SUCCEEDED(r.device->CreateShaderResourceView(*texture, nullptr, srv));
     }
 
-    // Non-fatal: on failure AO and contact shadows stay off.
     static void CreateScreenSpaceTargets(Renderer& r)
     {
         if (!r.screenSpaceAvailable || r.ssl ||
@@ -433,6 +423,8 @@ namespace kes::d3d11
         DestroyScreenSpaceTargets(r);
         DestroyPostAATargets(r);
         DestroyBloomTargets(r);
+        SafeRelease(r.refractionSRV);
+        SafeRelease(r.refractionColor);
         SafeRelease(r.sceneColorSRV);
         SafeRelease(r.sceneColorRTV);
         SafeRelease(r.sceneColor);
@@ -448,7 +440,6 @@ namespace kes::d3d11
         SafeRelease(r.backBuffer);
     }
 
-    // Largest supported sample count <= requested (1, 2, 4, 8).
     static int ChooseMsaaSamples(Renderer& r, int requested)
     {
         for (int samples = std::clamp(requested, 1, 8); samples > 1; samples /= 2)
@@ -514,6 +505,14 @@ namespace kes::d3d11
         {
             EngineLogf("Create depth target failed: 0x%08X", static_cast<unsigned>(hr));
             return false;
+        }
+        D3D11_TEXTURE2D_DESC refractionDesc = desc;
+        refractionDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(r.device->CreateTexture2D(&refractionDesc, nullptr, &r.refractionColor)) ||
+            FAILED(r.device->CreateShaderResourceView(r.refractionColor, nullptr, &r.refractionSRV)))
+        {
+            SafeRelease(r.refractionColor);
+            EngineLog("Create refraction copy target failed; refractive materials draw without it.");
         }
         CreatePostAATargets(r);
         CreateBloomTargets(r);
@@ -639,7 +638,6 @@ namespace kes::d3d11
             return false;
         }
 
-        // Factory that created the device.
         IDXGIDevice* dxgiDevice = nullptr;
         IDXGIAdapter* adapter = nullptr;
         IDXGIFactory2* factory = nullptr;
@@ -656,8 +654,7 @@ namespace kes::d3d11
             return false;
         }
 
-        // Tearing (vsync off without the compositor capping the frame rate) needs
-        // DXGI 1.5 and a flip-model swapchain.
+        // Tearing needs DXGI 1.5 and a flip-model swapchain.
         IDXGIFactory5* factory5 = nullptr;
         if (SUCCEEDED(factory->QueryInterface(__uuidof(IDXGIFactory5), reinterpret_cast<void**>(&factory5))))
         {
@@ -667,8 +664,6 @@ namespace kes::d3d11
             SafeRelease(factory5);
         }
 
-        // Flip model (Windows 10+): lower latency, independent flip in borderless
-        // fullscreen, required for tearing.
         DXGI_SWAP_CHAIN_DESC1 desc = {};
         desc.Width = static_cast<UINT>(r.windowWidth);
         desc.Height = static_cast<UINT>(r.windowHeight);
@@ -691,7 +686,6 @@ namespace kes::d3d11
         }
         else
         {
-            // Older systems: blt-model swapchain.
             EngineLogf("Flip-model swapchain unavailable (0x%08X); using the legacy swapchain.", static_cast<unsigned>(hr));
             r.tearingSupported = false;
             flipModel = false;
@@ -709,7 +703,6 @@ namespace kes::d3d11
             r.swapChainFlags = 0;
         }
 
-        // Window modes (Alt+Enter, fullscreen) are handled by the engine through SDL.
         if (SUCCEEDED(hr))
             factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         SafeRelease(factory);
@@ -743,7 +736,7 @@ namespace kes::d3d11
         D3D11_RASTERIZER_DESC wireNoCull = wire;
         wireNoCull.CullMode = D3D11_CULL_NONE;
 
-        // Shadows: both faces (open brushes, foliage), slope-scaled bias against acne.
+        // Both faces (open brushes, foliage), slope-scaled bias against acne.
         D3D11_RASTERIZER_DESC shadow = {};
         shadow.FillMode = D3D11_FILL_SOLID;
         shadow.CullMode = D3D11_CULL_NONE;
@@ -924,7 +917,6 @@ namespace kes::d3d11
             return false;
         }
 
-        // PCF: bilinear depth comparison; outside the map counts as lit.
         D3D11_SAMPLER_DESC shadow = {};
         shadow.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
         shadow.AddressU = D3D11_TEXTURE_ADDRESS_BORDER;
@@ -959,7 +951,6 @@ namespace kes::d3d11
         r.postAAAvailable = false;
     }
 
-    // Non-fatal: without these shaders post AA stays off.
     static void CreatePostAAShaders(Renderer& r)
     {
         bool ok = CreateShaderPairFromBinaries(r, kEngineShaderPresent, kEngineShaderPresent, &r.presentVS, &r.presentPS, nullptr);
@@ -1057,7 +1048,6 @@ namespace kes::d3d11
         return !shaderResource || SUCCEEDED(r.device->CreateShaderResourceView(*outBuffer, nullptr, outSRV));
     }
 
-    // Non-fatal: bloom and eye adaptation are each switched off when their part fails.
     static void CreatePostProcessResources(Renderer& r)
     {
         D3D11_BLEND_DESC additive = {};
@@ -1109,9 +1099,7 @@ namespace kes::d3d11
         }
     }
 
-    // CMAA2 on ldrColor, in place. D3D11 unbinds an SRV whose resource is bound
-    // as a UAV, so the color is read through t0 in the first passes and written
-    // through u0 only in the last one.
+    // D3D11 unbinds an SRV whose resource is bound as a UAV: read through t0, write through u0 only in the last pass.
     static void RunCmaa2(Renderer& r)
     {
         ID3D11DeviceContext* ctx = r.context;
@@ -1168,7 +1156,6 @@ namespace kes::d3d11
         if (!shader)
             return nullptr;
 
-        // Stages a .shader asset doesn't provide fall back to the engine's template program.
         const std::string vs = shader->vertexShaderFile.empty() ? std::string(kEngineShaderMeshFallback) : shader->vertexShaderFile;
         const std::string ps = shader->pixelShaderFile.empty() ? std::string(kEngineShaderMeshFallback) : shader->pixelShaderFile;
 
@@ -1184,7 +1171,6 @@ namespace kes::d3d11
         return &inserted.first->second;
     }
 
-    // Non-fatal: RenderDebug draws nothing without it.
     static bool CreateDebugPipeline(Renderer& r)
     {
         if (!CreateShaderPairFromBinaries(r, kEngineShaderDebugDraw, kEngineShaderDebugDraw, &r.debugVS, &r.debugPS, &r.debugLayout,
@@ -1211,7 +1197,7 @@ namespace kes::d3d11
             return false;
 
         D3D11_BUFFER_DESC cbDesc = {};
-        cbDesc.ByteWidth = 16; // float4 scaleOffset
+        cbDesc.ByteWidth = 16;
         cbDesc.Usage = D3D11_USAGE_DYNAMIC;
         cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -1252,7 +1238,6 @@ namespace kes::d3d11
         return true;
     }
 
-    // Dynamic buffer holding at least `required` elements of `stride` bytes.
     static bool EnsureUiBuffer(Renderer& r, ID3D11Buffer*& buffer, UINT& capacity, size_t required, UINT stride, UINT bindFlags)
     {
         if (buffer && capacity >= required)
@@ -1363,8 +1348,7 @@ namespace kes::d3d11
         } buffers[] = {
             { sizeof(render::SceneCBData), &r.sceneCB, false },
             { sizeof(render::SkyCBData), &r.skyCB, false },
-            // Model constants change every draw: dynamic, written with
-            // MAP_WRITE_DISCARD so only the used part of the 8 KB block is touched.
+            // Dynamic with MAP_WRITE_DISCARD so only the used part of the 8 KB block is touched.
             { sizeof(render::ModelCBData), &r.modelCB, true },
             { sizeof(render::MaterialCBData), &r.materialCB, false },
             { sizeof(render::TonemapCBData), &r.tonemapCB, true },
@@ -1455,7 +1439,6 @@ namespace kes::d3d11
         return true;
     }
 
-    // Copies new decal tiles into the atlases (created on first use).
     static void UploadDecalTiles(Renderer& r)
     {
         render::DecalAtlas& atlas = r.frame.decalAtlas;
@@ -1511,7 +1494,6 @@ namespace kes::d3d11
         return CreateTexture2D(r, levels, DXGI_FORMAT_R8G8B8A8_UNORM, r.whiteTexture);
     }
 
-    // Failed loads are cached as empty so they aren't retried every frame.
     static ID3D11ShaderResourceView* GetMaterialTexture(Renderer& r, const std::string& path, render::TextureUsage usage,
         uint32_t* outSamplerFlags = nullptr)
     {
@@ -1539,7 +1521,6 @@ namespace kes::d3d11
         }
         else if (file.version < 2)
         {
-            // Version 1: RGBA8 mip 0 only, mips and color space from the slot.
             std::vector<render::MipLevel> levels;
             render::GenerateMips(file.pixels.data(), file.width, file.height, usage, levels);
             const DXGI_FORMAT format = usage == render::TextureUsage::Color ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -1574,8 +1555,6 @@ namespace kes::d3d11
         return r.gpuTextures.emplace(key, texture).first->second.srv;
     }
 
-    // Binds the material's five textures (white where missing) and returns the
-    // Has*Texture flags for the shader.
     static uint32_t BindMaterialTextures(Renderer& r, const MaterialData* material)
     {
         ID3D11ShaderResourceView* views[render::kMaterialTextureCount] = {};
@@ -1883,8 +1862,7 @@ namespace kes::d3d11
             return;
         const uint64_t startTicks = SDL_GetPerformanceCounter();
 
-        // Textures are keyed by file path and survive a level change; everything
-        // keyed by asset handles is rebuilt.
+        // Textures are keyed by file path and survive a level change; handle-keyed caches are rebuilt.
         const bool generationChanged = r.assetGeneration != assets.GetGeneration();
         if (generationChanged)
         {
@@ -1986,12 +1964,12 @@ namespace kes::d3d11
             RendererShutdown(r);
             return false;
         }
-        CreateParticleResources(r); // non-fatal: particles aren't drawn on failure
-        if (!CreateDebugPipeline(r)) // non-fatal: RenderDebug draws nothing
+        CreateParticleResources(r);
+        if (!CreateDebugPipeline(r))
             EngineLog("Debug draw pipeline unavailable; RenderDebug is disabled.");
-        CreatePostAAShaders(r); // non-fatal: post AA stays off on failure
+        CreatePostAAShaders(r);
         CreatePostAATargets(r);
-        CreatePostProcessResources(r); // non-fatal as well
+        CreatePostProcessResources(r);
         CreateBloomTargets(r);
         CreateScreenSpaceTargets(r);
 
@@ -2103,9 +2081,7 @@ namespace kes::d3d11
 
     // Per-draw constants
 
-    // Writes the model constants the shader reads (matrices, skin info, used skin
-    // matrices) instead of the whole 8 KB block. The rest of the discarded buffer
-    // is undefined, which is fine: the shader only reads skin matrices < count.
+    // The rest of the discarded buffer is undefined, which is fine: the shader only reads skin matrices < count.
     static void UpdateModelConstants(Renderer& r, const Matrix4& wvp, const Matrix4& world, const float* skinMatrices, uint32_t skinMatrixCount,
         bool receiveDecals = true)
     {
@@ -2194,7 +2170,6 @@ namespace kes::d3d11
         r.context->Draw(3, 0);
     }
 
-    // Redundant-state filter for consecutive draws.
     struct DrawState
     {
         ID3D11RasterizerState* rs = nullptr;
@@ -2231,8 +2206,6 @@ namespace kes::d3d11
         }
     }
 
-    // Draws one scene object with `viewProj` (camera or shadow view), culled
-    // against `frustum`. Shadow passes use the shadow program.
     static void DrawSceneObject(Renderer& r, DrawState& state, const DrawItem& item, const Matrix4& viewProj,
         const render::Frustum& frustum, const AssetSystem& assets, bool shadowPass, bool wireframe, bool prepass = false)
     {
@@ -2288,15 +2261,13 @@ namespace kes::d3d11
             state.haveMaterial = true;
         }
 
-        // Skinned: glTF semantics, the skin matrices already place the mesh, so the mesh node's
-        // own transform doesn't apply. Not culled (the bind-pose bounds don't cover the animation).
+        // Skinned: the skin matrices already place the mesh; not culled (bind-pose bounds don't cover the animation).
         const Matrix4 worldViewProj = render::MatrixMultiply(item.world, viewProj);
         const uint32_t matrixCount = item.skinned ? std::min<uint32_t>(obj.skinMatrixCount, SceneObject::MaxSkinMatrices) : 0u;
         UpdateModelConstants(r, worldViewProj, item.world, item.skinned ? obj.skinMatrices.data() : nullptr, matrixCount, obj.receiveDecals);
         DrawGPUMesh(r, state, *item.mesh, item.firstIndex, item.indexCount);
     }
 
-    // In the scene pass after the transparent meshes (scene constants, samplers and globals bound).
     static void DrawParticles(Renderer& r, const AssetSystem& assets)
     {
         ID3D11DeviceContext* ctx = r.context;
@@ -2348,7 +2319,7 @@ namespace kes::d3d11
         r.context->Draw(3, 0);
     }
 
-    // t12 decals, t13-t15 decal atlases (the screen-space passes reuse t12-t14 for their inputs).
+    // The screen-space passes reuse t12-t14 for their inputs.
     static void BindDecalResources(Renderer& r)
     {
         ID3D11ShaderResourceView* views[1 + render::DecalAtlas_Count] = { r.decalSRV };
@@ -2357,7 +2328,6 @@ namespace kes::d3d11
         r.context->PSSetShaderResources(12, 1 + render::DecalAtlas_Count, views);
     }
 
-    // Depth + normal prepass of the opaque draws, then AO / contact shadows into r.ssl.
     static void RenderScreenSpaceLighting(Renderer& r, const AssetSystem& assets)
     {
         KES_ZONE(RENDER, "Screen-space lighting");
@@ -2409,8 +2379,6 @@ namespace kes::d3d11
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
-    // TAA, depth of field and motion blur, in that order, each on a fresh copy
-    // of the scene color. The first copy also feeds next frame's reflections.
     static void RenderSceneColorPasses(Renderer& r, bool copyForReflections)
     {
         const render::SceneCBData& cb = r.frame.scene;
@@ -2476,7 +2444,6 @@ namespace kes::d3d11
         KES_ZONE(RENDER, "Shadow maps");
         KES_D3D11_GPU_ZONE(r, "Shadows");
 
-        // The arrays are written now and sampled by the scene pass.
         ID3D11ShaderResourceView* nullViews[3] = {};
         r.context->PSSetShaderResources(5, 3, nullViews);
 
@@ -2493,7 +2460,6 @@ namespace kes::d3d11
 
         const auto drawCasters = [&](const render::ShadowView& view)
         {
-            // The light's frustum (far plane = range for local lights) culls casters.
             const render::Frustum frustum = render::ExtractFrustum(view.viewProj);
             DrawState state;
             for (const DrawItem& item : r.opaqueDrawItems)
@@ -2517,8 +2483,7 @@ namespace kes::d3d11
             drawCasters(view);
         }
 
-        // Local tiles share the atlas, so a tile is cleared on its own: a
-        // fullscreen triangle squeezed into it with the depth range at 1.
+        // Tiles share the atlas, so each is cleared with a fullscreen triangle squeezed into it at depth 1.
         if (r.localShadows.sliceViews.empty())
             return;
         r.context->OMSetRenderTargets(0, nullptr, r.localShadows.sliceViews[0]);
@@ -2614,7 +2579,6 @@ namespace kes::d3d11
         ctx->OMSetBlendState(r.opaqueBlendState, blendFactor, 0xFFFFFFFF);
     }
 
-    // Eye adaptation and bloom on the resolved scene; fills r.tonemap.
     static void RenderPostProcess(Renderer& r, const SceneState& scene, const Scene& sceneObj)
     {
         const PostProcessSettings& post = sceneObj.GetPostProcess();
@@ -2651,7 +2615,6 @@ namespace kes::d3d11
         KES_D3D11_GPU_ZONE(r, "Scene");
         const float aspect = static_cast<float>(r.renderWidth) / static_cast<float>(r.renderHeight);
 
-        // Ambient environment, rebuilt when the sky (or flat ambient) changes.
         const uint64_t environmentKey = render::EnvironmentKey(scene, sceneObj, assets);
         if (environmentKey != r.environment.key || !r.environmentMap.srv)
         {
@@ -2674,7 +2637,6 @@ namespace kes::d3d11
         render::UpdateDecals(r.frame, assets);
         UploadDecalTiles(r);
         render::ApplyEnvironment(r.environment, sceneObj, r.frame.scene);
-        // Reflections need a history first, so the prepass and the copy run before they show.
         const bool reflectionsWanted = r.ssrRTV && render::WantsScreenReflections(sceneObj.GetPostProcess(), r.options);
         if (!reflectionsWanted)
             r.historyValid = false;
@@ -2694,8 +2656,7 @@ namespace kes::d3d11
         render::SetScreenSpaceLighting(r.frame.scene, sceneObj.GetPostProcess(), r.options, r.renderWidth, r.renderHeight, screenSpaceAvailability);
         std::memcpy(r.prevViewProj, unjitteredViewProj, sizeof(r.prevViewProj));
         r.havePrevViewProj = true;
-        const bool prepass = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted || (r.options.depthPrepass && r.prepassDepthSRV);
-        r.prepassThisFrame = prepass;
+        bool prepass = render::WantsDepthPrepass(r.frame.scene) || reflectionsWanted || (r.options.depthPrepass && r.prepassDepthSRV);
         std::memcpy(r.debugViewProj, unjitteredViewProj, sizeof(r.debugViewProj));
         r.debugNearPlane = camera.nearPlane;
         r.debugFarPlane = camera.farPlane;
@@ -2715,7 +2676,6 @@ namespace kes::d3d11
         if (!r.frame.decals.empty())
             UploadDynamic(r, r.decalBuffer, r.frame.decals.data(), r.frame.decals.size() * sizeof(render::GPUDecal));
 
-        // Draw lists (shared by shadow and scene passes).
         std::vector<DrawItem>& opaqueItems = r.opaqueDrawItems;
         std::vector<DrawItem>& transparentItems = r.transparentDrawItems;
         opaqueItems.clear();
@@ -2740,7 +2700,6 @@ namespace kes::d3d11
                 item.world = render::SceneObjectMatrix(obj, worldScale);
                 const KModelData* model = assets.GetModel(obj.model);
                 item.skinned = model && !model->bones.empty() && obj.skinMatrixCount > 0;
-                // One draw item per mesh section, each with its slot's material.
                 const auto addSections = [&](GPUMesh* mesh, uint32_t lod)
                 {
                     item.mesh = mesh;
@@ -2757,7 +2716,6 @@ namespace kes::d3d11
                 {
                     if (sceneObject)
                         r.occlusion.GetSkinnedBounds(obj, item.boundsCenter, item.boundsRadius);
-                    // One LOD for every mesh of the model, by the largest bind-pose bounds on screen.
                     const uint32_t meshCount = static_cast<uint32_t>(model->meshes.size());
                     float screenSize = 0.0f;
                     const std::vector<MeshLod>* lods = nullptr;
@@ -2793,10 +2751,8 @@ namespace kes::d3d11
                 addObject(obj, true);
             for (const SceneObject& obj : sceneObj.GetParticles().meshObjects)
                 addObject(obj, false);
-            // Opaque: group by material, near-to-far inside a group (early depth reject).
             std::sort(opaqueItems.begin(), opaqueItems.end(), [](const DrawItem& a, const DrawItem& b)
                 { return a.material != b.material ? a.material < b.material : a.distanceSq < b.distanceSq; });
-            // Transparent: back-to-front for correct blending.
             std::sort(transparentItems.begin(), transparentItems.end(), [](const DrawItem& a, const DrawItem& b)
                 { return a.distanceSq > b.distanceSq; });
             KES_PROFILE_PLOT("Opaque draw items", static_cast<int64_t>(opaqueItems.size()));
@@ -2808,6 +2764,13 @@ namespace kes::d3d11
             render::GatherShadowCasters(opaqueItems, [](const MaterialData* m) { return CastsShadows(m); }, r.shadowCasters);
             render::UpdateLocalShadows(r.frame, r.shadowCasters);
         }
+        const bool refraction = r.refractionSRV && render::AnyRefractiveDraw(transparentItems);
+        if (refraction && r.prepassDepthSRV)
+            prepass = true;
+        r.prepassThisFrame = prepass;
+        render::SetRefractionAvailability(r.frame.scene, refraction, refraction && prepass && r.prepassDepthSRV);
+        if (refraction)
+            r.context->UpdateSubresource(r.sceneCB, 0, nullptr, &r.frame.scene, 0, 0);
         RenderShadowMaps(r, assets);
         if (prepass)
             RenderScreenSpaceLighting(r, assets);
@@ -2855,6 +2818,16 @@ namespace kes::d3d11
             for (const DrawItem& item : opaqueItems)
                 DrawSceneObject(r, state, item, r.frame.viewProj, r.frame.frustum, assets, false, scene.wireframe);
         }
+        if (refraction)
+        {
+            KES_D3D11_GPU_ZONE(r, "Refraction copy");
+            if (r.msaaSamples > 1)
+                r.context->ResolveSubresource(r.refractionColor, 0, r.sceneColorMS, 0, kSceneColorFormat);
+            else
+                r.context->CopyResource(r.refractionColor, r.sceneColor);
+            ID3D11ShaderResourceView* refractionViews[2] = { r.refractionSRV, prepass && r.prepassDepthSRV ? r.prepassDepthSRV : r.whiteTexture.srv };
+            r.context->PSSetShaderResources(16, 2, refractionViews);
+        }
         {
             KES_ZONE(RENDER, "Draw transparent");
             KES_D3D11_GPU_ZONE(r, "Transparent");
@@ -2877,6 +2850,11 @@ namespace kes::d3d11
             r.context->ResolveSubresource(r.sceneColor, 0, r.sceneColorMS, 0, kSceneColorFormat);
         }
         r.context->OMSetRenderTargets(0, nullptr, nullptr);
+        if (refraction)
+        {
+            ID3D11ShaderResourceView* nullViews[2] = {};
+            r.context->PSSetShaderResources(16, 2, nullViews);
+        }
         if (prepass)
             RenderSceneColorPasses(r, reflectionsWanted);
         r.historyValid = prepass && reflectionsWanted;
@@ -2892,14 +2870,11 @@ namespace kes::d3d11
         ID3D11ShaderResourceView* nullSRVs[3] = {};
         const float blendFactor[4] = { 0, 0, 0, 0 };
         const render::TonemapCBData& tonemap = r.tonemap;
-        // t0 scene, t1 bloom (white when unused: intensity 0), t2 exposure state.
         ID3D11ShaderResourceView* tonemapInputs[3] = { r.sceneColorSRV,
             tonemap.params[3] > 0.0f ? r.bloomSRVs[0] : r.whiteTexture.srv,
             r.exposureStateSRV };
         ID3D11SamplerState* tonemapSamplers[2] = { r.linearClampSampler, r.linearClampSampler };
 
-        // Post AA: tonemap into ldrColor at render resolution, CMAA2 in place,
-        // then present.slang (FXAA or copy) replaces the tonemap draw below.
         const bool postAA = r.postAA != PostAntiAliasing::Off && r.ldrColorRTV && r.sceneColorSRV;
         if (postAA)
         {
@@ -3014,7 +2989,6 @@ namespace kes::d3d11
             !UploadDynamic(r, r.uiIndexBuffer, drawList.indices.data(), drawList.indices.size() * sizeof(uint32_t)))
             return;
 
-        // Pixels -> clip space; D3D clip Y points up, UI coordinates point down.
         const float width = static_cast<float>(r.windowWidth);
         const float height = static_cast<float>(r.windowHeight);
         const float scaleOffset[4] = { 2.0f / width, -2.0f / height, -1.0f, 1.0f };
@@ -3154,7 +3128,7 @@ namespace kes::d3d11
         return true;
     }
 
-    // Copies the backbuffer (before Present: flip-model buffer 0 is the one drawn this frame).
+    // Before Present: flip-model buffer 0 is the one drawn this frame.
     static void CaptureBackbuffer(Renderer& r)
     {
         ID3D11Texture2D* backbuffer = nullptr;
@@ -3236,8 +3210,7 @@ namespace kes::d3d11
         if (!r.fatalError.empty())
             return;
 
-        // Vsync off: present immediately; ALLOW_TEARING lets flip-model swapchains
-        // in windowed/borderless mode skip the compositor's vblank wait.
+        // ALLOW_TEARING lets flip-model swapchains skip the compositor's vblank wait without vsync.
         if (r.captureRequested)
         {
             r.captureRequested = false;
@@ -3383,7 +3356,6 @@ namespace
 
         bool Init(SDL_Window* window, const AppConfig& config) override
         {
-            // RendererInit releases everything it created on failure.
             m_initialized = kes::d3d11::RendererInit(m_state, window, nullptr, config);
             if (!m_initialized)
                 m_state = {};

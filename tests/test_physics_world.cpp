@@ -5,8 +5,10 @@
 #include "ent_brush.h"
 #include "ent_player.h"
 #include "ent_skinned_model.h"
+#include "ent_water_volume.h"
 #include "file_paths.h"
 #include "input.h"
+#include "anim_blend_tree.h"
 #include "animation_clip.h"
 #include "kmodel.h"
 #include "render_common.h"
@@ -23,6 +25,12 @@ namespace
     {
         const std::string roots = KES_TEST_CONTENT_DIRS;
         return roots.substr(0, roots.find('|'));
+    }
+
+    std::string EngineAssetDirectory()
+    {
+        const std::string roots = KES_TEST_CONTENT_DIRS;
+        return roots.substr(roots.find('|') + 1);
     }
 
     struct LoadedWorld
@@ -46,6 +54,23 @@ namespace
 
         CollisionWorld& Collision() { return *world.GetGameContext().collision; }
         Entity& Player() { return *world.GetEntities().GetEntityOfClass<EnginePlayerEntity>(); }
+
+        // Like the engine loop: fixed steps from an accumulator, then a frame update.
+        void RunFrames(int frames, float frameDt)
+        {
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                accumulator += frameDt;
+                while (accumulator >= kFixedDt)
+                {
+                    world.FixedUpdate(kFixedDt);
+                    accumulator -= kFixedDt;
+                }
+                world.GetGameContext().fixedStepAlpha = accumulator / kFixedDt;
+                world.Update(frameDt);
+            }
+        }
+        float accumulator = 0.0f;
 
         void Run(int steps)
         {
@@ -240,6 +265,33 @@ TEST_CASE("world: colliders on bones follow the animation")
     loaded.Run(75);
     CHECK_NEAR(hitAt(-1.0f, 1.0f), origin.y + 1.2f, 0.05);
     CHECK(hitAt(0.0f, 2.0f) < -1e8f);
+}
+
+TEST_CASE("world: bone colliders settle on the pose when frames run several physics steps")
+{
+    LoadedWorld loaded;
+    kestest::TempDir dir;
+    const std::string modelPath = dir.File("bender.mdl");
+    REQUIRE(SaveKModelFile(modelPath.c_str(), MakeBenderModel()));
+    const std::string clipPath = dir.File("bend.anim");
+    REQUIRE(SaveAnimationClipFile(clipPath.c_str(), MakeBendClip()));
+
+    const Vector3 origin = { 500.0f, 500.0f, 500.0f };
+    auto* bender = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
+    bender->ApplyProperty("Model", modelPath);
+    bender->ApplyProperty("AnimClip", clipPath);
+    bender->Teleport(origin);
+
+    const auto tipHeight = [&]
+    {
+        RaycastHit hit;
+        const bool found = loaded.Collision().Raycast({ { origin.x - 1.0f, origin.y + 4.0f, origin.z }, { 0.0f, -1.0f, 0.0f } }, hit);
+        return found && bender->OwnsCollider(hit.other) ? origin.y + 4.0f - hit.distance : -1e9f;
+    };
+    loaded.RunFrames(40, 0.05f);
+    CHECK_NEAR(tipHeight(), origin.y + 1.2f, 0.05);
+    loaded.RunFrames(7, 0.05f);
+    CHECK_NEAR(tipHeight(), origin.y + 1.2f, 0.05);
 }
 
 TEST_CASE("world: child models follow their bone and keep their own material")
@@ -521,6 +573,110 @@ TEST_CASE("world: a dynamic brush falls and its scene object follows")
     CHECK(loaded.world.GetScene().GetObjects().size() == objectsBefore);
 }
 
+TEST_CASE("world: a water volume floats a dynamic model at its surface")
+{
+    LoadedWorld loaded;
+    Vector3 start;
+    const float surface = loaded.FindDropPoint(start);
+    REQUIRE(surface > -1e8f);
+
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
+    auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
+    water->ApplyProperty("Size", "6 2 6");
+    water->Teleport(start);
+    auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
+    ball->ApplyProperty("Model", GameContentDirectory() + "/meshes/ball.mdl");
+    ball->ApplyProperty("Collider", "Sphere");
+    ball->ApplyProperty("Dynamic", "true");
+    ball->ApplyProperty("Density", "500");
+    ball->ApplyProperty("Scale", "0.25 0.25 0.25");
+    ball->Teleport({ start.x, start.y + 2.0f, start.z });
+
+    bool rippled = false, spawned = false;
+    for (int step = 0; step < 60; ++step)
+    {
+        loaded.Run(1);
+        rippled = rippled || !loaded.world.GetScene().GetWaterRipples().empty();
+        spawned = spawned || loaded.world.GetParticles().GetSystemCount() > 0;
+    }
+    CHECK(water->GetSplashCount() == 1);
+    CHECK(rippled);
+    CHECK(spawned);
+    REQUIRE(water->GetSurfaceObject() != 0);
+    const SceneObject* surfaceObject = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
+    REQUIRE(surfaceObject != nullptr);
+    CHECK(surfaceObject->active);
+    const MaterialData* surfaceMaterial = loaded.world.GetAssets().GetMaterial(surfaceObject->material);
+    REQUIRE(surfaceMaterial != nullptr);
+    CHECK((surfaceMaterial->flags & MaterialFlag_Refraction) != 0);
+
+    loaded.Run(440);
+    CHECK_NEAR(ball->Position.y, start.y + 1.0f, 0.05);
+    const WaterSample sample = loaded.Collision().SampleWater({ start.x, start.y, start.z });
+    CHECK(sample.inside);
+    CHECK_NEAR(sample.depth, 1.0, 1e-3);
+
+    water->AcceptInput("Disable", {});
+    loaded.Run(200);
+    CHECK(ball->Position.y < start.y);
+}
+
+TEST_CASE("world: a water brush without a water material still gets a water surface")
+{
+    LoadedWorld loaded;
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
+    AssetSystem& assets = loaded.world.GetAssets();
+    MeshData quad;
+    quad.vertices.resize(3);
+    quad.vertices[1].px = 1.0f;
+    quad.vertices[2].pz = 1.0f;
+    quad.indices = { 0, 1, 2 };
+    const MeshHandle mesh = assets.CreateMesh(quad);
+
+    MaterialData glass;
+    glass.flags |= MaterialFlag_Transparent;
+    const MaterialHandle plain = assets.CreateMaterial(MaterialData{});
+    const MaterialHandle transparent = assets.CreateMaterial(glass);
+
+    const auto surfaceOf = [&](MaterialHandle brushMaterial)
+    {
+        auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
+        MapEntityGeometry geometry;
+        geometry.boundsMin = { -1.0f, -1.0f, -1.0f };
+        geometry.boundsMax = { 1.0f, 1.0f, 1.0f };
+        geometry.meshes.push_back({ mesh, brushMaterial });
+        water->ApplyMapGeometry(geometry);
+        water->Teleport({ 300.0f, 300.0f, 300.0f });
+        loaded.Run(1);
+        const SceneObject* surface = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
+        return surface ? surface->material : MaterialHandle(0);
+    };
+
+    const MaterialData* fallback = assets.GetMaterial(surfaceOf(plain));
+    REQUIRE(fallback != nullptr);
+    CHECK((fallback->flags & MaterialFlag_Refraction) != 0);
+    CHECK(surfaceOf(transparent) == transparent);
+}
+
+TEST_CASE("world: the shipped water assets load")
+{
+    LoadedWorld loaded;
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
+    for (const char* path : { "engine/particles/water_splash.kfx", "engine/particles/water_drip.kfx", "engine/particles/water_wake.kfx" })
+        CHECK(loaded.world.GetParticles().LoadSystem(path) != nullptr);
+    const MaterialHandle material = loaded.world.GetAssets().LoadMaterial("engine/materials/water.mat");
+    const MaterialData* data = loaded.world.GetAssets().GetMaterial(material);
+    REQUIRE(data != nullptr);
+    CHECK(data->shader != 0);
+    CHECK((data->flags & MaterialFlag_Transparent) != 0);
+
+    const MeshData mesh = WaterVolumeEntity::BuildSurfaceMesh({ 4.0f, 2.0f, 1.0f }, 0.5f);
+    CHECK(mesh.vertices.size() == 9u * 3u);
+    CHECK(mesh.indices.size() == 8u * 2u * 6u);
+    CHECK(mesh.vertices.front().py == 1.0f);
+    CHECK(WaterVolumeEntity::BuildSurfaceMesh({ 1000.0f, 1.0f, 1000.0f }, 0.1f).vertices.size() == 257u * 257u);
+}
+
 TEST_CASE("world: the same scene simulates identically twice")
 {
     const Vector3 first = RunBallScene();
@@ -646,4 +802,124 @@ TEST_CASE("world: deferred map loads wait for their owner")
     // A failed load keeps the level and its generation.
     CHECK(!loaded.world.LoadMap("maps/missing.mapc"));
     CHECK(loaded.world.GetLevelGeneration() == generation + 1);
+    CHECK(!loaded.world.GetLastMapLoadError().empty());
 }
+
+TEST_CASE("world: LoadMap accepts a bare map name")
+{
+    LoadedWorld loaded;
+    REQUIRE(loaded.world.LoadMap("startup"));
+    CHECK(loaded.world.GetCurrentMapName() == "maps/startup.mapc");
+    CHECK(loaded.world.GetLastMapLoadError().empty());
+    CHECK(!loaded.world.LoadMap("missing"));
+    CHECK(loaded.world.GetCurrentMapName() == "maps/startup.mapc");
+}
+
+TEST_CASE("world: a ragdoll node simulates the bone colliders and lets go when unused")
+{
+    LoadedWorld loaded;
+    Vector3 start;
+    const float surface = loaded.FindDropPoint(start);
+    REQUIRE(surface > -1e8f);
+    kestest::TempDir dir;
+
+    KModelData model = MakeBenderModel();
+    KModelCollider lower;
+    lower.shape = KModelColliderShape::Capsule;
+    lower.boneIndex = 0;
+    lower.center[1] = 0.5f;
+    lower.radius = 0.15f;
+    lower.halfHeight = 0.3f;
+    model.colliders.push_back(lower);
+    const std::string modelPath = dir.File("ragdoll.mdl");
+    REQUIRE(SaveKModelFile(modelPath.c_str(), model));
+
+    AnimBlendTreeData tree;
+    const auto node = [](int32_t id, const char* type, std::vector<std::pair<std::string, std::string>> values)
+    {
+        AnimBlendTreeNode n;
+        n.id = id;
+        n.type = type;
+        n.values = std::move(values);
+        return n;
+    };
+    AnimationClipData swing;
+    swing.duration = 1.0f;
+    AnimationNodeTrack track;
+    track.nodeIndex = 2;
+    track.rotationKeys = { { 0.0f, { 0.0f, 0.0f, 0.0f, 1.0f } }, { 0.5f, { 0.0f, 0.0f, 0.38268343f, 0.92387953f } },
+        { 1.0f, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+    swing.tracks.push_back(track);
+    const std::string clipPath = dir.File("swing.anim");
+    REQUIRE(SaveAnimationClipFile(clipPath.c_str(), swing));
+
+    tree.nodes = { node(1, "Clip", { { "Clip", clipPath } }), node(2, "Ragdoll", {}), node(3, "BoolParam", { { "Name", "Dead" } }),
+        node(4, "SelectBool", { { "BlendTime", "0" } }), node(5, "Output", {}) };
+    tree.links = { { 1, "Pose", 2, "Pose" }, { 2, "Pose", 4, "True" }, { 1, "Pose", 4, "False" }, { 3, "Value", 4, "Condition" },
+        { 4, "Pose", 5, "Pose" } };
+    const std::string graphPath = dir.File("ragdoll.ag");
+    REQUIRE(SaveAnimBlendTreeFile(graphPath.c_str(), tree));
+
+    loaded.world.GetGameContext().animationDebugEnabled = true;
+    auto* doll = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
+    doll->ApplyProperty("Model", modelPath);
+    doll->ApplyProperty("AnimGraph", graphPath);
+    const float tilt = start.x > loaded.Player().Position.x ? -0.3f : 0.3f;
+    doll->Rotation = { 0.0f, 0.0f, tilt };
+    doll->Teleport({ start.x, surface + 0.05f, start.z });
+    const auto upperHeight = [&]
+    {
+        const std::vector<float>& bones = doll->GetDebugBoneWorldMatrices();
+        return bones.size() >= 3 * 16 ? bones[2 * 16 + 13] : -1e9f;
+    };
+
+    loaded.RunFrames(60, 1.0f / 240.0f);
+    CHECK(!doll->IsRagdollActive());
+
+    doll->SetAnimBool("Dead", true);
+    loaded.RunFrames(1, 1.0f / 240.0f);
+    CHECK(doll->IsRagdollActive());
+    float highest = upperHeight();
+    for (int frame = 0; frame < 960; ++frame)
+    {
+        loaded.RunFrames(1, 1.0f / 240.0f);
+        highest = (std::max)(highest, upperHeight());
+    }
+    CHECK(highest < 1.1f);
+    CHECK(upperHeight() < 0.6f);
+    CHECK(doll->Position.y == surface + 0.05f);
+
+    doll->SetAnimBool("Dead", false);
+    loaded.Run(2);
+    CHECK(!doll->IsRagdollActive());
+    CHECK_NEAR(upperHeight(), 1.0, 1e-3);
+    RaycastHit hit;
+    REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
+    CHECK(doll->OwnsCollider(hit.other));
+
+    doll->SetAnimBool("Dead", true);
+    loaded.Run(60);
+    REQUIRE(doll->IsRagdollActive());
+    doll->SetAnimationGraphPath("");
+    loaded.Run(2);
+    CHECK(!doll->IsRagdollActive());
+    CHECK_NEAR(upperHeight(), 1.0, 1e-3);
+    REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
+    CHECK(doll->OwnsCollider(hit.other));
+
+    doll->SetAnimationGraphPath(graphPath);
+    loaded.Run(1);
+    doll->SetAnimBool("Dead", true);
+    loaded.Run(60);
+    REQUIRE(doll->IsRagdollActive());
+    model.colliders.clear();
+    const std::string bareModelPath = dir.File("ragdoll_bare.mdl");
+    REQUIRE(SaveKModelFile(bareModelPath.c_str(), model));
+    doll->SetModelPath(bareModelPath);
+    loaded.Run(10);
+    CHECK(!doll->IsRagdollActive());
+    const bool hitOld = loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit) &&
+        doll->OwnsCollider(hit.other);
+    CHECK(!hitOld);
+}
+

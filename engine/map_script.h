@@ -9,34 +9,12 @@
 class Entity;
 struct GameContext;
 
-// MapScript: the editor's output -> input links (Outputs tab in the KES Editor).
-//
-// An entity takes part by implementing IMapScriptable next to Entity:
-//
-//   class DoorEntity : public Entity, public IMapScriptable
-//   {
-//       const MapScriptPorts& GetMapScriptPorts() const override
-//       {
-//           static const MapScriptPorts ports = { { { "Open" }, { "Close" } }, { { "OnOpened" } } };
-//           return ports;
-//       }
-//       bool AcceptInput(const std::string& input, const MapScriptCall& call) override
-//       {
-//           if (input == "Open") { Open(); return true; }
-//           ...
-//           return false;
-//       }
-//   };
-//
-// and fires its outputs with Entity::FireOutput("OnOpened", activator). Links target entities
-// by GUID (Entity::GetGuid), so they survive renames; the ports declared here should match the
-// class's input/output lines in the editor's .dec file. Every scriptable entity also takes the
-// built-in "Kill" input.
+// Editor output -> input links. Implement IMapScriptable next to Entity; links target entities by GUID; ports should match the .dec.
 
 struct MapScriptPort
 {
     std::string name;
-    std::string type = "void"; // parameter type, as in the .dec: void, string, float, integer, bool
+    std::string type = "void";
 };
 
 struct MapScriptPorts
@@ -48,13 +26,12 @@ struct MapScriptPorts
     bool HasOutput(std::string_view name) const;
 };
 
-// What an input receives. Entities may be null: the caller or activator can be gone by the
-// time a delayed link arrives.
+// Entities may be null: they can be gone by the time a delayed link arrives.
 struct MapScriptCall
 {
-    Entity* caller = nullptr; // entity whose output fired
-    Entity* activator = nullptr; // entity that started the chain (e.g. the player in a trigger)
-    std::string value; // link parameter, or the value the output fired with
+    Entity* caller = nullptr;
+    Entity* activator = nullptr;
+    std::string value;
 };
 
 class IMapScriptable
@@ -72,13 +49,11 @@ struct MapScriptLink
     Guid target;
     std::string input;
     std::string parameter; // "" = pass the output's value through
-    float delay = 0.0f; // seconds
+    float delay = 0.0f;
     bool once = false; // removed after it fires
 };
 
-// Owns the links of the current map and delivers inputs. Outputs are queued and delivered in
-// Update() (after entity updates), never inside the code that fired them; an input fired while
-// delivering runs on the next Update, so link loops can't hang a frame.
+// Outputs are delivered in Update(), never inside the code that fired them, so link loops can't hang a frame.
 class MapScriptSystem
 {
 public:
@@ -90,14 +65,12 @@ public:
     const std::vector<MapScriptLink>* GetLinks(const Guid& source) const;
 
     void FireOutput(Entity& source, std::string_view output, Entity* activator = nullptr, std::string_view value = {});
-    // Sends an input now, bypassing links (game code, console). False when the target doesn't
-    // take MapScript inputs or rejects this one.
     bool SendInput(Entity& target, const std::string& input, Entity* caller = nullptr,
         Entity* activator = nullptr, const std::string& value = {});
 
     void Update(float dt);
     size_t GetPendingEventCount() const { return pending.size(); }
-    // True while Update delivers inputs (World::LoadMap queues the load meanwhile).
+    // World::LoadMap queues the load meanwhile.
     bool IsDispatching() const { return dispatching; }
     double GetTime() const { return time; }
 

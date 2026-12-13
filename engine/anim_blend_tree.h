@@ -7,11 +7,6 @@
 #include <vector>
 #include "animation_clip.h"
 
-// Pose blend tree (.ag): a node graph from clips, blends and parameter
-// logic to one Output pose. A StateMachine node holds states, each with its own graph and
-// Output, and cross-fades between them on transitions. The model editor (tools/modelEditor) compiles this
-// file as well, so its preview runs the same evaluator as the game.
-
 struct KModelData;
 using AnimBlendTreeHandle = uint32_t;
 
@@ -74,7 +69,6 @@ struct AnimBlendTreeNode
     int32_t graph = 0;
     std::string type;
     float position[2] = { 0.0f, 0.0f };
-    // Parameter values and values of unconnected inputs, as text.
     std::vector<std::pair<std::string, std::string>> values;
 
     const std::string* Find(const std::string& key) const;
@@ -112,8 +106,6 @@ struct AnimTransitionCondition
     float value = 0.0f;
 };
 
-// A state of a StateMachine node. Its pose comes from the Output node of its own graph
-// (nodes whose graph is this state's id).
 struct AnimBlendTreeState
 {
     int32_t id = 0;
@@ -123,9 +115,7 @@ struct AnimBlendTreeState
     bool entry = false;
 };
 
-// Checked in file order, one transition per frame. Fires when every condition passes and,
-// with an exit time, the state's main clip is past that fraction. No conditions and no exit time
-// never fires.
+// One transition per frame, in file order. No conditions and no exit time never fires.
 struct AnimBlendTreeTransition
 {
     static constexpr int32_t AnyState = -1;
@@ -161,12 +151,19 @@ struct AnimBlendTreeParameter
     bool trigger = false;
 };
 
+struct AnimRagdollSettings
+{
+    float coneAngle = 0.0f;
+    float twistAngle = 0.0f;
+    float damping = 0.0f;
+    const std::vector<AnimationTransform>* startPose = nullptr;
+};
+
 class AnimBlendTreeInstance
 {
 public:
     using ClipResolver = std::function<const AnimationClipData*(const std::string& path)>;
 
-    // Fails when there is no Output node or a link names a missing node or port.
     bool Build(const AnimBlendTreeData& tree, std::string* outError = nullptr);
     bool IsBuilt() const { return outputNode >= 0; }
     void Reset();
@@ -180,10 +177,13 @@ public:
 
     bool Evaluate(const KModelData& model, float dt, const ClipResolver& clips, std::vector<AnimationTransform>& outPose);
 
-    // For editor display: clip time of a Clip node, weight 0..1 the Output gave it last frame.
+    // Ragdoll nodes output this pose while it is set, and their input until then.
+    void SetRagdollPose(const std::vector<AnimationTransform>* pose) { ragdollPose = pose; }
+    // True when a Ragdoll node fed the output in the last Evaluate.
+    bool GetActiveRagdoll(AnimRagdollSettings& outSettings) const;
+
     float GetNodeTime(int32_t nodeId) const;
     float GetNodeWeight(int32_t nodeId) const;
-    // Weight 0..1 of a state inside its machine last frame, and the machine's current state (0 = none).
     float GetStateWeight(int32_t stateId) const;
     int32_t GetActiveState(int32_t machineNodeId) const;
 
@@ -259,17 +259,25 @@ private:
 
     float EvalScalar(int32_t nodeIndex, int32_t port);
     float InputScalar(const Node& node, size_t input);
-    const std::vector<AnimationTransform>& InputPose(const Node& node, size_t input, float weight);
+    const std::vector<AnimationTransform>& InputPose(const Node& node, size_t input, float share);
+    void AddWeight(int32_t nodeIndex, float weight);
     const std::vector<AnimationTransform>& EvalPose(int32_t nodeIndex, float weight);
-    void EvalSelect(Node& node, int32_t target, size_t firstPose, size_t poseCount, float weight);
-    void EvalMachine(Node& node, float weight);
-    const std::vector<AnimationTransform>& EvalState(Machine& machine, int32_t state, float weight);
+    void EvalSelect(Node& node, int32_t target, size_t firstPose, size_t poseCount);
+    void EvalMachine(Node& node);
+    const std::vector<AnimationTransform>& EvalState(Machine& machine, int32_t state, float share);
     bool TransitionPasses(const Machine& machine, const Transition& transition) const;
     void EnterState(Machine& machine, const Node& node, int32_t state, float duration);
     void ResetMachine(Machine& machine);
 
     std::vector<Node> nodes;
     std::vector<Machine> machines;
+    struct Link
+    {
+        int32_t from;
+        int32_t to;
+        float share;
+    };
+    std::vector<Link> links;
     std::vector<AnimBlendTreeParameter> parameters;
     std::unordered_map<std::string, float> values;
     int32_t outputNode = -1;
@@ -279,4 +287,6 @@ private:
     const ClipResolver* clips = nullptr;
     std::vector<AnimationTransform> bindPose;
     const KModelData* bindPoseModel = nullptr;
+    const std::vector<AnimationTransform>* ragdollPose = nullptr;
+    int32_t activeRagdoll = -1;
 };

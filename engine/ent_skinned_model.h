@@ -11,17 +11,7 @@
 #include "mesh.h"
 #include "scene.h"
 
-// Properties beyond the model and animation paths:
-//   Material.<slot>  material for one material slot of the model; it wins over the slot's own
-//             material in the .mdl, which wins over Material, then the model's default material
-//   AnimGraph a .ag blend tree, or the older state-machine graph
-//   Collider  "Box" or "Sphere": a collider fitted to the mesh bounds. Without it the
-//             colliders saved in the .mdl are used, if it has any: those on the model
-//             root form the entity's body, those on bones follow the animation as kinematic
-//             bodies. A Dynamic model puts all of them in one rigid body in the bind pose.
-//   Dynamic   true/false  simulate it as a rigid body (default false)
-//   Density, Friction, Restitution  for dynamic models
-// One class, two names: StaticMeshEntity is the same entity without the animation keys.
+// Material.<slot> wins over the slot's .mdl material, which wins over Material, then the model default.
 K_ENTITY(Point, Name="StaticMeshEntity", Bases="Targetname, Angles, RigidBody, Occlusion", Color="200 120 255",
          Size="-16 -16 -16, 16 16 16", Description="Model without animation (.mdl).", Exclude="AnimGraph, AnimClip")
 K_ENTITY(Point, Bases="Targetname, Angles, RigidBody, Occlusion", Color="220 100 255", Size="-16 -16 -16, 16 16 16",
@@ -40,6 +30,7 @@ class SkinnedModelEntity : public Entity
 public:
     void Start() override;
     void Update(float dt) override;
+    void FixedUpdate(float fixedDt) override;
     void Teleport(const Vector3& newPosition) override;
     bool ApplyProperty(const std::string& name, const std::string& value) override;
     bool OwnsCollider(ColliderHandle handle) const override;
@@ -47,7 +38,6 @@ public:
 
     void SetModelPath(const std::string& path);
     void SetMaterialPath(const std::string& path);
-    // Overrides one material slot by name; an empty path removes the override.
     void SetSlotMaterialPath(const std::string& slot, const std::string& path);
     std::string GetSlotMaterialPath(const std::string& slot) const;
     void SetAnimationClipPath(const std::string& path);
@@ -65,17 +55,17 @@ public:
     uint32_t GetCurrentBoneCount() const { return currentBoneCount; }
     const std::vector<float>& GetDebugBoneWorldMatrices() const { return debugBoneWorldMatrices; }
 
-    // Graph parameters; also forwarded to a state-machine graph (a true bool fires a Trigger of that name).
+    // A true bool also fires a state-machine Trigger of that name.
     void SetAnimFloat(const std::string& name, float value);
     void SetAnimBool(const std::string& name, bool value);
     void SetAnimInt(const std::string& name, int value);
     // Stays set until a state machine transition that waits for it fires.
     void SetAnimTrigger(const std::string& name);
-    // Socket transform in model space (before the entity transform) for the current pose.
+    bool IsRagdollActive() const { return ragdollActive; }
+    // Model space: before the entity transform.
     bool GetSocketModelMatrix(const std::string& name, float outMatrix[16]) const;
 
-    // Applies to every child with that name, nested ones too. Returns false if there is none.
-    // An empty animation path puts the child back in its bind pose.
+    // Nested children too; an empty path puts the child back in its bind pose.
     bool SetChildAnimation(const std::string& child, const std::string& path);
     bool SetChildAnimFloat(const std::string& child, const std::string& name, float value);
     bool SetChildAnimBool(const std::string& child, const std::string& name, bool value);
@@ -88,9 +78,13 @@ private:
     bool ResolveBlendTree();
     void CreateModelColliders(const KModelData& model);
     void UpdateBoneColliders(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt);
+    void StartRagdoll(const KModelData& model, const AnimRagdollSettings& settings);
+    void StopRagdoll();
+    bool BuildRagdollPose(const KModelData& model);
     const AnimationClipData* ResolveAnimationClipHandle(const std::string& path, AnimationClipHandle& handle, std::string& cachedPath);
     void SyncSceneObject(float dt);
     void CreateCollider();
+    void DestroyColliders();
     void CreateChildParts(ModelHandle parentModel, int parentPart, int depth);
     void DestroyChildParts();
     void UpdateChildParts(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt);
@@ -122,12 +116,12 @@ private:
     MeshHandle meshHandle = 0;
     ModelHandle modelHandle = 0;
     MaterialHandle materialHandle = 0;
-    std::vector<std::pair<std::string, std::string>> slotMaterialPaths; // slot name, material
+    std::vector<std::pair<std::string, std::string>> slotMaterialPaths;
     std::vector<MaterialHandle> slotMaterialHandles;
     AnimationClipHandle animationClipHandle = 0;
     AnimationGraphHandle animationGraphHandle = 0;
     AnimationClipHandle playbackClipHandle = 0;
-    bool assetsDirty = true; // model or material path changed; each path is loaded once
+    bool assetsDirty = true;
     bool graphLoadAttempted = false;
     float clipTime = 0.0f;
     float currentAnimationTime = 0.0f;
@@ -145,9 +139,22 @@ private:
     {
         ColliderHandle handle = 0;
         size_t colliderIndex = 0;
+        float attachScale[3] = { 1.0f, 1.0f, 1.0f };
+        Vector3 targetPosition = {};
+        float targetRotation[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        bool hasTarget = false;
     };
     std::vector<BoneCollider> boneColliders;
     std::vector<float> boneWorldScratch;
+
+    bool ragdollActive = false;
+    ModelHandle ragdollModel = 0;
+    bool ragdollWarned = false;
+    bool snapBoneColliders = false;
+    std::vector<int32_t> ragdollNodeBody;
+    std::vector<AnimationTransform> ragdollBasePose;
+    std::vector<AnimationTransform> ragdollPose;
+    std::vector<JointHandle> ragdollJoints;
 
     // a parent is always stored before its children, UpdateChildParts relies on it
     struct ChildPart

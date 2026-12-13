@@ -283,7 +283,6 @@ namespace
                 Rml::Log::Message(Rml::Log::LT_WARNING, "Could not load image '%s': %s", source.c_str(), error.c_str());
                 return 0;
             }
-            // Non-RGBA8 textures are decoded, mip 0 only.
             std::vector<uint8_t> rgba;
             if (!DecodeTextureMip(texture, 0, rgba))
             {

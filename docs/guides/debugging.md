@@ -43,6 +43,34 @@ AddOnScreenDebugMessagef(42, 0.0f, DebugMessageType::Info, "Speed %.1f m/s", spe
 
 They only appear in builds with debug tools (`KES_DEBUG_TOOLS`). In other builds the calls do nothing, so they can stay in the code.
 
+Their look is `engine/ui/on_screen_debug.rml` and `on_screen_debug.rcss` in the engine assets.
+
+## Console
+
+The key under Esc (`` ` ``) opens the console, in builds with debug tools. It shows the log and runs commands:
+
+| Key | |
+| --- | --- |
+| Enter | run the line (`;` separates commands, quotes group words) |
+| Tab | complete a command or variable name |
+| Up / Down | history |
+| Esc | close |
+
+Built in: `help [name]`, `find <text>`, `toggle <variable>`, `echo`, `clear`, `quit`, `map [name]`, `pause`, `ui_debugger`, `r_wireframe`, `r_disableocclusion`. A variable on its own prints its value; followed by a value it sets it.
+
+Games add their own:
+
+```cpp
+#include "console.h"
+
+ConsoleRegisterCommand("give", "Give an item", [](const ConsoleArgs& args) { /* args[0]... */ });
+ConsoleRegisterVariable("g_speed", "Player speed", &speed);          // bool, int, float or std::string
+ConsoleRegisterVariable("g_god", "God mode", &god, [] { OnGodChanged(); });
+ConsolePrint("Done", ConsoleLineType::Warning);
+```
+
+The layout is `engine/ui/console.rml` and `console.rcss`. The document needs elements with the ids `log` and `input`; `suggestions` is optional. F7 reloads them.
+
 ## Debug hotkeys
 
 Available when the engine is built with `KES_DEBUG_TOOLS` (on by default, off in packaging presets and the Shipping profile):
@@ -50,7 +78,8 @@ Available when the engine is built with `KES_DEBUG_TOOLS` (on by default, off in
 | Key | |
 | --- | --- |
 | F1 | wireframe |
-| F3 | animation debug view; also cycles the default player's movement mode (walking, flying, noclip) |
+| ` | console |
+| F3 | cycle the default player's movement mode (walking, flying, noclip) |
 | F4 | switch between `GameOnly` and `GameAndUI` input modes |
 | F5 | occlusion culling on/off |
 | F7 | reload UI documents, `DefaultUi.ini` and `.po` files |

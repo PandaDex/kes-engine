@@ -1,7 +1,5 @@
 #pragma once
 
-// Renderer backends. Which ones exist in a build is decided at configure time
-// (see KES_RENDERERS_<PLATFORM> in engine/CMakeLists.txt).
 enum class RendererBackend
 {
     Auto = 0, // platform's preferred backend, falling back in priority order
@@ -14,7 +12,7 @@ enum class WindowMode
 {
     Fullscreen = 0, // exclusive fullscreen, changes the display mode
     WindowedFullscreen = 1, // borderless window covering the display at desktop resolution
-    Windowed = 2, // regular resizable window
+    Windowed = 2,
 };
 
 struct IntPoint
@@ -26,16 +24,13 @@ struct IntPoint
     bool operator!=(const IntPoint& other) const { return !(*this == other); }
 };
 
-// Startup defaults. Player-facing values (resolution, window mode, vsync, ...)
-// are owned by GameSettings and only fall back to these when no settings
-// file exists yet.
+// Player-facing values live in GameSettings and only fall back to these without a settings file.
 struct AppConfig
 {
     int windowWidth = 1280;
     int windowHeight = 720;
     WindowMode windowMode = WindowMode::Windowed;
 
-    // Base internal render resolution. GameSettings' resolution scale is applied on top.
     int renderWidth = 1920;
     int renderHeight = 1080;
 
@@ -43,9 +38,8 @@ struct AppConfig
     bool preferIntegerPresentationScale = true;
 
     bool vsync = true;
-    float frameRateLimit = 0.0f; // 0 = unlimited
+    float frameRateLimit = 0.0f;
 
-    // Preferred renderer. Ignored when the platform forces a single backend.
-    // Overridden by "-renderer=<name>" on the command line or KES_RENDERER env var.
+    // Overridden by -renderer=<name> or KES_RENDERER; ignored when the platform forces a backend.
     RendererBackend renderer = RendererBackend::Auto;
 };

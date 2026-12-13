@@ -1,5 +1,3 @@
-// Decal atlases: tile allocation, texture loading into tiles, and the
-// per-frame material values of the decals (render_common.h).
 #include "render_common.h"
 
 #include <algorithm>
@@ -230,7 +228,6 @@ namespace render
         const bool srgb = DecalAtlasSrgb(layer);
         const bool fileSrgb = (texture.flags & TextureFileFlag_Srgb) != 0;
 
-        // Same format and color space, square: copy the mips from the one that has the tile size.
         if (texture.version >= 2 && texture.format == format && fileSrgb == srgb && texture.width == texture.height &&
             IsPowerOfTwo(texture.width))
         {
@@ -252,7 +249,6 @@ namespace render
             }
         }
 
-        // Decode the smallest mip that is still at least the tile size.
         std::vector<uint8_t> rgba;
         uint32_t width = texture.width;
         uint32_t height = texture.height;

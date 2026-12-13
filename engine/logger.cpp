@@ -283,6 +283,7 @@ namespace
     std::mutex g_listenerMutex;
     LogListener g_listener = nullptr;
     void* g_listenerUser = nullptr;
+    std::vector<std::pair<LogListener, void*>> g_extraListeners;
 
     void WriteMessage(LogSource source, const std::string& message)
     {
@@ -296,6 +297,8 @@ namespace
         std::lock_guard<std::mutex> lock(g_listenerMutex);
         if (g_listener)
             g_listener(message, source == LogSource::Game, g_listenerUser);
+        for (const auto& [listener, user] : g_extraListeners)
+            listener(message, source == LogSource::Game, user);
     }
 }
 
@@ -393,6 +396,20 @@ void SetLogListener(LogListener listener, void* user)
     std::lock_guard<std::mutex> lock(g_listenerMutex);
     g_listener = listener;
     g_listenerUser = user;
+}
+
+void AddLogListener(LogListener listener, void* user)
+{
+    if (!listener)
+        return;
+    std::lock_guard<std::mutex> lock(g_listenerMutex);
+    g_extraListeners.emplace_back(listener, user);
+}
+
+void RemoveLogListener(LogListener listener, void* user)
+{
+    std::lock_guard<std::mutex> lock(g_listenerMutex);
+    std::erase(g_extraListeners, std::pair<LogListener, void*>(listener, user));
 }
 
 void EngineLog(const std::string& message)

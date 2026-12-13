@@ -22,6 +22,7 @@
 #include "ent_player.h"
 #include "ent_player_start.h"
 #include "ent_fog_volume.h"
+#include "ent_water_volume.h"
 #include "ent_post_process_volume.h"
 #include "ent_skybox.h"
 #include "ent_trigger.h"
@@ -32,6 +33,16 @@
 namespace
 {
     constexpr const char* kBuiltInPlayerClassName = ENGINE_DEFAULT_PLAYER_CLASS_NAME;
+
+    std::string ExpandShortMapName(std::string name)
+    {
+        const size_t slash = name.find_last_of("/\\");
+        if (name.find('.', slash == std::string::npos ? 0 : slash) == std::string::npos)
+            name += ".mapc";
+        if (slash == std::string::npos)
+            name = "maps/" + name;
+        return name;
+    }
 
     template<typename T>
     static void RegisterBuiltInEntityClass(EntityFactoryRegistry& registry, const char* className)
@@ -52,8 +63,7 @@ namespace
         return buffer;
     }
 
-    // Editor geometry -> engine mesh. The axis swap mirrors the geometry, which
-    // also flips triangle winding, so every triangle is re-wound here.
+    // The axis swap mirrors the geometry, which flips winding, so every triangle is re-wound.
     MeshData ConvertMesh(const MapMesh& source)
     {
         MeshData mesh;
@@ -113,6 +123,7 @@ bool World::Init(Camera* mainCamera, InputState* input)
     RegisterBuiltInEntityClasses();
     for (const auto& [className, factory] : customEntityFactories)
         entityFactories.Register(className, factory);
+    initialized = true;
     EngineLog("World initialization complete.");
     return true;
 }
@@ -120,7 +131,10 @@ bool World::Init(Camera* mainCamera, InputState* input)
 void World::Shutdown()
 {
     KES_ZONE_FN(WORLD);
-    EngineLog("World shutdown begin.");
+    const bool wasInitialized = initialized;
+    initialized = false;
+    if (wasInitialized)
+        EngineLog("World shutdown begin.");
     pendingMapLoad.clear();
     currentMapName.clear();
     paused = false;
@@ -130,19 +144,21 @@ void World::Shutdown()
     gameContext.mainCamera = nullptr;
     gameContext.input = nullptr;
     SyncContext();
-    EngineLog("World shutdown complete.");
+    if (wasInitialized)
+        EngineLog("World shutdown complete.");
 }
 
 void World::Update(float dt)
 {
     KES_ZONE_FN(WORLD);
-    // While paused, per-frame scene state that entities set (fog, post-process
-    // volumes) is kept as it was, so the paused frame looks the same.
+    // While paused, entity-set scene state (fog, post-process volumes) is kept so the paused frame looks the same.
     if (!paused)
     {
         scene.GetFog() = {};
         scene.ClearSubmittedPostProcessLayers();
         scene.ClearSubmittedPointLights();
+        scene.ClearSubmittedWaterSurfaces();
+        scene.UpdateWaterRipples(dt);
         entities.Update(dt);
         mapScript.Update(dt);
         entities.DestroyPending();
@@ -198,10 +214,24 @@ bool World::LoadMap(const char* mapName)
 
     CompiledMap map;
     std::string error;
-    if (!mapName || !mapName[0] || !LoadCompiledMap(mapName, map, &error))
+    std::string shortName;
+    bool loaded = mapName && mapName[0] && LoadCompiledMap(mapName, map, &error);
+    if (!loaded && mapName && mapName[0])
     {
-        // The file is read before anything is torn down, so a bad map name
-        // (typo in a trigger, missing pak) leaves the current level playable.
+        shortName = ExpandShortMapName(mapName);
+        if (shortName != mapName && LoadCompiledMap(shortName.c_str(), map, nullptr))
+        {
+            mapName = shortName.c_str();
+            loaded = true;
+        }
+        else if (shortName != mapName)
+            error += " (also tried " + shortName + ")";
+    }
+    lastMapLoadError.clear();
+    if (!loaded)
+    {
+        lastMapLoadError = (mapName && mapName[0]) ? error : "No map name given.";
+        // Read before anything is torn down, so a bad map name leaves the current level playable.
         EngineLogf("LoadMap failed for %s: %s%s", mapName ? mapName : "<null>", error.c_str(),
             currentMapName.empty() ? "" : " Keeping the current level.");
         return false;
@@ -324,14 +354,13 @@ void World::ClearLevelState()
     collision.Clear();
     audio.ClearAcousticGeometry();
     scene.Clear();
-    gameContext.activeCameraEntityId = 0; // the camera entity is gone
+    gameContext.activeCameraEntityId = 0;
     SyncContext();
 }
 
 void World::InstantiateMap(const CompiledMap& map)
 {
     KES_ZONE_FN(WORLD);
-    // Materials. "" (faces without a material) and missing files use the default material.
     MaterialHandle defaultMaterial = 0;
     auto getDefaultMaterial = [&]()
     {
@@ -356,7 +385,6 @@ void World::InstantiateMap(const CompiledMap& map)
         return index < materials.size() ? materials[index] : getDefaultMaterial();
     };
 
-    // World geometry, collision and the acoustic scene (physics materials of the faces).
     const bool acoustics = audio.IsSpatialAudioActive();
     std::vector<AcousticMesh> acousticMeshes;
     for (const MapMesh& mesh : map.meshes)
@@ -382,7 +410,6 @@ void World::InstantiateMap(const CompiledMap& map)
         collision.AddConvex({}, hull.planes, hull.boundsMin, hull.boundsMax);
     }
 
-    // Entities, created by class name. Keyvalues go through Entity::ApplyProperty.
     std::vector<Entity*> spawned(map.entities.size(), nullptr);
     for (size_t index = 0; index < map.entities.size(); ++index)
     {
@@ -441,8 +468,7 @@ void World::InstantiateMap(const CompiledMap& map)
     LinkMapScript(map, spawned);
 }
 
-// Links are registered after every entity exists, so each can be checked against the ports
-// of both ends. Mismatches are logged but kept: ports are only a declaration.
+// Mismatched ports are logged but kept: ports are only a declaration.
 void World::LinkMapScript(const CompiledMap& map, const std::vector<Entity*>& spawned)
 {
     for (size_t index = 0; index < map.entities.size(); ++index)
@@ -502,10 +528,10 @@ void World::RegisterBuiltInEntityClasses()
     RegisterBuiltInEntityClass<SkyboxEntity>(entityFactories, "SkyboxEntity");
     RegisterBuiltInEntityClass<CameraEntity>(entityFactories, "CameraEntity");
     RegisterBuiltInEntityClass<FogVolumeEntity>(entityFactories, "FogVolumeEntity");
+    RegisterBuiltInEntityClass<WaterVolumeEntity>(entityFactories, "WaterVolumeEntity");
     RegisterBuiltInEntityClass<PostProcessVolumeEntity>(entityFactories, "PostProcessVolumeEntity");
     RegisterBuiltInEntityClass<AudioSourceEntity>(entityFactories, "AudioSourceEntity");
     RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "SkinnedModelEntity");
-    // A static mesh is a model without animation; same entity, clearer name in the editor.
     RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "StaticMeshEntity");
     RegisterBuiltInEntityClass<BrushEntity>(entityFactories, "BrushEntity");
     RegisterBuiltInEntityClass<LogicRelayEntity>(entityFactories, "LogicRelayEntity");

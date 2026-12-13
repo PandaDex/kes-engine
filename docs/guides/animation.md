@@ -31,6 +31,7 @@ A graph is a node network ending in one **Output Pose** node:
 | Layer Blend | blends a layer over a base only from one bone down, e.g. the upper body |
 | Select by Bool, Select by Int | picks a pose and cross-fades when the choice changes |
 | State Machine | one state at a time, with transitions. Each state has its own graph. |
+| Ragdoll | physics pose from the model's bone colliders (see below) |
 | Float, Bool, Int Parameter | values set by game code |
 | Math, Compare, Logic, Map Range | arithmetic on parameters |
 
@@ -48,6 +49,20 @@ A transition has a cross-fade duration, an optional exit time (wait until the st
 Condition operators: `IsTrue`, `IsFalse`, `Greater`, `Less`, `GreaterEqual`, `LessEqual`, `Equal`, `NotEqual`, `Triggered`.
 
 Entering a state restarts its clips and nested state machines. A transition that interrupts a cross-fade blends from the current pose. While the preview plays, the active state is outlined and each state shows its blend weight.
+
+### Ragdolls
+
+A **Ragdoll** node simulates the model's bone colliders (set up in the Model tab) while its pose reaches the output with any weight. Its Pose input is where the simulation starts from. Usually it sits in its own state:
+
+1. Add a `Ragdoll` state to the state machine and put a Ragdoll node in its graph, fed by the pose it should fall from.
+2. Add a transition from Any state to it on a bool, e.g. `Dead IsTrue`, and one back on `Dead IsFalse`.
+3. Call `SetAnimBool("Dead", true)` from code.
+
+When the ragdoll starts, the bone colliders become dynamic bodies and keep the speed the animation gave them. Each collider's bone is joined to the nearest parent bone that has a collider, with ball joints limited by ConeAngle and TwistAngle (degrees, around the rest pose). Damping slows the limbs' spinning. Bones without a collider keep the start pose. The parts of one ragdoll don't collide with each other.
+
+When the Ragdoll node stops reaching the output (after the transition back has faded out), the colliders return to following the animation and the entity is where it was, as if the ragdoll never happened. The entity's own position doesn't follow the ragdoll.
+
+`IsRagdollActive()` tells whether one is running. A model without bone colliders, or a Dynamic one, logs a warning and the node passes its input through.
 
 ## Driving it from code
 

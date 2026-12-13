@@ -65,19 +65,16 @@ bool AudioSystem::Init()
     monoScratch.assign(static_cast<size_t>(kBlockFrames), 0.0f);
     spatialUpdates.reserve(kMaxVoices);
 
-    // The mixer works in one fixed format; SDL converts to whatever the
-    // hardware wants. Resident clips are converted to this format when loaded.
+    // One fixed mixer format; SDL converts to the hardware's. Resident clips are converted when loaded.
     deviceSpec = { SDL_AUDIO_F32, 2, 48000 };
     stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &deviceSpec, &AudioSystem::SDLAudioCallback, this);
     if (!stream)
     {
-        // No audio device (headless machine, no sound card, driver error):
-        // run silent instead of failing startup. Play calls return 0.
+        // No audio device: run silent instead of failing startup.
         EngineLogf("No audio output (%s); continuing without sound.", SDL_GetError());
         return true;
     }
 
-    // Before the device starts pulling blocks.
     if (spatialSettings.enabled && !spatial.Init(deviceSpec.freq, kBlockFrames, spatialSettings) && SpatialAudio::IsCompiledIn())
         EngineLog("Spatial audio unavailable; 3D sounds use stereo panning.");
 
@@ -90,10 +87,11 @@ bool AudioSystem::Init()
 void AudioSystem::Shutdown()
 {
     KES_ZONE_FN(AUDIO);
-    EngineLog("Audio system shutdown begin.");
+    const bool running = stream || mutex;
+    if (running)
+        EngineLog("Audio system shutdown begin.");
     if (stream)
     {
-        // Closes the device; the callback is not called again afterwards.
         SDL_DestroyAudioStream(stream);
         stream = nullptr;
     }
@@ -109,7 +107,8 @@ void AudioSystem::Shutdown()
         SDL_DestroyMutex(mutex);
         mutex = nullptr;
     }
-    EngineLog("Audio system shutdown complete.");
+    if (running)
+        EngineLog("Audio system shutdown complete.");
 }
 
 void AudioSystem::Update(float dt)
@@ -295,8 +294,7 @@ AudioVoiceId AudioSystem::AddVoice(AudioVoice voice)
     }
     else
     {
-        // Full: replace the quietest voice that isn't looping (ambience, music
-        // would never come back), if it is quieter than the new sound.
+        // Never replace a looping voice (ambience, music would never come back).
         AudioVoice* quietest = nullptr;
         for (AudioVoice& existing : voices)
         {
@@ -597,7 +595,7 @@ void AudioSystem::SetVoiceVolume(AudioVoiceId id, float volume)
     SDL_UnlockMutex(mutex);
 }
 
-// Runs on SDL's audio thread whenever the device needs more data.
+// SDL's audio thread.
 void AudioSystem::SDLAudioCallback(void* userdata, SDL_AudioStream* stream, int additionalAmount, int totalAmount)
 {
     (void)totalAmount;
@@ -645,8 +643,7 @@ void AudioSystem::ComputeVoiceGains(const AudioVoice& voice, float outGains[2]) 
     outGains[1] *= distanceGain * (pan >= 0.0f ? 1.0f : 1.0f + pan);
 }
 
-// Frame `frame` of the voice's clip. Streamed clips decode QOA frames into two
-// slots, so reading across a frame boundary doesn't decode the same one twice.
+// Streamed clips decode QOA frames into two slots, so crossing a frame boundary doesn't decode twice.
 bool AudioSystem::ReadFrame(AudioVoice& voice, int frame, float& left, float& right)
 {
     const AudioClip& clip = *voice.clip;
@@ -683,8 +680,7 @@ double AudioSystem::GetVoiceStep(const AudioVoice& voice) const
     return (std::max)(voice.pitch, 0.01f) * static_cast<double>(rate) / deviceSpec.freq;
 }
 
-// Consumes stream audio at playback speed without mixing it (inaudible or
-// culled), so it stays in sync with what was queued.
+// Consumes stream audio without mixing it (inaudible or culled), so it stays in sync.
 void AudioSystem::AdvanceStream(AudioVoice& voice, double frames)
 {
     AudioPcmQueue& pcm = voice.pcm;
@@ -710,8 +706,7 @@ void AudioSystem::RenderStream(AudioVoice& voice, int frameCount, Sink&& sink)
     const double end = static_cast<double>(pcm.writeFrame);
     if (pcm.buffering && end - pcm.readFrame >= static_cast<double>(pcm.prebufferFrames) + 2.0)
         pcm.buffering = false;
-    // Too far behind the writer (clock drift, a burst after a stall): jump
-    // forward so the delay never keeps growing.
+    // Too far behind the writer (clock drift, a stall): jump forward so the delay never keeps growing.
     if (end - pcm.readFrame > static_cast<double>(pcm.maxLatencyFrames))
         pcm.readFrame = end - static_cast<double>(pcm.prebufferFrames);
     if (pcm.buffering)
@@ -808,8 +803,7 @@ void AudioSystem::RenderClip(AudioVoice& voice, int frameCount, Sink&& sink)
 
 void AudioSystem::MixVoice(AudioVoice& voice, const float targetGains[2], float* outSamples, int frameCount)
 {
-    // Gains ramp across the buffer: a moving 3D sound or a volume change
-    // would otherwise jump between buffers and click.
+    // Gains ramp across the buffer, otherwise moving sounds and volume changes click.
     const float startLeft = voice.gainApplied ? voice.appliedGain[0] : targetGains[0];
     const float startRight = voice.gainApplied ? voice.appliedGain[1] : targetGains[1];
     const float inverseCount = 1.0f / static_cast<float>(frameCount);
@@ -883,7 +877,6 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
             voice.playing = false;
     }
 
-    // Only the loudest voices are mixed; the rest keep their place in the clip.
     if (mixOrder.size() > kMaxMixedVoices)
     {
         std::nth_element(mixOrder.begin(), mixOrder.begin() + kMaxMixedVoices, mixOrder.end(),

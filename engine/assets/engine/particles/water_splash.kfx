@@ -1,0 +1,310 @@
+// Particles below the water are killed, so keep the origin on the surface.
+
+System
+{
+    Version = 1
+    Warmup = 0
+}
+
+Emitter
+{
+    Name = "Droplets"
+    Enabled = true
+    LocalSpace = false
+    MaxParticles = 80
+    Duration = 0.1
+    Loop = false
+    LoopCount = 0
+    Delay = 0
+    Seed = 0
+}
+
+Emitter
+{
+    Name = "Crown"
+    Enabled = true
+    LocalSpace = false
+    MaxParticles = 60
+    Duration = 0.1
+    Loop = false
+    LoopCount = 0
+    Delay = 0
+    Seed = 0
+}
+
+Emitter
+{
+    Name = "Foam"
+    Enabled = true
+    LocalSpace = false
+    MaxParticles = 16
+    Duration = 0.1
+    Loop = false
+    LoopCount = 0
+    Delay = 0
+    Seed = 0
+}
+
+Module
+{
+    Emitter = 0
+    Stage = EmitterUpdate
+    Type = SpawnBurst
+    Enabled = true
+    Param.Time = "0"
+    Param.Count = "40"
+}
+
+Module
+{
+    Emitter = 0
+    Stage = ParticleSpawn
+    Type = InitializeParticle
+    Enabled = true
+    Param.Lifetime = "random uniform 0.5 ; 1.0"
+    Param.Color = "0.8 0.9 1 0.85"
+    Param.SpriteSize = "random uniform 0.04 0.04 ; 0.1 0.1"
+    Param.Mass = "1"
+}
+
+Module
+{
+    Emitter = 0
+    Stage = ParticleSpawn
+    Type = ShapeLocation
+    Enabled = true
+    Param.Shape = "Ring"
+    Param.Radius = "0.2"
+}
+
+Module
+{
+    Emitter = 0
+    Stage = ParticleSpawn
+    Type = AddVelocity
+    Enabled = true
+    Param.Mode = "Cone"
+    Param.Speed = "random uniform 2 ; 4.5"
+    Param.ConeAxis = "0 1 0"
+    Param.ConeAngle = "25"
+}
+
+Module
+{
+    Emitter = 0
+    Stage = ParticleUpdate
+    Type = Gravity
+    Enabled = true
+    Param.Acceleration = "0 -9.8 0"
+}
+
+Module
+{
+    Emitter = 0
+    Stage = ParticleUpdate
+    Type = KillVolume
+    Enabled = true
+    Param.Shape = "Box"
+    Param.Space = "Local"
+    Param.Center = "0 -5 0"
+    Param.Size = "100 9.9 100"
+}
+
+Module
+{
+    Emitter = 0
+    Stage = ParticleUpdate
+    Type = ScaleColor
+    Enabled = true
+    Param.Scale = "gradient NormalizedAge ; 0 1 1 1 1 ; 0.7 1 1 1 0.8 ; 1 1 1 1 0"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = EmitterUpdate
+    Type = SpawnBurst
+    Enabled = true
+    Param.Time = "0"
+    Param.Count = "30"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleSpawn
+    Type = InitializeParticle
+    Enabled = true
+    Param.Lifetime = "random uniform 0.35 ; 0.6"
+    Param.Color = "0.85 0.92 1 0.6"
+    Param.SpriteSize = "random uniform 0.12 0.12 ; 0.25 0.25"
+    Param.Mass = "1"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleSpawn
+    Type = ShapeLocation
+    Enabled = true
+    Param.Shape = "Ring"
+    Param.Radius = "0.3"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleSpawn
+    Type = AddVelocity
+    Enabled = true
+    Param.Mode = "Cone"
+    Param.Speed = "random uniform 1 ; 2.2"
+    Param.ConeAxis = "0 1 0"
+    Param.ConeAngle = "55"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleUpdate
+    Type = Gravity
+    Enabled = true
+    Param.Acceleration = "0 -9.8 0"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleUpdate
+    Type = KillVolume
+    Enabled = true
+    Param.Shape = "Box"
+    Param.Space = "Local"
+    Param.Center = "0 -5 0"
+    Param.Size = "100 9.9 100"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleUpdate
+    Type = ScaleColor
+    Enabled = true
+    Param.Scale = "gradient NormalizedAge ; 0 1 1 1 1 ; 0.7 1 1 1 0.8 ; 1 1 1 1 0"
+}
+
+Module
+{
+    Emitter = 1
+    Stage = ParticleUpdate
+    Type = ScaleSize
+    Enabled = true
+    Param.Scale = "curve NormalizedAge 1 1 ; 0 0.6 ; 1 1.6"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = EmitterUpdate
+    Type = SpawnBurst
+    Enabled = true
+    Param.Time = "0"
+    Param.Count = "8"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = ParticleSpawn
+    Type = InitializeParticle
+    Enabled = true
+    Param.Lifetime = "random uniform 1.5 ; 2.5"
+    Param.Color = "0.9 0.95 1 0.55"
+    Param.SpriteSize = "random uniform 0.3 0.3 ; 0.6 0.6"
+    Param.SpriteRotation = "random uniform 0 ; 360"
+    Param.Mass = "1"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = ParticleSpawn
+    Type = ShapeLocation
+    Enabled = true
+    Param.Shape = "Cylinder"
+    Param.Radius = "0.35"
+    Param.Height = "0"
+    Param.Offset = "0 0.02 0"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = ParticleSpawn
+    Type = AddVelocity
+    Enabled = true
+    Param.Mode = "FromCenter"
+    Param.Speed = "0.4"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = ParticleUpdate
+    Type = Drag
+    Enabled = true
+    Param.Drag = "1.5"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = ParticleUpdate
+    Type = ScaleSize
+    Enabled = true
+    Param.Scale = "curve NormalizedAge 1 1 ; 0 0.6 ; 1 1.8"
+}
+
+Module
+{
+    Emitter = 2
+    Stage = ParticleUpdate
+    Type = ScaleColor
+    Enabled = true
+    Param.Scale = "gradient NormalizedAge ; 0 1 1 1 0 ; 0.1 1 1 1 1 ; 1 1 1 1 0"
+}
+
+Renderer
+{
+    Emitter = 0
+    Type = Sprite
+    Enabled = true
+    Param.Material = "engine/materials/water_droplet.mat"
+    Param.Blend = "Alpha"
+    Param.Lit = "true"
+    Param.Alignment = "Velocity"
+    Param.VelocityStretch = "0.03"
+}
+
+Renderer
+{
+    Emitter = 1
+    Type = Sprite
+    Enabled = true
+    Param.Material = "engine/materials/water_droplet.mat"
+    Param.Blend = "Alpha"
+    Param.Lit = "true"
+}
+
+Renderer
+{
+    Emitter = 2
+    Type = Sprite
+    Enabled = true
+    Param.Material = "engine/materials/water_droplet.mat"
+    Param.Blend = "Alpha"
+    Param.Lit = "true"
+    Param.Alignment = "Axis"
+    Param.Axis = "0 1 0"
+}
+

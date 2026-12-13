@@ -46,12 +46,12 @@ struct SceneObject
     // Per material slot of the mesh sections; a missing or 0 entry draws with `material`.
     std::vector<MaterialHandle> slotMaterials;
     uint32_t skinMatrixCount = 0;
-    std::vector<float> skinMatrices; // skinMatrixCount * 16, empty for static objects
+    std::vector<float> skinMatrices;
     // Used instead of transform when set. transform.position is still used for sorting, so keep it in sync.
     bool useWorldMatrix = false;
     float worldMatrix[16] = {};
     bool active = true;
-    int forcedLod = -1; // >= 0: always this LOD instead of picking by screen size
+    int forcedLod = -1;
     OccluderMode occluder = OccluderMode::Auto;
     bool occlusionCulled = true;
     bool receiveDecals = true;
@@ -67,8 +67,7 @@ struct Light
     float spotAngle = 45.0f; // full cone angle, degrees
     Transform transform;
     bool active = true;
-    // The first shadowed directional light gets the sun cascades; spot and
-    // point lights get tiles in the local shadow atlas (nearest to the camera first).
+    // The first shadowed directional light gets the sun cascades; local lights get atlas tiles.
     bool castShadows = false;
 };
 
@@ -76,25 +75,19 @@ enum DecalChannels : uint32_t
 {
     DecalChannel_BaseColor = 1u << 0,
     DecalChannel_Normal = 1u << 1,
-    DecalChannel_Surface = 1u << 2, // metallic + roughness
+    DecalChannel_Surface = 1u << 2,
     DecalChannel_Emissive = 1u << 3,
     DecalChannel_All = 0xFu,
 };
 
-// Box-projected decal on opaque lit surfaces, drawn from a .mat material
-// (base color + alpha, normal and metallicRoughness textures and values).
-// The box is centered on transform.position, transform.scale is its size in
-// meters (x width, y height, z depth) and it projects along
-// Vector3DirectionFromRotation(transform.rotation), like a spot light; roll
-// turns the image. Decals overlapping on a surface blend by sortOrder, then id.
+// transform.scale is the box size (x width, y height, z depth); projects along the rotation like a spot light.
 struct Decal
 {
     uint32_t id = 0;
     Transform transform;
     MaterialHandle material = 0;
-    float color[4] = { 1.0f, 1.0f, 1.0f, 1.0f }; // tint, a = opacity
+    float color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     float normalStrength = 1.0f;
-    // Surfaces turned away from the projection fade out between these angles (degrees).
     float angleFadeStart = 60.0f;
     float angleFadeEnd = 80.0f;
     float depthFade = 0.25f; // share of the box depth faded out at its front and back
@@ -114,10 +107,10 @@ struct SkySettings
     float sunSize = 2.5f;
     float sunIntensity = 1.15f;
     float horizonExponent = 1.6f;
-    float ambientIntensity = 1.0f; // scales the sky's ambient light and reflections
+    float ambientIntensity = 1.0f;
     uint32_t environment = 0; // EnvironmentHandle of a .env; 0 = the gradient
-    float environmentRotation = 0.0f; // degrees about +Y
-    float skyIntensity = 1.0f; // background brightness of the .env sky
+    float environmentRotation = 0.0f;
+    float skyIntensity = 1.0f;
     bool active = false;
     uint64_t ownerEntityId = 0;
 };
@@ -136,71 +129,60 @@ struct FogSettings
 
 enum class Tonemapper : int32_t
 {
-    ACES = 0, // Hill's fit of the ACES RRT+ODT
+    ACES = 0,
     AgX = 1,
-    Neutral = 2, // Khronos PBR Neutral
+    Neutral = 2,
     Reinhard = 3,
-    None = 4, // clamp
+    None = 4,
     Count
 };
 
-// Camera post processing: exposure (manual or eye adaptation), bloom, vignette,
-// colour grading, tonemapping, sharpening.
-// Exposure values are in EV (stops, powers of two).
+// Exposure values are in EV (stops).
 struct PostProcessSettings
 {
-    float exposureCompensation = 0.0f; // EV added on top of manual or auto exposure
+    float exposureCompensation = 0.0f;
 
     bool autoExposure = true;
-    // Range of the scene's average log2 luminance the eye adapts to. A darker
-    // scene than autoExposureMin stays dark; brighter than the max stays bright.
     float autoExposureMin = -5.0f;
     float autoExposureMax = 3.0f;
-    float adaptationSpeedUp = 3.0f; // towards a brighter scene, 1/s
-    float adaptationSpeedDown = 1.0f; // towards a darker scene, 1/s
+    float adaptationSpeedUp = 3.0f;
+    float adaptationSpeedDown = 1.0f;
 
-    float bloomIntensity = 0.05f; // 0 = off; share of the blurred image in the result
-    float bloomRadius = 1.0f; // upsample filter scale, ~0.5-2
+    float bloomIntensity = 0.05f;
+    float bloomRadius = 1.0f;
 
-    float vignetteIntensity = 0.0f; // 0 = off, 1 = strong
-    float vignetteSmoothness = 0.5f; // 0-1, falloff softness
+    float vignetteIntensity = 0.0f;
+    float vignetteSmoothness = 0.5f;
     float vignetteColor[3] = { 0.0f, 0.0f, 0.0f };
 
     Tonemapper tonemapper = Tonemapper::ACES;
 
-    // Grading before the tonemap (scene linear).
-    float temperature = 0.0f; // -1 (cooler) .. 1 (warmer), white balance around 6500 K
-    float tint = 0.0f; // -1 (green) .. 1 (magenta)
-    float saturation = 1.0f; // 0 = grey
-    float contrast = 1.0f; // around middle grey, in log space
+    float temperature = 0.0f;
+    float tint = 0.0f;
+    float saturation = 1.0f;
+    float contrast = 1.0f;
     float colorFilter[3] = { 1.0f, 1.0f, 1.0f };
 
-    // Lift / gamma / gain after the tonemap (display linear, 0-1).
-    float lift[3] = { 0.0f, 0.0f, 0.0f }; // added to the shadows, -1..1
-    float gamma[3] = { 1.0f, 1.0f, 1.0f }; // > 1 brightens the midtones
-    float gain[3] = { 1.0f, 1.0f, 1.0f }; // scales the highlights
+    float lift[3] = { 0.0f, 0.0f, 0.0f };
+    float gamma[3] = { 1.0f, 1.0f, 1.0f };
+    float gain[3] = { 1.0f, 1.0f, 1.0f };
 
-    float sharpen = 0.0f; // contrast adaptive sharpening, 0 = off, 1 = strong
+    float sharpen = 0.0f;
 
-    // Screen-space lighting (GraphicsOptions can switch each off).
     float ambientOcclusionIntensity = 1.0f; // 0 = off; exponent on the AO term
-    float ambientOcclusionRadius = 0.5f; // meters
+    float ambientOcclusionRadius = 0.5f;
     float contactShadowLength = 0.3f; // meters, 0 = off; the sun (or first directional light) only
-    float reflectionIntensity = 1.0f; // screen-space reflections, 0 = off, 1 = full
-    float reflectionMaxRoughness = 0.5f; // rougher surfaces keep the environment reflection
-    float reflectionMaxDistance = 30.0f; // meters a reflection ray travels
+    float reflectionIntensity = 1.0f;
+    float reflectionMaxRoughness = 0.5f;
+    float reflectionMaxDistance = 30.0f;
 
-    // Depth of field: sharp at the focus distance, fully blurred focusRange meters
-    // nearer or further away.
-    float depthOfFieldFocusDistance = 10.0f; // meters
-    float depthOfFieldFocusRange = 10.0f; // meters
+    float depthOfFieldFocusDistance = 10.0f;
+    float depthOfFieldFocusRange = 10.0f;
     float depthOfFieldMaxBlur = 0.0f; // blur radius in percent of the screen height, 0 = off
 
-    float motionBlurIntensity = 0.0f; // camera motion blur, fraction of a frame's motion; 0 = off
+    float motionBlurIntensity = 0.0f;
 };
 
-// Which PostProcessSettings fields a layer sets. Fields it doesn't set keep
-// the value from the layers below.
 enum PostProcessOverride : uint32_t
 {
     PostProcessOverride_ExposureCompensation = 1u << 0,
@@ -237,9 +219,7 @@ enum PostProcessOverride : uint32_t
     PostProcessOverride_All = (1u << 31) - 1u,
 };
 
-// One contribution to the final post-process settings. Layers are applied in
-// ascending priority over the scene defaults; each blends its overridden
-// fields in by weight (0-1). Booleans switch once the weight passes 0.5.
+// Applied in ascending priority, blending overridden fields by weight; booleans switch past 0.5.
 struct PostProcessLayer
 {
     PostProcessSettings settings;
@@ -250,10 +230,7 @@ struct PostProcessLayer
 
 using PostProcessLayerId = uint32_t;
 
-// Shadowless point light for the clustered light list (particle lights,
-// muzzle flashes, sparks). Hundreds can be on screen; they don't use the 32
-// regular light slots. color is linear radiance before the pi scale regular
-// lights get, like Light::color * Light::intensity.
+// color is linear radiance before the pi scale regular lights get.
 using ScenePointLight = ParticleLightInstance;
 
 struct SceneParticleSprites
@@ -261,7 +238,7 @@ struct SceneParticleSprites
     ParticleSpriteSettings settings;
     MaterialHandle material = 0;
     std::vector<ParticleSpriteInstance> sprites;
-    Vector3 center; // for sorting against other particle batches
+    Vector3 center;
 };
 
 struct SceneParticleRibbon
@@ -272,13 +249,11 @@ struct SceneParticleRibbon
     Vector3 center;
 };
 
-// Camera-independent particle render data, rebuilt every frame by
-// ParticleWorld; renderers expand it into quads and strips.
 struct SceneParticles
 {
     std::vector<SceneParticleSprites> sprites;
     std::vector<SceneParticleRibbon> ribbons;
-    std::vector<SceneObject> meshObjects; // mesh particles, drawn like scene objects
+    std::vector<SceneObject> meshObjects;
     std::vector<ScenePointLight> lights;
 
     void Clear()
@@ -290,8 +265,35 @@ struct SceneParticles
     }
 };
 
-// Blends `layers` (any order) over `base`.
 PostProcessSettings ResolvePostProcessLayers(const PostProcessSettings& base, const PostProcessLayer* const* layers, size_t count);
+
+struct WaterRipple
+{
+    Vector3 position;
+    float amplitude = 0.05f;
+    float wavelength = 0.6f;
+    float speed = 1.2f;
+    float lifetime = 2.5f;
+    float age = 0.0f;
+};
+
+struct WaterSurfaceWaves
+{
+    Vector3 boundsMin;
+    Vector3 boundsMax;
+    Vector3 direction = { 1.0f, 0.0f, 0.0f };
+    float height = 0.0f;
+    float length = 8.0f;
+    float speed = 1.0f;
+    float time = 0.0f;
+    float refraction = 1.0f;
+    float clarity = 10.0f;
+    float caustics = 1.0f;
+    float shoreFoam = 1.0f;
+};
+
+constexpr size_t kMaxWaterRipples = 64;
+constexpr size_t kMaxWaterSurfaces = 4;
 
 class Scene
 {
@@ -327,33 +329,34 @@ public:
     FogSettings& GetFog() { return fog; }
     const FogSettings& GetFog() const { return fog; }
 
-    // Post processing. Game code changes the defaults or adds layers (kept
-    // until removed, also across map loads); volumes submit a layer every
-    // frame. The renderer uses GetPostProcess(), resolved once per frame.
+    // Code layers persist across map loads; volumes submit a layer every frame.
     PostProcessSettings& GetPostProcessDefaults() { return postProcessDefaults; }
     const PostProcessSettings& GetPostProcessDefaults() const { return postProcessDefaults; }
     PostProcessLayerId AddPostProcessLayer(const PostProcessLayer& layer);
     PostProcessLayer* FindPostProcessLayer(PostProcessLayerId id);
     bool RemovePostProcessLayer(PostProcessLayerId id);
-    void SubmitPostProcessLayer(const PostProcessLayer& layer); // this frame only
+    void SubmitPostProcessLayer(const PostProcessLayer& layer);
     void ClearSubmittedPostProcessLayers();
     void ResolvePostProcess();
     const PostProcessSettings& GetPostProcess() const { return postProcess; }
-    // Snap eye adaptation to the current scene next frame (after a teleport, cut, map load).
     void ResetExposureAdaptation() { ++exposureResetSerial; }
-    uint32_t GetExposureResetSerial() const { return exposureResetSerial; } // renderers snap when it changes
+    uint32_t GetExposureResetSerial() const { return exposureResetSerial; }
 
-    // Particles, rebuilt by ParticleWorld every frame.
     SceneParticles& GetParticles() { return particles; }
     const SceneParticles& GetParticles() const { return particles; }
 
-    // Shadowless point lights for this frame only (cleared at the start of
-    // every World::Update). Use for short flashes; Light/CreateLight for lasting lights.
+    // This frame only: cleared at the start of every World::Update.
     void SubmitPointLight(const ScenePointLight& light) { submittedPointLights.push_back(light); }
     void ClearSubmittedPointLights() { submittedPointLights.clear(); }
     const std::vector<ScenePointLight>& GetSubmittedPointLights() const { return submittedPointLights; }
 
-    // Keeps the post-process defaults and the code layers.
+    void AddWaterRipple(const WaterRipple& ripple);
+    void UpdateWaterRipples(float dt);
+    const std::vector<WaterRipple>& GetWaterRipples() const { return waterRipples; }
+    void SubmitWaterSurface(const WaterSurfaceWaves& surface);
+    void ClearSubmittedWaterSurfaces() { waterSurfaces.clear(); }
+    const std::vector<WaterSurfaceWaves>& GetWaterSurfaces() const { return waterSurfaces; }
+
     void Clear();
 
     template<typename T>
@@ -382,17 +385,19 @@ public:
 
 private:
     std::vector<SceneObject> objects;
-    std::unordered_map<uint32_t, size_t> objectIndices; // id -> index in objects
+    std::unordered_map<uint32_t, size_t> objectIndices;
     std::vector<Light> lights;
     std::vector<Decal> decals;
     SkySettings sky;
     FogSettings fog;
     PostProcessSettings postProcessDefaults;
-    PostProcessSettings postProcess; // resolved
+    PostProcessSettings postProcess;
     std::vector<std::pair<PostProcessLayerId, PostProcessLayer>> postProcessLayers;
     std::vector<PostProcessLayer> submittedPostProcessLayers;
     SceneParticles particles;
     std::vector<ScenePointLight> submittedPointLights;
+    std::vector<WaterRipple> waterRipples;
+    std::vector<WaterSurfaceWaves> waterSurfaces;
     PostProcessLayerId nextPostProcessLayerId = 1;
     uint32_t exposureResetSerial = 0;
     EntityManager* entityManager = nullptr;

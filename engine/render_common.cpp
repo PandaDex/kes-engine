@@ -63,7 +63,6 @@ namespace render
             return r;
         }
 
-        // Up vector that isn't parallel to `forward`.
         Vector3 PickUp(const Vector3& forward)
         {
             return std::fabs(forward.y) > 0.99f ? Vector3{ 0.0f, 0.0f, 1.0f } : Vector3{ 0.0f, 1.0f, 0.0f };
@@ -328,12 +327,12 @@ namespace render
         Frustum f;
         for (int i = 0; i < 4; ++i)
         {
-            f.planes[0][i] = col(3, i) + col(0, i); // left
-            f.planes[1][i] = col(3, i) - col(0, i); // right
-            f.planes[2][i] = col(3, i) + col(1, i); // bottom
-            f.planes[3][i] = col(3, i) - col(1, i); // top
+            f.planes[0][i] = col(3, i) + col(0, i);
+            f.planes[1][i] = col(3, i) - col(0, i);
+            f.planes[2][i] = col(3, i) + col(1, i);
+            f.planes[3][i] = col(3, i) - col(1, i);
             f.planes[4][i] = col(2, i); // near (D3D depth 0..1)
-            f.planes[5][i] = col(3, i) - col(2, i); // far
+            f.planes[5][i] = col(3, i) - col(2, i);
         }
         for (auto& plane : f.planes)
         {
@@ -360,22 +359,20 @@ namespace render
         struct LightCandidate
         {
             const Light* light = nullptr;
-            float score = 0.0f; // lower first
+            float score = 0.0f;
             Vector3 center;
             float radius = 0.0f;
         };
 
-        // A light waiting to be binned, with the sphere it can reach.
         struct ClusterCandidate
         {
             GPULight gpu;
             Vector3 center;
             float radius = 0.0f;
-            const Light* source = nullptr; // scene lights only
+            const Light* source = nullptr;
         };
 
-        // Range sphere, or for a spot the sphere through its apex and cap rim
-        // (center R / (2 cos half) along the axis) when that one is smaller.
+        // For a spot, the sphere through its apex and cap rim when that one is smaller.
         void LocalLightBounds(const Light& light, Vector3& outCenter, float& outRadius)
         {
             const float range = std::max(light.range, 0.01f);
@@ -412,8 +409,7 @@ namespace render
             out.params[2] = -1.0f;
         }
 
-        // Stable cascade: a bounding sphere of the camera frustum slice, the
-        // projection snapped to whole shadow texels so edges don't shimmer.
+        // Stable cascade: frustum-slice bounding sphere, snapped to whole shadow texels so edges don't shimmer.
         Matrix4 BuildCascade(const Camera& camera, float aspect, float nearDepth, float farDepth, const Vector3& lightDir,
             int resolution, float& outTexelSize)
         {
@@ -441,7 +437,7 @@ namespace render
             float radius = 0.0f;
             for (const Vector3& corner : corners)
                 radius = std::max(radius, Vector3Length(corner - center));
-            radius = std::ceil(radius * 16.0f) / 16.0f; // stable size as the camera turns
+            radius = std::ceil(radius * 16.0f) / 16.0f;
 
             constexpr float kCasterExtend = 150.0f; // casters behind the slice (towers, terrain)
             const Vector3 shadowEye = center - lightDir * (radius + kCasterExtend);
@@ -449,8 +445,6 @@ namespace render
             const Matrix4 proj = MatrixOrthoOffCenterLH(-radius, radius, -radius, radius, 0.0f, radius * 2.0f + kCasterExtend);
             Matrix4 viewProj = MatrixMultiply(view, proj);
 
-            // Snap the world origin to a texel; moving the camera then shifts
-            // the projection by whole texels only.
             const float halfRes = static_cast<float>(resolution) * 0.5f;
             const Vector3 origin = TransformPoint(viewProj, { 0.0f, 0.0f, 0.0f });
             const float x = origin.x * halfRes;
@@ -469,11 +463,7 @@ namespace render
         float radius = 0.0f;
     };
 
-    // Bins local lights and decals into the cluster grid, lights in order until
-    // kMaxClusterLights. Decals are already culled and in blend order; one
-    // that touches no cluster keeps its slot. View space comes from the
-    // camera's own view matrix so it matches what the shader derives from
-    // uViewProj and the camera forward.
+    // Decals are already culled and in blend order; one that touches no cluster keeps its slot.
     static void BuildClusters(FrameSetup& out, const CameraViewData& camera, const std::vector<ClusterCandidate>& candidates,
         const std::vector<ClusterSphere>& decalSpheres, std::vector<const Light*>& outSources)
     {
@@ -502,7 +492,7 @@ namespace render
 
         struct Range
         {
-            int x0 = 0, x1 = -1, y0 = 0, y1 = -1, z0 = 0, z1 = -1; // empty by default
+            int x0 = 0, x1 = -1, y0 = 0, y1 = -1, z0 = 0, z1 = -1;
         };
         auto computeRange = [&](const Vector3& p, float r, Range& range)
         {
@@ -516,8 +506,7 @@ namespace render
             if (zMax < nearZ || zMin > farZ)
                 return false;
 
-            // x/z and y/z are monotonic in each variable for z > 0, so the
-            // box corners bound the projected sphere.
+            // x/z and y/z are monotonic for z > 0, so the box corners bound the projected sphere.
             float nx0 = 1e30f, nx1 = -1e30f, ny0 = 1e30f, ny1 = -1e30f;
             for (int iz = 0; iz < 2; ++iz)
             {
@@ -582,8 +571,8 @@ namespace render
             uint32_t count = counts[c];
             if (offset + count > static_cast<uint32_t>(kMaxClusterIndices))
                 count = static_cast<uint32_t>(kMaxClusterIndices) - offset;
-            out.clusterGrid[c] = offset << 8; // count is filled in below
-            counts[c] = count; // capacity
+            out.clusterGrid[c] = offset << 8;
+            counts[c] = count;
             offset += count;
         }
         out.clusterGrid.resize(counts.size() + offset, 0u);
@@ -612,8 +601,6 @@ namespace render
         fillRanges(decalRanges, kClusterCount);
     }
 
-    // Visible decals in blend order (sortOrder, then creation) with their
-    // box-space transforms. Material values come later in UpdateDecals.
     static void GatherDecals(FrameSetup& out, const Scene& scene, const Vector3& eye, std::vector<ClusterSphere>& outSpheres)
     {
         out.decals.clear();
@@ -638,7 +625,6 @@ namespace render
             float opacity = std::min(decal.color[3], 1.0f);
             if (decal.fadeDistance > 0.0f)
             {
-                // Linear fade over the last quarter of the distance.
                 const float distance = Vector3Length(decal.transform.position - eye);
                 opacity *= std::clamp((decal.fadeDistance - distance) / (decal.fadeDistance * 0.25f), 0.0f, 1.0f);
             }
@@ -658,8 +644,7 @@ namespace render
         {
             const Decal& decal = *candidate.decal;
             const Transform& t = decal.transform;
-            // Roll about the projection axis first, then pitch and yaw. Pitch is
-            // negated so the z axis is Vector3DirectionFromRotation, as for lights.
+            // Pitch is negated so the z axis is Vector3DirectionFromRotation, as for lights.
             const Matrix4 basis = MatrixMultiply(MatrixMultiply(RotationZ(t.rotation.z), RotationX(-t.rotation.x)), RotationY(t.rotation.y));
             const float half[3] = { std::fabs(t.scale.x) * 0.5f, std::fabs(t.scale.y) * 0.5f, std::fabs(t.scale.z) * 0.5f };
             GPUDecal gpu = {};
@@ -702,8 +687,8 @@ namespace render
 
     namespace
     {
-        constexpr float kShadowReferenceHeight = 1080.0f; // tile size: on-screen diameter at this height
-        constexpr int kShadowRefreshBudget = 16; // tiles redrawn per frame because a caster moved
+        constexpr float kShadowReferenceHeight = 1080.0f;
+        constexpr int kShadowRefreshBudget = 16;
 
         int AtlasCells(const ShadowAtlasCache& cache)
         {
@@ -719,7 +704,6 @@ namespace render
                     cache.cells[static_cast<size_t>(cy * cells + cx)] = value;
         }
 
-        // First free block aligned to its own size.
         bool AllocateTile(ShadowAtlasCache& cache, int size, int& outX, int& outY)
         {
             const int cells = AtlasCells(cache);
@@ -749,8 +733,6 @@ namespace render
             entry.contentValid = false;
         }
 
-        // `count` tiles of `size`, evicting the least recently used entries
-        // that aren't drawn this frame when the atlas is full.
         bool AllocateTiles(ShadowAtlasCache& cache, int size, int count, int outX[6], int outY[6])
         {
             for (;;)
@@ -790,9 +772,7 @@ namespace render
             return h;
         }
 
-        // A spot's one view or a point light's six (+X -X +Y -Y +Z -Z; the
-        // shader picks a face by the major axis). 92 degrees so filtering near
-        // face edges stays inside the tile.
+        // 92 degrees so filtering near face edges stays inside the tile.
         int LocalShadowMatrices(const Light& light, Matrix4 out[6])
         {
             const Vector3 position = light.transform.position;
@@ -814,10 +794,7 @@ namespace render
         }
     }
 
-    // Gives the shadow-casting lights among the binned cluster lights (nearest
-    // first) their atlas tiles. Tile size follows the light's on-screen size;
-    // a kept tile only shrinks once it is 4x too big, so it doesn't flip
-    // between two sizes while the camera moves.
+    // A kept tile only shrinks once it is 4x too big, so it doesn't flip between two sizes.
     static void AssignLocalShadows(FrameSetup& out, const std::vector<const Light*>& sources, const Vector3& eye, float yScale)
     {
         KES_ZONE_FN(RENDER);
@@ -884,8 +861,6 @@ namespace render
             wants.push_back(want);
         }
 
-        // Nearest lights first up to the tile limit, then shrink the largest
-        // tiles (farthest first) until all of them fit the atlas.
         int tileTotal = 0;
         size_t kept = 0;
         for (; kept < wants.size() && tileTotal + wants[kept].count <= kMaxShadowTiles; ++kept)
@@ -912,7 +887,6 @@ namespace render
             wants[static_cast<size_t>(pick)].size /= 2;
         }
 
-        // Largest tiles first: aligned power-of-two blocks then pack without gaps.
         std::vector<size_t> order(wants.size());
         for (size_t i = 0; i < order.size(); ++i)
             order[i] = i;
@@ -1006,8 +980,6 @@ namespace render
         KES_ZONE_FN(RENDER);
         ShadowAtlasCache& cache = out.shadowCache;
 
-        // Spheres where shadows may have changed: casters that moved (old and
-        // new place), appeared or went away.
         struct Sphere
         {
             Vector3 center;
@@ -1024,7 +996,7 @@ namespace render
             auto [it, inserted] = cache.casters.try_emplace(caster.key);
             ShadowAtlasCache::CasterRecord& record = it->second;
             if (record.seenFrame == cache.frame && !inserted)
-                continue; // another section of the same object
+                continue;
             if (inserted)
                 changed.push_back({ caster.center, caster.radius });
             else if (record.state != caster.state)
@@ -1076,7 +1048,6 @@ namespace render
             entry.contentValid = true;
             entry.stale = false;
         };
-        // New tiles and changed lights now; caster refreshes within the budget, oldest first.
         std::vector<ShadowAtlasCache::Entry*> refresh;
         for (int index : cache.frameEntries)
         {
@@ -1098,6 +1069,47 @@ namespace render
         }
     }
 
+    void FillWaterConstants(SceneCBData& cb, const Scene& scene)
+    {
+        static_assert(kMaxWaterRipples == 64 && kMaxWaterSurfaces == 4, "water arrays in SceneCBData and kes_scene.slang");
+        const std::vector<WaterRipple>& ripples = scene.GetWaterRipples();
+        const size_t rippleCount = std::min(ripples.size(), kMaxWaterRipples);
+        for (size_t i = 0; i < rippleCount; ++i)
+        {
+            const WaterRipple& r = ripples[i];
+            const float ripple[4] = { r.position.x, r.position.z, r.age, r.amplitude };
+            const float shape[4] = { std::max(r.wavelength, 0.01f), r.speed, std::max(r.lifetime, 0.01f), r.position.y };
+            std::memcpy(cb.waterRipples[i], ripple, sizeof(ripple));
+            std::memcpy(cb.waterRippleShapes[i], shape, sizeof(shape));
+        }
+        const std::vector<WaterSurfaceWaves>& surfaces = scene.GetWaterSurfaces();
+        const size_t surfaceCount = std::min(surfaces.size(), kMaxWaterSurfaces);
+        for (size_t i = 0; i < surfaceCount; ++i)
+        {
+            const WaterSurfaceWaves& w = surfaces[i];
+            Vector3 direction = { w.direction.x, 0.0f, w.direction.z };
+            direction = Vector3LengthSq(direction) > 1e-6f ? Vector3Normalize(direction) : Vector3{ 1.0f, 0.0f, 0.0f };
+            const float bounds[4] = { w.boundsMin.x, w.boundsMin.z, w.boundsMax.x, w.boundsMax.z };
+            const float waves[4] = { direction.x, direction.z, std::max(w.height, 0.0f), std::max(w.length, 0.01f) };
+            const float params[4] = { w.speed, w.time, w.boundsMax.y, 0.0f };
+            const float look[4] = { w.refraction, w.clarity, w.caustics, w.shoreFoam };
+            std::memcpy(cb.waterSurfaceLook[i], look, sizeof(look));
+            std::memcpy(cb.waterSurfaceBounds[i], bounds, sizeof(bounds));
+            std::memcpy(cb.waterSurfaceWaves[i], waves, sizeof(waves));
+            std::memcpy(cb.waterSurfaceParams[i], params, sizeof(params));
+        }
+        cb.waterParams[0] = static_cast<float>(rippleCount);
+        cb.waterParams[1] = static_cast<float>(surfaceCount);
+        cb.waterParams[2] = 0.0f;
+        cb.waterParams[3] = 0.0f;
+    }
+
+    void SetRefractionAvailability(SceneCBData& cb, bool color, bool depth)
+    {
+        cb.waterParams[2] = color ? 1.0f : 0.0f;
+        cb.waterParams[3] = depth ? 1.0f : 0.0f;
+    }
+
     void BuildFrameSetup(FrameSetup& out, const SceneState& state, const Camera& camera, const Scene& scene,
         float aspect, const GraphicsOptions& options)
     {
@@ -1105,7 +1117,6 @@ namespace render
         out.shadowViews.clear();
         out.shadows = GetShadowConfig(options.shadowQuality);
         SceneCBData& cb = out.scene;
-        // Keep the SH (written by ApplyEnvironment), reset the rest.
         float sh[9][4];
         std::memcpy(sh, cb.ambientSH, sizeof(sh));
         const float environmentParams[4] = { cb.environmentParams[0], cb.environmentParams[1], cb.environmentParams[2], cb.environmentParams[3] };
@@ -1135,9 +1146,6 @@ namespace render
         cb.cameraForward[1] = forward.y;
         cb.cameraForward[2] = forward.z;
 
-        // Directional lights go into the scene constants in scene order, visible
-        // local lights into the clusters nearest first (shadow tiles in the same
-        // order), then the particle lights.
         const std::vector<ScenePointLight>& pointLights = scene.GetParticles().lights;
         std::vector<LightCandidate> candidates;
         candidates.reserve(scene.GetLights().size());
@@ -1216,7 +1224,6 @@ namespace render
             cb.shadowParams[0] = static_cast<float>(count);
         }
         cb.lightCounts[0] = static_cast<float>(lightCount);
-        // Contact shadows follow the shadowed sun, else the first directional light.
         if (lightCount > 0)
             cb.contactShadowParams[2] = 0.0f;
         for (int i = 0; i < lightCount; ++i)
@@ -1266,6 +1273,7 @@ namespace render
         cb.fogParams[1] = std::max(fog.farDistance, fog.nearDistance + 0.01f);
         cb.fogParams[2] = fog.active ? 1.0f : 0.0f;
         cb.fogParams[3] = 1.0f;
+        FillWaterConstants(cb, scene);
         (void)state;
     }
 
@@ -1281,8 +1289,7 @@ namespace render
             float scale = 1.0f;
             float flat[3];
 
-            // Radiance seen in direction `d`. Matches sky.slang without the
-            // sun disc: the sun is a light of its own.
+            // Matches sky.slang without the sun disc (the sun is a light of its own).
             void Sample(const Vector3& d, float out[3]) const
             {
                 if (!sky)
@@ -1449,9 +1456,7 @@ namespace render
         out.fromFile = false;
         const EnvironmentSource source = MakeSource(state, scene);
 
-        // The source only depends on the direction's y (a gradient around the
-        // vertical axis), so every mip is a function of y as well: prefilter a
-        // table over y and fill the faces from it.
+        // The source only depends on y, so prefilter a table over y and fill the faces from it.
         constexpr int kTableSize = 256;
         constexpr int kSamples = 256;
         std::vector<std::array<float, 3>> table(kTableSize);
@@ -1513,8 +1518,7 @@ namespace render
             }
         }
 
-        // Diffuse: project onto 9 SH coefficients, convolve with the cosine
-        // lobe and divide by pi, so the shader gets irradiance / pi directly.
+        // Divided by pi, so the shader gets irradiance / pi directly.
         double coefficients[9][3] = {};
         double totalWeight = 0.0;
         constexpr int kShSize = 32;
@@ -1771,7 +1775,6 @@ namespace render
         cb.dofParams[2] = std::clamp(post.depthOfFieldMaxBlur, 0.0f, 5.0f) * 0.01f * static_cast<float>(renderHeight);
         cb.dofParams[3] = dof && cb.dofParams[2] >= 1.0f ? 1.0f : 0.0f;
 
-        // Jitter (xy) is written by ApplyTemporalJitter.
         cb.taaParams[2] = availability.temporalAA ? 1.0f : 0.0f;
         cb.taaParams[3] = availability.temporalAA && availability.temporalHistory && prevViewProj ? 1.0f : 0.0f;
 

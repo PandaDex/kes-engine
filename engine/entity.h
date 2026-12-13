@@ -15,8 +15,6 @@ class EntityManager;
 // Tag of the entity World spawns as the player. Triggers react to it by default.
 inline constexpr const char* kPlayerTag = "Player";
 
-// Geometry a map gives to a solid (brush) entity, in engine space relative to
-// the entity's Position. Built by World::LoadMap from the compiled map.
 struct MapEntityGeometry
 {
     Vector3 boundsMin;
@@ -42,8 +40,7 @@ public:
 
     void SetGameContext(GameContext* ctx) { game = ctx; }
     uint64_t GetEntityId() const { return entityId; }
-    // Stable identity: the editor's GUID for map entities, random for ones spawned at runtime.
-    // Change it with EntityManager::SetEntityGuid.
+    // Editor GUID for map entities, random for runtime spawns.
     const Guid& GetGuid() const { return guid; }
 
     virtual void Start() {}
@@ -77,9 +74,7 @@ public:
 
 protected:
     virtual void OnDestroy() {}
-    // MapScript: queues the inputs linked to `output` of this entity (see map_script.h).
     void FireOutput(std::string_view output, Entity* activator = nullptr, std::string_view value = {});
-    // Dynamic, Density, Friction, Restitution, RollingResistance map properties of physics entities.
     static bool ApplyRigidBodyProperty(RigidBodyDesc& desc, const std::string& name, const std::string& value);
 
     GameContext* game = nullptr;

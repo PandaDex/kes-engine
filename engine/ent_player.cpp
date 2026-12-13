@@ -12,7 +12,7 @@
 namespace
 {
     constexpr float kPi = 3.14159265358979f;
-    constexpr float kMaxPitch = 1.4f; // just under straight up / down
+    constexpr float kMaxPitch = 1.4f;
     constexpr float kJumpBufferTime = 0.15f;
     constexpr float kCoyoteTime = 0.1f;
     constexpr float kTerminalVelocity = 50.0f;
@@ -108,9 +108,7 @@ Vector3 EnginePlayerEntity::GetForward() const
     return Vector3Normalize({ sy * cp, -sp, cy * cp });
 }
 
-// Relative to yaw only, so looking down doesn't slow you down. Clamped instead
-// of normalized: a half-tilted stick moves at half speed, keyboard diagonals
-// aren't faster.
+// Clamped instead of normalized: half-tilted sticks move at half speed, keyboard diagonals aren't faster.
 Vector3 EnginePlayerEntity::GetWishDirection(bool includeVertical) const
 {
     const float cy = std::cos(Rotation.y);
@@ -138,7 +136,6 @@ void EnginePlayerEntity::UpdateLook(float dt)
     const float stickScale = stickLookSpeed * (settings ? settings->GetGamepadLookSensitivity() : 1.0f);
     const float invert = settings && settings->IsLookYInverted() ? -1.0f : 1.0f;
 
-    // Mouse deltas are already an angle for this frame; the stick is a rate.
     // Squaring the stick (keeping its sign) gives fine aim near the center.
     const Vector2 mouse = InputActionValue2D(input, "InputAction_Look");
     const Vector2 stick = InputActionValue2D(input, "InputAction_LookStick");
@@ -177,7 +174,6 @@ void EnginePlayerEntity::Update(float dt)
     Vector3 cameraPosition = Position;
     if (movementMode == PlayerMovementMode::Walking)
     {
-        // Simulated in FixedUpdate; the press is kept until the next step.
         if (InputActionPressed(input, "InputAction_Jump"))
             jumpBuffer = kJumpBufferTime;
 
@@ -219,16 +215,13 @@ void EnginePlayerEntity::MoveWithCollision(const Vector3& delta)
     Position = game->collision->MoveCapsule(Position, delta, colliderRadius, colliderHalfHeight, collider);
 }
 
-// Sweeps the capsule down from `center`. True when it lands on walkable
-// ground within `distance`; outDrop is how far down that ground is.
 bool EnginePlayerEntity::ProbeGround(const Vector3& center, float distance, float& outDrop) const
 {
     if (!game || !game->collision)
         return false;
 
     const float lift = 0.02f; // starts slightly up so resting contact still registers
-    // A thinner capsule with the same bottom point: walls and step edges the
-    // player is touching from the side don't count as ground.
+    // A thinner capsule: walls and step edges touched from the side don't count as ground.
     const float skin = 0.03f;
     const Vector3 from = center + Vector3{ 0.0f, lift, 0.0f };
     const Vector3 to = center - Vector3{ 0.0f, distance, 0.0f };
@@ -241,9 +234,8 @@ bool EnginePlayerEntity::ProbeGround(const Vector3& center, float distance, floa
     if (!noNormal && hit.normal.y < maxSlopeCos)
     {
         if (hit.normal.y <= 0.05f)
-            return false; // a wall or ceiling
-        // The rounded bottom on an edge (a step) gives a slanted normal. It
-        // counts when the surface just past the contact is walkable.
+            return false;
+        // The rounded bottom on a step edge gives a slanted normal; it counts when the surface past the contact is walkable.
         const float radius = colliderRadius - skin;
         const Vector3 hitCenter = from + (to - from) * hit.fraction;
         const Vector3 contact = hitCenter - Vector3{ 0.0f, colliderHalfHeight + skin, 0.0f } - hit.normal * radius;
@@ -304,9 +296,7 @@ void EnginePlayerEntity::StepWalking(float dt)
     const Vector3 delta = velocity * dt;
     Vector3 moved = collision.MoveCapsule(start, delta, colliderRadius, colliderHalfHeight, collider);
 
-    // Blocked while walking: try climbing a step (up, across, back down onto walkable ground).
-    // The intended move, not the velocity: speed already lost against the step
-    // mustn't keep the player from climbing it.
+    // The intended move, not the velocity: speed already lost against the step mustn't stop the climb.
     Vector3 stepMove = { delta.x, 0.0f, delta.z };
     if (hasInput && HorizontalLength(stepMove) < targetSpeed * HorizontalLength(wish) * dt)
         stepMove = wish * (targetSpeed * dt);
@@ -335,8 +325,7 @@ void EnginePlayerEntity::StepWalking(float dt)
 
     Position = moved;
 
-    // Ground check. While walking (not jumping) it reaches a step down, which
-    // keeps the player on stairs and slopes instead of skipping off them.
+    // While walking it reaches a step down, keeping the player on stairs and slopes.
     const bool wasGrounded = grounded;
     float drop = 0.0f;
     const float probeDistance = wasGrounded && !jumped ? stepHeight : 0.05f;
@@ -354,8 +343,7 @@ void EnginePlayerEntity::StepWalking(float dt)
     if (wasGrounded && !grounded && !jumped)
         coyoteTime = kCoyoteTime;
 
-    // Walls take the speed away instead of leaving it to build up against them,
-    // and so does anything holding the player up that isn't walkable.
+    // Walls take the speed away instead of letting it build up against them.
     const Vector3 actual = (Position - start) / dt;
     if (!grounded && velocity.y < 0.0f && actual.y > velocity.y)
         velocity.y = (std::min)(actual.y, 0.0f);

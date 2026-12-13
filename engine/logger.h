@@ -19,3 +19,5 @@ std::string GetCurrentLogFilePath();
 // Tools use it to mirror the log; nullptr removes it.
 using LogListener = void (*)(const std::string& message, bool fromGame, void* user);
 void SetLogListener(LogListener listener, void* user);
+void AddLogListener(LogListener listener, void* user);
+void RemoveLogListener(LogListener listener, void* user);

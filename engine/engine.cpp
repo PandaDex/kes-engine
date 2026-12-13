@@ -10,6 +10,7 @@
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
 #include "build_info.h"
+#include "console.h"
 #include "command_line.h"
 #include "crash_reporter.h"
 #include "engine_configuration.h"
@@ -30,15 +31,12 @@
 
 namespace
 {
-    // Tries each candidate backend in order (requested one first, then the
-    // platform priority list). The window is recreated per attempt because
-    // backends need different window flags (e.g. SDL_WINDOW_VULKAN).
+    // The window is recreated per attempt: backends need different window flags.
     bool CreateWindowAndRenderer(EngineApp& app)
     {
         KES_ZONE_FN(CORE);
         GameSettings& settings = *app.settings;
 
-        // AppConfig::renderer wins over the player's saved preference.
         const RendererBackend preferred = app.config.renderer != RendererBackend::Auto
             ? app.config.renderer
             : settings.GetPreferredRenderer();
@@ -48,8 +46,6 @@ namespace
         {
             const char* backendName = RendererBackendName(backend);
 
-            // Created windowed and hidden; ApplySettings switches to the saved
-            // window mode before the window is shown.
             WindowDesc desc = {};
             desc.title = BuildInfoName();
             desc.width = settings.GetScreenResolution().x;
@@ -104,7 +100,6 @@ namespace
             return;
         if (app.renderer->Resize(size.x, size.y))
             app.rendererSize = size;
-        // The internal resolution follows the window (times the resolution scale).
         if (app.settings)
         {
             const IntPoint renderResolution = app.settings->GetRenderResolution();
@@ -113,8 +108,6 @@ namespace
         app.ui.SetViewportSize(size.x, size.y);
     }
 
-    // Locked for mouse look in GameOnly. Otherwise shown (EngineSetShowMouseCursor),
-    // except while the gamepad navigates the UI (DefaultUi.ini HideCursorWithGamepad).
     void ApplyCursor(EngineApp& app)
     {
         bool visible = false;
@@ -130,7 +123,6 @@ namespace
             SetAppWindowCursor(app.window, visible, locked);
     }
 
-    // Uploads a newly loaded level's assets before its first frame.
     void PreloadLevel(EngineApp& app)
     {
         if (!app.renderer || !app.worldInitialized || app.preloadedLevel == app.world.GetLevelGeneration())
@@ -152,7 +144,6 @@ namespace
             app.onLanguageChanged(app);
     }
 
-    // Runs a load announced last frame, once that frame (the loading screen) was drawn.
     void RunQueuedMapLoad(EngineApp& app)
     {
         if (app.loadingMap.empty() || !app.loadingFrameDrawn)
@@ -185,13 +176,43 @@ namespace
     void ApplyInputMode(EngineApp& app)
     {
         app.ui.SetInputEnabled(app.inputMode != InputMode::GameOnly);
-        // UI_* actions drive the UI (DefaultUi.ini GamepadNavigation).
         const bool navigation = IsUiNavigationMode(app);
         app.ui.SetNavigationEnabled(navigation);
         app.input.uiActionsEnabled = navigation;
         app.input.gameInputEnabled = app.inputMode != InputMode::UIOnly;
         app.input.mouseLookEnabled = app.inputMode == InputMode::GameOnly;
         ApplyCursor(app);
+    }
+
+    void RegisterEngineConsoleCommands(EngineApp& app)
+    {
+        ConsoleRegisterCommand("quit", "Close the game", [&app](const ConsoleArgs&) { app.running = false; });
+        ConsoleRegisterCommand("map", "Load a map (maps/<name>.mapc), or print the current one", [&app](const ConsoleArgs& args)
+        {
+            if (args.empty())
+                return ConsolePrint(app.world.GetCurrentMapName());
+            EngineLoadMap(app, args[0]);
+        });
+        ConsoleRegisterCommand("pause", "Pause or resume the world", [&app](const ConsoleArgs&)
+            { EngineSetPaused(app, !EngineIsPaused(app)); });
+        ConsoleRegisterCommand("ui_debugger", "Show or hide the RmlUi debugger", [&app](const ConsoleArgs&)
+            { app.ui.SetDebuggerVisible(!app.ui.IsDebuggerVisible()); });
+        ConsoleRegisterVariable("r_wireframe", "Draw the scene as wireframe", &app.sceneState.wireframe);
+        ConsoleRegisterVariable("r_disableocclusion", "Turn occlusion culling off", &app.sceneState.occlusionDisabled);
+    }
+
+    void SyncConsole(EngineApp& app)
+    {
+        if (ConsoleIsOpen() == app.consoleOpen)
+            return;
+        app.consoleOpen = ConsoleIsOpen();
+        if (app.consoleOpen)
+        {
+            app.inputModeBeforeConsole = app.inputMode;
+            EngineSetInputMode(app, InputMode::UIOnly);
+        }
+        else
+            EngineSetInputMode(app, app.inputModeBeforeConsole);
     }
 
     // Function-local so the generated project file can set it during static init.
@@ -211,7 +232,6 @@ namespace
         return config;
     }
 
-    // Sleeps until the next frame slot when a frame rate limit is set.
     void LimitFrameRate(EngineApp& app)
     {
         KES_ZONE(CORE, "Frame rate limit");
@@ -225,7 +245,6 @@ namespace
 
         const unsigned long long period = static_cast<unsigned long long>(app.performanceFrequency / limit);
         unsigned long long target = app.frameDeadline + period;
-        // Fell more than a frame behind (hitch, breakpoint): don't try to catch up.
         if (now > target + period)
             target = now;
 
@@ -244,8 +263,7 @@ namespace
             (event.key.mod & SDL_KMOD_ALT) != 0;
     }
 
-    // The device can't be recovered without reloading every GPU resource, so
-    // tell the player what happened and leave instead of showing a dead window.
+    // The device can't be recovered without reloading every GPU resource, so exit.
     void ExitOnGpuFailure(EngineApp& app)
     {
         std::string error = app.renderer->GetFatalError();
@@ -296,7 +314,6 @@ bool EngineStart(EngineApp& app)
     KES_PROFILE_THREAD_NAME("Main");
     KES_ZONE(CORE, "Engine startup");
     KES_PROFILE_APP_INFO(BuildInfoName(), std::strlen(BuildInfoName()));
-    // `reason` is shown to the player; null when the failing code already did.
     const auto failStartup = [&app](const char* reason) -> bool
     {
         EngineLog("Startup failed. Beginning shutdown cleanup.");
@@ -323,6 +340,7 @@ bool EngineStart(EngineApp& app)
     // The executable's folder may not be writable (Program Files).
     if (!LoggerInitialize(logRoot) && !LoggerInitialize(GetUserDataDirectory().string()))
         std::printf("[Engine] Logger initialization failed. Continuing with console-only logging.\n");
+    RegisterEngineConsoleCommands(app);
 
     EngineLogf("Engine startup begin (platform: %s).", app.platform->get_name());
     EngineLogf("Build: %s.", BuildInfoDescription().c_str());
@@ -373,7 +391,6 @@ bool EngineStart(EngineApp& app)
 
     InputInit(app.input);
     {
-        // UI_* navigation actions the project's input map doesn't define.
         std::string error;
         if (!InputAddDefaultActions(app.input, kUiDefaultActionMap, &error))
             EngineLogf("Default UI input actions not added: %s", error.c_str());
@@ -382,7 +399,6 @@ bool EngineStart(EngineApp& app)
     }
     EngineLog("Input initialized.");
 
-    // Settings need SDL video (display queries) and come before the window.
     app.settings = app.settingsFactory ? app.settingsFactory() : std::make_unique<GameSettings>();
     app.settings->AttachEngine(nullptr, nullptr, &app.config);
     app.settings->SetActiveInstance(true);
@@ -408,7 +424,6 @@ bool EngineStart(EngineApp& app)
         return failStartup("No supported graphics device was found.\n\nThe game needs Vulkan 1.1 or Direct3D 11. Updating your graphics driver may help.");
     CrashReporterSetTag("renderer", RendererBackendName(app.renderer->GetBackend()));
 
-    // Window mode, resolution, vsync and render resolution from the settings
     app.settings->AttachEngine(&app.window, app.renderer.get(), &app.config);
     {
         KES_ZONE(WINDOW, "Apply video settings");
@@ -416,8 +431,7 @@ bool EngineStart(EngineApp& app)
     }
     ResizeRendererToWindow(app);
 
-    // Non-fatal: the game still runs without UI (e.g. missing fonts are only
-    // a warning, a failed RmlUi init just logs).
+    // Non-fatal: the game still runs without UI.
     if (!app.ui.Init(app.window.handle, app.renderer.get(), app.window.pixelWidth, app.window.pixelHeight,
             &app.input, LoadProjectUiConfig()))
         EngineLog("UI system failed to initialize; continuing without UI.");
@@ -447,7 +461,12 @@ bool EngineStart(EngineApp& app)
         app.onMapLoadBegin(app, app.startupMap);
     const bool startupLoaded = app.world.LoadMap(app.startupMap.c_str());
     if (!startupLoaded)
+    {
         EngineLogf("Startup map %s could not be loaded; starting with an empty level.", app.startupMap.c_str());
+        const std::string message = "The startup map \"" + app.startupMap + "\" could not be loaded:\n" +
+            app.world.GetLastMapLoadError() + "\n\nStarting with an empty level.\nLog: " + GetCurrentLogFilePath();
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, BuildInfoName(), message.c_str(), nullptr);
+    }
     PreloadLevel(app);
     if (app.onMapLoaded)
         app.onMapLoaded(app, app.startupMap, startupLoaded);
@@ -468,8 +487,7 @@ bool EngineTick(EngineApp& app)
 
     KES_ZONE(CORE, "EngineTick");
 
-    // Nothing to draw while minimized: block until an event arrives instead of
-    // spinning the CPU (and the GPU on some drivers) at full speed.
+    // Block while minimized: some drivers spin the GPU otherwise.
     if (!IsAppWindowRenderable(app.window))
     {
         KES_ZONE(WINDOW, "Minimized wait");
@@ -494,8 +512,9 @@ bool EngineTick(EngineApp& app)
                 break;
             ++eventCount;
 
-            // A rebinding prompt's key capture first, then UI: a click on a
-            // button or typing into a text field doesn't also reach game input.
+            // Rebinding capture first, then UI, so UI clicks and typing don't reach game input.
+            if (ConsoleProcessEvent(event))
+                continue;
             const bool uiConsumed = InputCaptureEvent(app.input, event) || app.ui.ProcessEvent(event);
             if (!uiConsumed)
                 InputProcessEvent(app.input, event);
@@ -514,7 +533,6 @@ bool EngineTick(EngineApp& app)
 #if ENGINE_ALLOW_DEBUG_MODE
             if (!uiConsumed && IsKeyPress(event, SDL_SCANCODE_F4))
                 EngineSetInputMode(app, app.inputMode == InputMode::GameOnly ? InputMode::GameAndUI : InputMode::GameOnly);
-            // F7: reload UI documents, style sheets, DefaultUi.ini and .po files, F8: RmlUi debugger
             if (!uiConsumed && IsKeyPress(event, SDL_SCANCODE_F7))
             {
                 app.ui.SetConfig(LoadProjectUiConfig());
@@ -528,7 +546,7 @@ bool EngineTick(EngineApp& app)
                 const bool show = !app.ui.IsDebuggerVisible();
                 app.ui.SetDebuggerVisible(show);
                 if (show && app.inputMode == InputMode::GameOnly)
-                    EngineSetInputMode(app, InputMode::GameAndUI); // the debugger needs the cursor
+                    EngineSetInputMode(app, InputMode::GameAndUI);
             }
 #endif
         }
@@ -568,11 +586,13 @@ bool EngineTick(EngineApp& app)
 
     app.world.Update(dt);
     OnScreenDebugUpdate(app.ui, dt);
+    SyncConsole(app);
+    ConsoleUpdate(app.ui);
+    SyncConsole(app);
     app.ui.Update();
-    ApplyCursor(app); // follows the active input device
+    ApplyCursor(app);
 
-    // A load queued this frame: announce it, then draw this frame (the
-    // loading screen) before the load blocks.
+    // Draw this frame (the loading screen) before the load blocks.
     if (app.loadingMap.empty() && app.world.HasPendingMapLoad())
     {
         app.loadingMap = app.world.TakePendingMapLoad();
@@ -581,7 +601,7 @@ bool EngineTick(EngineApp& app)
             app.onMapLoadBegin(app, app.loadingMap);
         app.ui.Update();
     }
-    PreloadLevel(app); // also covers World::LoadMap called directly by game code
+    PreloadLevel(app);
 
     if (IsAppWindowRenderable(app.window))
     {
@@ -669,7 +689,7 @@ void EngineToggleFullscreen(EngineApp& app)
     GameSettings& settings = *app.settings;
     const bool toFullscreen = settings.GetFullscreenMode() == WindowMode::Windowed;
     if (!toFullscreen && app.window.mode == WindowMode::Windowed)
-        settings.SetScreenResolution(app.window.windowedSize); // keep the size the player dragged to
+        settings.SetScreenResolution(app.window.windowedSize);
 
     settings.SetFullscreenMode(toFullscreen ? settings.GetPreferredFullscreenMode() : WindowMode::Windowed);
     settings.ApplyResolutionSettings(false);
@@ -696,16 +716,15 @@ void EngineShutdown(EngineApp& app)
     InputStopRumble(app.input);
     InputShutdown(app.input);
 
-    // Before the world (documents may call into game code) and before the
-    // renderer (RmlUi releases its textures through it).
+    // Before the world (documents call game code) and the renderer (RmlUi frees textures through it).
     OnScreenDebugShutdown(app.ui);
+    ConsoleShutdown(app.ui);
+    ConsoleUnregisterAll();
     app.ui.Shutdown();
     LocalizationShutdown();
 
     if (app.settings)
     {
-        // Remember a window the player resized by dragging its border, but not
-        // a size that came from the command line.
         int overrideSize = 0;
         const bool sizeOverridden = CommandLineGetInt("ResX", overrideSize) || CommandLineGetInt("ResY", overrideSize);
         if (app.renderer && app.window.handle && !sizeOverridden &&

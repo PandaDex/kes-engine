@@ -1,5 +1,3 @@
-// SceneCB, shared by the mesh shaders (through kes_common.slang) and the
-// fullscreen passes that need the camera (screen_space_lighting.slang).
 // Layout: render::SceneCBData (engine/render_common.h).
 
 #pragma once
@@ -11,10 +9,10 @@ static const float kPi = 3.14159265;
 
 struct GPULight
 {
-    float4 position;   // xyz, w = range
-    float4 color;      // rgb = radiance
-    float4 direction;  // xyz = direction the light travels, w = spot outer cos
-    float4 params;     // x = type (0 dir, 1 point, 2 spot), y = spot inner cos, z = shadow (dir: 1 = cascades, local: first slice, -1 none)
+    float4 position;
+    float4 color;
+    float4 direction;
+    float4 params;
 };
 
 [[vk::binding(0, 0)]]
@@ -23,31 +21,38 @@ cbuffer SceneCB : register(b0)
     row_major float4x4 uViewProj;
     float4 uCameraPosition;
     float4 uCameraForward;
-    float4 uAmbientSH[9];          // irradiance / pi
-    float4 uEnvironmentParams;     // x = specular mip count, y = intensity, z = time in seconds, w = rotation (radians about +Y)
-    float4 uLightCounts;           // x = directional light count
+    float4 uAmbientSH[9];
+    float4 uEnvironmentParams;
+    float4 uLightCounts;
     GPULight uLights[kMaxDirectionalLights];
     float4 uFogColor;
-    float4 uFogParams;             // x = start, y = end, z = enabled, w = max density
+    float4 uFogParams;
     row_major float4x4 uCascadeViewProj[kMaxCascades];
     float4 uCascadeSplits;
     float4 uCascadeTexelSize;
-    float4 uShadowParams;          // x = cascade count, y = 1 / cascade res, z = 1 / atlas size, w = enabled
+    float4 uShadowParams;
     row_major float4x4 uLocalShadowViewProj[kMaxShadowTiles];
-    float4 uLocalShadowRects[kMaxShadowTiles]; // atlas uv: xy = scale, zw = offset
-    float4 uClusterParams;         // xyz = cluster grid size, w = cluster light count
-    float4 uClusterDepth;          // x = near, y = slices / log(far / near)
+    float4 uLocalShadowRects[kMaxShadowTiles];
+    float4 uClusterParams;
+    float4 uClusterDepth;
     row_major float4x4 uInvViewProj;
-    float4 uScreenParams;          // xy = render size, zw = 1 / render size
-    float4 uDepthParams;           // x = near, y = far
-    float4 uSsaoParams;            // x = radius (m), y = intensity, z = 1 AO on, w = 1 contact shadows on
-    float4 uContactShadowParams;   // x = length (m), y = thickness (m), z = directional light index
-    row_major float4x4 uPrevViewProj; // last frame's, without TAA jitter, for reprojecting into the history colors
-    float4 uSsrParams;             // x = max distance (m), y = max roughness, z = 1 on, w = intensity
-    float4 uDofParams;             // x = focus distance (m), y = focus range (m), z = max blur radius (px), w = 1 on
-    float4 uTaaParams;             // xy = this frame's jitter in uv, z = 1 TAA on, w = 1 history valid
-    float4 uMotionBlurParams;      // x = intensity (shutter fraction), y = max length (uv), z = 1 on
-    float4 uDecalParams;           // x = decal count, y = deepest decal atlas mip, z = atlas size in texels
+    float4 uScreenParams;
+    float4 uDepthParams;
+    float4 uSsaoParams;
+    float4 uContactShadowParams;
+    row_major float4x4 uPrevViewProj;
+    float4 uSsrParams;
+    float4 uDofParams;
+    float4 uTaaParams;
+    float4 uMotionBlurParams;
+    float4 uDecalParams;
+    float4 uWaterParams;
+    float4 uWaterRipples[64];
+    float4 uWaterRippleShapes[64];
+    float4 uWaterSurfaceBounds[4];
+    float4 uWaterSurfaceWaves[4];
+    float4 uWaterSurfaceParams[4];
+    float4 uWaterSurfaceLook[4];
 };
 
 bool KesScreenReflectionsEnabled()
@@ -55,7 +60,6 @@ bool KesScreenReflectionsEnabled()
     return uSsrParams.z > 0.5;
 }
 
-// Screen-space lighting flags (uSsaoParams): what the main pass reads from uScreenLighting.
 bool KesScreenAOEnabled()
 {
     return uSsaoParams.z > 0.5;

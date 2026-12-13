@@ -91,7 +91,6 @@ namespace
         PakNonce nonce = {};
         std::vector<PakArchive> archives;
         std::vector<MountedPakEntry> entries;
-        // One per archive, then the master; opened on first read.
         std::vector<std::unique_ptr<PakStream>> streams;
     };
 
@@ -623,8 +622,6 @@ namespace
             WriteValue(stream, reserved);
     }
 
-    // Reads the master file's header, archive table and index, and checks the
-    // archives are there with the sizes the master expects.
     bool LoadPakDescription(const char* masterPath, const std::string& keyHex, MountedPakFile& outPak, std::string* outError)
     {
         const auto fail = [outError](const std::string& message)
@@ -1027,7 +1024,6 @@ bool MountContentPakFiles(std::string* outError, String executablePath)
 {
     KES_ZONE_FN(IO);
     ClearMountedPakFiles();
-    // <exe dir>/<content dir>
     const fs::path pakRoot = executablePath.value.empty()
         ? fs::path(ENGINE_CONTENT_DIRECTORY)
         : fs::path(executablePath.value) / ENGINE_CONTENT_DIRECTORY;
@@ -1501,7 +1497,6 @@ bool CreatePakFile(const char* sourceDirectory, const char* outputDirectory, con
     if (master.fail())
         return fail("Failed to write " + masterPath.string());
 
-    // Archives left over from an earlier, larger build of this pak.
     std::error_code listError;
     for (const fs::directory_entry& entry : fs::directory_iterator(outputRoot, listError))
     {

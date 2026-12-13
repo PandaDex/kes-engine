@@ -650,7 +650,6 @@ namespace
         return false;
     }
 
-    // Shape of a binding's value: rebinding keeps it.
     enum class KeyShape
     {
         Button,
@@ -688,7 +687,6 @@ namespace
         }
     }
 
-    // Points the binding at another key; false (and unchanged) for an unknown name.
     bool ApplyKeyName(InputBinding& binding, const std::string& keyName)
     {
         InputBinding parsed = {};
@@ -724,7 +722,6 @@ namespace
             // An unknown key loses this binding, not the whole map.
             if (binding.keyKind != InputNativeKeyKind::Unknown)
             {
-                // A key chosen in the map's AssignableKey replaces the default one.
                 if (binding.playerAssignable && !binding.assignableKey.empty() && binding.assignableKey != "none")
                     ApplyKeyName(binding, binding.assignableKey);
                 bindings.push_back(binding);
@@ -734,7 +731,6 @@ namespace
         return false;
     }
 
-    // `explicitContext` is set when the action has a "Context" field.
     bool ParseAction(TextCursor& cursor, const std::string& name, InputAction& action, bool& explicitContext)
     {
         if (!Match(cursor, '{'))
@@ -993,7 +989,6 @@ namespace
         return nullptr;
     }
 
-    // Takes the event when it is the press InputBeginKeyCapture waits for.
     bool CaptureKey(InputState& input, const SDL_Event& e)
     {
         std::string key;
@@ -1054,7 +1049,6 @@ void InputInit(InputState& input)
         SDL_free(ids);
     }
 
-    // config/ ships next to the executable (copied by the build and packaging).
     // Fall back to the working directory for older setups.
     std::string error;
     const std::filesystem::path exeConfig = GetExecutableDirectory() / "config" / "default.imap";
@@ -1166,7 +1160,6 @@ void InputProcessEvent(InputState& input, const SDL_Event& e)
             input.gamepad = input.gamepads.front();
         break;
 
-    // The controller used last becomes the active one.
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         MakeGamepadActive(input, e.gbutton.which);
         input.activeDevice = InputDevice::Gamepad;
@@ -1229,7 +1222,6 @@ namespace
                     *outError = "Failed to parse input action: " + actionName;
                 return false;
             }
-            // Actions named UI_* are UI actions unless "Context" says otherwise.
             if (!explicitContext && action.name.rfind("UI_", 0) == 0)
                 action.context = InputActionContext::UI;
 
@@ -1273,7 +1265,7 @@ bool InputAddDefaultActions(InputState& input, std::string_view mapText, std::st
     for (InputAction& action : actions)
     {
         if (input.actionStates.find(std::string_view(action.name)) != input.actionStates.end())
-            continue; // the project's map defines it
+            continue;
         input.actionStates[action.name] = {};
         input.actions.push_back(std::move(action));
     }
@@ -1298,8 +1290,7 @@ bool InputIsKeyBound(const InputState& input, SDL_Scancode key, InputActionConte
 void InputEvaluateActions(InputState& input)
 {
     KES_ZONE_FN(INPUT);
-    // Keys held while game input was off (e.g. the Escape that closed a menu)
-    // read as down when it comes back on, but not as a fresh press.
+    // Keys held while game input was off (the Escape that closed a menu) read as down, not as a fresh press.
     const bool gameJustEnabled = input.gameInputEnabled && !input.gameInputWasEnabled;
     const bool uiJustEnabled = input.uiActionsEnabled && !input.uiActionsWasEnabled;
     input.gameInputWasEnabled = input.gameInputEnabled;
@@ -1512,7 +1503,7 @@ bool InputLoadBindingOverrides(InputState& input, const char* path, std::string*
     const std::string file = OverridePath(path);
     std::error_code existsError;
     if (!std::filesystem::exists(file, existsError))
-        return true; // nothing rebound yet
+        return true;
     IniFile ini;
     if (!ini.LoadFromFile(file))
     {

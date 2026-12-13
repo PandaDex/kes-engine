@@ -1,19 +1,4 @@
-// KES shared shader declarations and PBR shading.
-//
-// Every mesh-family shader (engine built-ins and game material shaders) includes
-// this file so the constant buffer layouts match the C++ side in every backend
-// (render::SceneCBData etc., engine/render_common.h). Bindings are declared for
-// both D3D (register) and Vulkan (vk::binding) so the same source compiles to
-// DXBC and SPIR-V without per-backend edits.
-//
-//   set 0  b0 SceneCB, b1 ModelCB, b2 MaterialCB, t8 clustered local lights, t9 cluster grid, t12 decals
-//   set 1  t0-t4 material textures (base, normal, metallicRoughness, occlusion, emissive)
-//   set 2  t5 environment cube, t6 sun cascades, t7 local shadow atlas, s5 linear clamp, s6 shadow compare,
-//          t10 screen-space lighting (r = AO, g = sun contact shadow), t11 screen-space reflections,
-//          t13-t15 decal atlases (base color, normal, metallicRoughness)
-//
-// Matrices are row-major and multiplied as mul(vector, matrix). Lighting is in
-// linear HDR; the tonemap pass (blit.slang) maps it to the display.
+// Included by every mesh shader so CB layouts match render_common.h; bindings are declared for both D3D and Vulkan.
 
 #pragma once
 
@@ -56,9 +41,7 @@ bool KesMaterialHas(uint flag)
     return (uMaterialFlags.x & flag) != 0u;
 }
 
-// Clustered point and spot lights and decals (render_common.cpp BuildClusters).
-// The grid starts with a light header per cluster, then a decal header per
-// cluster, each (first index << 8) | count; the indices follow.
+// Grid: a light header per cluster, then a decal header per cluster, each (first index << 8) | count; indices follow.
 [[vk::binding(3, 0)]] StructuredBuffer<GPULight> uClusterLights : register(t8);
 [[vk::binding(4, 0)]] StructuredBuffer<uint> uClusterGrid : register(t9);
 
@@ -90,7 +73,6 @@ uint KesClusterLightIndex(uint header, uint i)
     return uClusterGrid[KesClusterCount() * 2u + (header >> 8) + i];
 }
 
-// Same falloff as the regular point lights.
 float KesPointAttenuation(float dist, float range)
 {
     float x = dist / range;
@@ -98,7 +80,6 @@ float KesPointAttenuation(float dist, float range)
     return window * window / (1.0 + 4.0 * x * x);
 }
 
-// Direction to the light and its falloff (range window, spot cone) at worldPos.
 float KesLightAttenuation(GPULight light, float3 worldPos, out float3 l)
 {
     if (light.params.x < 0.5)
@@ -117,14 +98,12 @@ float KesLightAttenuation(GPULight light, float3 worldPos, out float3 l)
     return attenuation;
 }
 
-// Material textures: combined texture + sampler (set 1 on Vulkan, t0-t4/s0-s4 on D3D).
 [[vk::binding(0, 1)]] Sampler2D uBaseTexture : register(t0);
 [[vk::binding(1, 1)]] Sampler2D uNormalTexture : register(t1);
 [[vk::binding(2, 1)]] Sampler2D uMetallicRoughnessTexture : register(t2);
 [[vk::binding(3, 1)]] Sampler2D uOcclusionTexture : register(t3);
 [[vk::binding(4, 1)]] Sampler2D uEmissiveTexture : register(t4);
 
-// Frame-global resources (set 2 on Vulkan).
 [[vk::binding(0, 2)]] TextureCube<float4> uEnvironmentMap : register(t5);
 [[vk::binding(1, 2)]] Texture2DArray<float> uCascadeShadowMap : register(t6);
 [[vk::binding(2, 2)]] Texture2DArray<float> uLocalShadowMap : register(t7);
@@ -136,8 +115,9 @@ float KesLightAttenuation(GPULight light, float3 worldPos, out float3 l)
 [[vk::binding(7, 2)]] Texture2D<float4> uDecalBaseAtlas : register(t13);
 [[vk::binding(8, 2)]] Texture2D<float4> uDecalNormalAtlas : register(t14);
 [[vk::binding(9, 2)]] Texture2D<float4> uDecalMaskAtlas : register(t15);
+[[vk::binding(10, 2)]] Texture2D<float4> uRefractionColor : register(t16);
+[[vk::binding(11, 2)]] Texture2D<float> uRefractionDepth : register(t17);
 
-// Screen-space reflection of the opaque surface at this pixel: rgb radiance, a = weight.
 float4 KesScreenReflection(float3 worldPos)
 {
     if (!KesScreenReflectionsEnabled() || KesMaterialHas(kMaterialFlagTransparent))
@@ -145,7 +125,6 @@ float4 KesScreenReflection(float3 worldPos)
     return uScreenReflections.SampleLevel(uLinearClampSampler, KesScreenUV(worldPos), 0.0);
 }
 
-// AO (r) and the sun's contact shadow (g) of the opaque surface at this pixel.
 // Transparent surfaces aren't in the depth prepass and get none.
 float2 KesScreenLighting(float3 worldPos)
 {
@@ -173,8 +152,7 @@ struct MeshVertexResult
     float2 uv;
 };
 
-// Skinning and transforms. clipPosition uses ModelCB.uWorldViewProj, which the
-// renderer sets to world * (camera or shadow) view-projection.
+// uWorldViewProj is world * (camera or shadow) view-projection.
 MeshVertexResult KesMeshVertex(MeshVertexInput input)
 {
     float4 localPos = float4(input.position, 1.0);
@@ -230,7 +208,7 @@ float3 KesFresnelSchlick(float3 f0, float VoH)
     return f0 + (1.0 - f0) * f;
 }
 
-// Split-sum environment BRDF, analytic fit (Karis, "Physically Based Shading on Mobile").
+// Analytic fit (Karis, "Physically Based Shading on Mobile").
 float3 KesEnvironmentBRDF(float3 f0, float roughness, float NoV)
 {
     const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
@@ -241,7 +219,6 @@ float3 KesEnvironmentBRDF(float3 f0, float roughness, float NoV)
     return f0 * ab.x + ab.y;
 }
 
-// World direction -> environment direction (the environment's rotation about +Y).
 float3 KesEnvironmentDirection(float3 d)
 {
     float c = cos(uEnvironmentParams.w);
@@ -249,7 +226,6 @@ float3 KesEnvironmentDirection(float3 d)
     return float3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
 }
 
-// Prefiltered environment radiance along world direction `d`.
 float3 KesSampleEnvironment(float3 d, float roughness)
 {
     float mip = roughness * (uEnvironmentParams.x - 1.0);
@@ -271,8 +247,6 @@ float3 KesAmbientIrradiance(float3 n)
     return max(result, 0.0);
 }
 
-// Shadows: 3x3 hardware PCF taps.
-
 float KesSampleShadowPCF(Texture2DArray<float> map, float2 uv, float slice, float depth, float texel)
 {
     float sum = 0.0;
@@ -284,7 +258,7 @@ float KesSampleShadowPCF(Texture2DArray<float> map, float2 uv, float slice, floa
     return sum / 9.0;
 }
 
-// PCF inside one atlas tile: taps are clamped half a texel in from its edges.
+// Taps are clamped half a texel in from the tile edges.
 float KesSampleShadowTile(float2 uv, float4 rect, float depth, float texel)
 {
     float2 lo = rect.zw + texel * 0.5;
@@ -334,8 +308,7 @@ float KesLocalShadow(GPULight light, float3 worldPos, float3 geometricNormal)
     float3 fromLight = worldPos - light.position.xyz;
     if (light.params.x < 1.5)
     {
-        // Point light: one slice per cube face, picked by the major axis
-        // (+X -X +Y -Y +Z -Z, render_common.cpp).
+        // One slice per cube face, picked by the major axis (+X -X +Y -Y +Z -Z).
         float3 a = abs(fromLight);
         float face = a.x >= a.y && a.x >= a.z ? (fromLight.x >= 0.0 ? 0.0 : 1.0)
                    : a.y >= a.z ? (fromLight.y >= 0.0 ? 2.0 : 3.0)
@@ -357,8 +330,7 @@ float KesLocalShadow(GPULight light, float3 worldPos, float3 geometricNormal)
     return KesSampleShadowTile(uv, rect, ndc.z - 0.00005, uShadowParams.z);
 }
 
-// Normal mapping without vertex tangents: cotangent frame from screen-space
-// derivatives (Schueler, "Normal Mapping Without Precomputed Tangents").
+// No vertex tangents: cotangent frame from screen-space derivatives (Schueler).
 float3 KesPerturbNormal(float3 n, float3 worldPos, float2 uv, float3 tangentNormal)
 {
     float3 dp1 = ddx(worldPos);
@@ -393,8 +365,7 @@ struct SurfaceInput
     bool frontFace;
 };
 
-// Inputs of the lighting model. KesMaterialSurface fills it from the .mat values
-// and textures; a material shader can override fields before KesShadeMaterial.
+// A material shader can override fields before KesShadeMaterial.
 struct KesSurface
 {
     float3 baseColor;
@@ -406,8 +377,7 @@ struct KesSurface
     float occlusion;
 };
 
-// Tangent-space normal from a normal map's XY. Z is rebuilt, so BC5 (two
-// channel) normal maps and RGBA8 ones decode the same way.
+// Z is rebuilt, so BC5 and RGBA8 normal maps decode the same way.
 float3 KesUnpackNormal(float2 xy)
 {
     float2 n = xy * 2.0 - 1.0;
@@ -425,8 +395,7 @@ float3 KesTangentNormal(SurfaceInput s, float3 tangentNormal)
     return KesPerturbNormal(KesGeometricNormal(s), s.worldPosition, s.uv, normalize(tangentNormal));
 }
 
-// Decals (render::GPUDecal): box projections blended into the surface in
-// sort order. The base texture's alpha masks every channel.
+// The base texture's alpha masks every channel.
 struct GPUDecal
 {
     float4 axis[3];    // world -> box space (-1..1), z = projection
@@ -456,8 +425,7 @@ uint KesClusterDecalIndex(uint header, uint i)
     return uClusterGrid[KesClusterCount() * 2u + (header >> 8) + i];
 }
 
-// Explicit lod from the uv footprint, clamped inside the tile at that mip so
-// neighbouring tiles never bleed in.
+// Clamped inside the tile at that mip so neighbouring tiles never bleed in.
 float4 KesSampleDecalAtlas(Texture2D<float4> atlas, float4 rect, float2 uv, float2 uvDx, float2 uvDy)
 {
     float atlasSize = uDecalParams.z;
@@ -515,7 +483,6 @@ void KesApplyDecals(SurfaceInput s, inout KesSurface m)
         {
             float3 tangentNormal = KesUnpackNormal(KesSampleDecalAtlas(uDecalNormalAtlas, d.normalRect, uv, uvDx, uvDy).xy);
             tangentNormal.xy *= d.emissive.w;
-            // The decal's x / y axes projected onto the surface.
             float3 n = m.normal;
             float3 t = KesSafeNormalize(d.axis[0].xyz - n * dot(n, d.axis[0].xyz), float3(1.0, 0.0, 0.0));
             float3 b = KesSafeNormalize(d.axis[1].xyz - n * dot(n, d.axis[1].xyz), cross(n, t));
@@ -578,7 +545,6 @@ KesSurface KesMaterialSurface(SurfaceInput s)
     return m;
 }
 
-// One light's GGX specular + Lambert diffuse, with its shadow.
 float3 KesDirectLight(GPULight light, float3 worldPos, float3 geometricNormal, float3 n, float3 v, float NoV, float a,
                       float3 f0, float3 diffuseColor)
 {
@@ -605,8 +571,6 @@ float3 KesDirectLight(GPULight light, float3 worldPos, float3 geometricNormal, f
     return (diffuse + specular) * light.color.rgb * (NoL * attenuation);
 }
 
-// Direct lights with shadows, image-based ambient, emissive and fog. Returns
-// linear HDR color with alpha. Discards below the alpha cutoff.
 float4 KesShadeMaterial(SurfaceInput s, KesSurface m)
 {
     if (uEmissive.a > 0.0 && m.alpha < uEmissive.a)
@@ -646,7 +610,6 @@ float4 KesShadeMaterial(SurfaceInput s, KesSurface m)
             direct += KesDirectLight(uClusterLights[KesClusterLightIndex(header, ci)], s.worldPosition, geometricNormal, n, v, NoV, a, f0, diffuseColor);
     }
 
-    // Image-based ambient: SH irradiance for diffuse, the prefiltered sky cube for reflections.
     float3 r = reflect(-v, n);
     float3 prefiltered = KesSampleEnvironment(r, roughness) * (occlusion * uEnvironmentParams.y);
     float4 reflection = KesScreenReflection(s.worldPosition);
@@ -657,15 +620,12 @@ float4 KesShadeMaterial(SurfaceInput s, KesSurface m)
     return float4(KesApplyFog(color, s.worldPosition), m.alpha);
 }
 
-// Full material as authored in the .mat file.
 float4 KesShadeSurface(SurfaceInput s)
 {
     return KesShadeMaterial(s, KesMaterialSurface(s));
 }
 
-// Diffuse light arriving at a particle (wrapped Lambert so the side facing
-// away from a light still picks some of it up, as with thin smoke), without
-// shadows except the sun's cascades. Multiply by the particle's albedo.
+// Wrapped Lambert (thin smoke picks up light from behind); only the sun's cascades shadow it.
 float3 KesParticleLight(GPULight light, float3 worldPos, float3 n)
 {
     float3 l;

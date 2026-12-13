@@ -1,11 +1,5 @@
 #pragma once
-// Particle system assets (.kfx): a system holds emitters; an emitter holds a
-// stack of modules per stage (like Niagara) and a list of renderers. Module and
-// renderer parameters are ParticleValues: a constant, a random range, a curve,
-// a gradient or a small node graph (particle_graph.h) owned by the emitter.
-//
-// Only depends on text_block_file and engine_types so the KES Editor can
-// compile it and preview exactly what the game simulates.
+// Only depends on text_block_file and engine_types so the editor previews exactly what the game simulates.
 
 #include <cstdint>
 #include <string>
@@ -27,7 +21,7 @@ enum class ParticleValueMode : uint8_t
     Random = 1, // a + (b - a) * random, stable per particle
     Curve = 2, // a * curve(input)
     Gradient = 3, // gradient(input), rgba
-    Graph = 4, // node graph output
+    Graph = 4,
 };
 
 enum class ParticleCurveInput : uint8_t
@@ -62,7 +56,7 @@ struct ParticleValue
     ParticleCurveInput input = ParticleCurveInput::NormalizedAge;
     std::vector<ParticleCurveKey> curve;
     std::vector<ParticleGradientKey> gradient;
-    int graph = 0; // ParticleGraphData::id in the emitter
+    int graph = 0;
 
     static ParticleValue Constant(float x, float y = 0.0f, float z = 0.0f, float w = 0.0f);
 };
@@ -77,11 +71,11 @@ bool ParseParticleValue(const std::string& text, int dim, ParticleValue& out);
 
 enum class ParticleParamKind : uint8_t
 {
-    Value, // ParticleValue with `dim` components
-    Enum, // one of `options` ("A|B|C")
+    Value,
+    Enum,
     Bool,
     Int,
-    Asset, // content path (material, model)
+    Asset,
     Text,
 };
 
@@ -90,8 +84,8 @@ struct ParticleParamDef
     std::string name;
     ParticleParamKind kind = ParticleParamKind::Value;
     int dim = 1;
-    std::string defaultText; // value text (FormatParticleValue) or the option/bool/int/text
-    std::string options; // Enum: "A|B|C"; Asset: file extensions "mat|mdl"
+    std::string defaultText;
+    std::string options;
     std::string tooltip;
     bool degrees = false; // shown and stored in degrees, converted by the module
 };
@@ -117,8 +111,8 @@ const ParticleModuleDef* FindParticleRendererDef(const std::string& type);
 struct ParticleParam
 {
     std::string name;
-    ParticleValue value; // ParticleParamKind::Value
-    std::string text; // every other kind
+    ParticleValue value;
+    std::string text;
 };
 
 struct ParticleModuleData
@@ -132,10 +126,8 @@ struct ParticleModuleData
     ParticleParam* Find(const std::string& name);
 };
 
-// A renderer reuses the module layout; its stage is ignored.
 using ParticleRendererData = ParticleModuleData;
 
-// Missing parameters get their defaults, unknown ones are kept as they are.
 void ApplyParticleDefaults(ParticleModuleData& module, const ParticleModuleDef& def);
 ParticleModuleData MakeParticleModule(const std::string& type, ParticleStage stage);
 ParticleRendererData MakeParticleRenderer(const std::string& type);
@@ -147,7 +139,7 @@ struct ParticleGraphNode
     float x = 0.0f;
     float y = 0.0f;
     std::vector<std::pair<std::string, std::string>> params;
-    std::vector<std::pair<int, std::vector<float>>> inputDefaults; // input port -> value
+    std::vector<std::pair<int, std::vector<float>>> inputDefaults;
 
     const std::string* FindParam(const std::string& name) const;
     const std::vector<float>* FindInputDefault(int port) const;
@@ -172,14 +164,14 @@ struct ParticleEmitterData
 {
     std::string name = "Emitter";
     bool enabled = true;
-    bool localSpace = false; // particles follow the system's transform
+    bool localSpace = false;
     uint32_t maxParticles = 1000;
     float duration = 0.0f; // seconds per loop, 0 = endless
     bool loop = true;
     uint32_t loopCount = 0; // 0 = forever
     float delay = 0.0f;
     uint32_t seed = 0; // 0 = different every activation
-    std::vector<std::string> customAttributes; // float4 each, readable and writable by graphs and Set Attribute
+    std::vector<std::string> customAttributes;
     std::vector<ParticleModuleData> modules; // grouped by stage when saved; order inside a stage is the stack order
     std::vector<ParticleRendererData> renderers;
     std::vector<ParticleGraphData> graphs;
@@ -197,8 +189,8 @@ struct ParticleUserParam
 struct ParticleSystemData
 {
     std::vector<ParticleEmitterData> emitters;
-    std::vector<ParticleUserParam> userParams; // set from game code / MapScript, read by graphs
-    float warmup = 0.0f; // seconds simulated on activation
+    std::vector<ParticleUserParam> userParams;
+    float warmup = 0.0f;
 };
 
 bool LoadParticleSystemFile(const char* path, ParticleSystemData& out, std::string* outError = nullptr);

@@ -25,7 +25,6 @@
 
 #if KES_PROFILE_GPU
 #include <tracy/TracyVulkan.hpp>
-// GPU timestamp zone recorded into this frame's command buffer.
 #define KES_VK_GPU_ZONE(r, name) TracyVkZone((r).gpuProfiler, (r).commandBuffer, name)
 #else
 #define KES_VK_GPU_ZONE(r, name) ((void)0)
@@ -37,7 +36,7 @@ namespace kes::vk
     using render::Matrix4;
 
     static constexpr VkFormat kSceneColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    // Post AA input/output: tonemapped, sRGB encoded by the shader (UNORM for storage image use).
+    // UNORM so it can be a storage image; the shader encodes sRGB.
     static constexpr VkFormat kLdrColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr VkFormat kPrepassNormalFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kPrepassDepthFormat = VK_FORMAT_D32_SFLOAT;
@@ -58,9 +57,6 @@ namespace kes::vk
     static void DestroyGPUTexture(Renderer& r, GPUTexture& texture);
     static VkDescriptorSet AllocateSampledImageDescriptorSet(Renderer& r, VkImageView view, VkDescriptorSetLayout layout);
 
-    // Shaders are authored once in Slang (engine/shaders/*.slang) and compiled to
-    // SPIR-V at build time (cmake/KesShaders.cmake). Nothing is compiled at runtime.
-
 #define VK_CHECK_RET(expr, msg, retval)                                         \
     do                                                                          \
     {                                                                           \
@@ -79,7 +75,6 @@ namespace kes::vk
         return (value + alignment - 1) & ~(alignment - 1);
     }
 
-    // Host-visible buffers are persistently mapped: outMapped receives the pointer.
     static bool CreateBuffer(Renderer& r, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& outBuffer, VmaAllocation& outMemory,
         void** outMapped = nullptr)
     {
@@ -157,8 +152,6 @@ namespace kes::vk
         }
     }
 
-    // Errors here don't recover: the swapchain's own out-of-date results are
-    // handled by the callers before this.
     static bool CheckGpuResult(Renderer& r, VkResult result, const char* call)
     {
         if (result >= VK_SUCCESS)
@@ -171,7 +164,7 @@ namespace kes::vk
     static void EndSingleTimeCommands(Renderer& r, VkCommandBuffer cmd)
     {
         if (cmd == r.uploadBatch)
-            return; // submitted with the whole batch
+            return;
         vkEndCommandBuffer(cmd);
 
         VkSubmitInfo submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
@@ -179,7 +172,7 @@ namespace kes::vk
         submitInfo.pCommandBuffers = &cmd;
 
         CheckGpuResult(r, vkQueueSubmit(r.graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE), "vkQueueSubmit (upload)");
-        CheckGpuResult(r, vkQueueWaitIdle(r.graphicsQueue), "vkQueueWaitIdle"); // asset loading is not perf critical here; mirrors D3D11's synchronous immediate-context uploads
+        CheckGpuResult(r, vkQueueWaitIdle(r.graphicsQueue), "vkQueueWaitIdle"); // Synchronous, like D3D11's immediate-context uploads.
 
         vkFreeCommandBuffers(r.device, r.transferCommandPool, 1, &cmd);
     }
@@ -205,7 +198,6 @@ namespace kes::vk
             r.uploadBatch = BeginSingleTimeCommands(r);
     }
 
-    // Staging memory of a batch is capped: past this the batch is submitted and a new one begun.
     constexpr VkDeviceSize kMaxBatchStagingBytes = 256ull * 1024 * 1024;
 
     static void ReleaseStaging(Renderer& r, VkBuffer& buffer, VmaAllocation& memory, VkDeviceSize size)
@@ -331,7 +323,6 @@ namespace kes::vk
         return view;
     }
 
-    // Coarse but correct barrier for one-off transitions (uploads, creation).
     static void TransitionImageLayout(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
         VkImageAspectFlags aspect, uint32_t levels = 1, uint32_t layers = 1)
     {
@@ -356,11 +347,10 @@ namespace kes::vk
         uint32_t width = 0;
         uint32_t height = 0;
         VkDeviceSize offset = 0;
-        int32_t x = 0; // texels into the level
+        int32_t x = 0;
         int32_t y = 0;
     };
 
-    // Copies `bytes` into the image's regions and leaves it in SHADER_READ_ONLY_OPTIMAL.
     // From UNDEFINED the rest of the image is undefined; pass SHADER_READ_ONLY_OPTIMAL to keep it.
     static bool UploadImage(Renderer& r, VkImage image, const void* bytes, VkDeviceSize size, const std::vector<UploadRegion>& regions,
         uint32_t levels, uint32_t layers, VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED)
@@ -437,7 +427,6 @@ namespace kes::vk
         return true;
     }
 
-    // Creates a shader module from a precompiled SPIR-V binary produced by slangc.
     static VkShaderModule CreateShaderModuleFromBinary(Renderer& r, const std::string& sourcePath, ShaderStage stage)
     {
         std::vector<uint8_t> bytes;
@@ -472,6 +461,7 @@ namespace kes::vk
 
     // Instance / device / swap chain creation
 
+#ifndef NDEBUG
     static VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessengerCallback(
         VkDebugUtilsMessageSeverityFlagBitsEXT severity,
         VkDebugUtilsMessageTypeFlagsEXT type,
@@ -484,6 +474,7 @@ namespace kes::vk
             EngineLogf("[vulkan] %s", callbackData->pMessage);
         return VK_FALSE;
     }
+#endif
 
 #if !defined(_WIN32)
     // VkXlibSurfaceCreateInfoKHR without the X11 headers (their macros clash with engine names).
@@ -520,7 +511,6 @@ namespace kes::vk
         return true;
     }
 
-    // Either an SDL window or a host-owned native one (native != nullptr).
     static bool CreateInstance(Renderer& r, SDL_Window* window, const NativeRenderSurface* native)
     {
         std::vector<const char*> extensions;
@@ -644,7 +634,6 @@ namespace kes::vk
                 break;
         }
 
-        // Prefer a combined graphics+present queue but fall back to separate ones.
         if (outPresent == UINT32_MAX)
         {
             for (uint32_t i = 0; i < count; ++i)
@@ -757,7 +746,7 @@ namespace kes::vk
         VkPhysicalDeviceFeatures supported = {};
         vkGetPhysicalDeviceFeatures(r.physicalDevice, &supported);
         VkPhysicalDeviceFeatures features = {};
-        features.fillModeNonSolid = supported.fillModeNonSolid; // wireframe rasterizer variants (F1 debug toggle)
+        features.fillModeNonSolid = supported.fillModeNonSolid;
         features.samplerAnisotropy = supported.samplerAnisotropy;
         features.depthBiasClamp = supported.depthBiasClamp;
         features.textureCompressionBC = supported.textureCompressionBC;
@@ -813,8 +802,7 @@ namespace kes::vk
 
     static VkPresentModeKHR ChoosePresentMode(Renderer& r)
     {
-        // FIFO is always available and is vsync. Without vsync prefer IMMEDIATE
-        // (lowest latency, may tear), then MAILBOX (uncapped, no tearing).
+        // Without vsync: IMMEDIATE (may tear), then MAILBOX.
         if (r.vsync)
             return VK_PRESENT_MODE_FIFO_KHR;
 
@@ -874,7 +862,7 @@ namespace kes::vk
         const VkExtent2D extent = ChooseSwapExtent(caps, r.windowWidth, r.windowHeight);
 
         if (extent.width == 0 || extent.height == 0)
-            return false; // window minimized; caller should retry later
+            return false;
 
         uint32_t imageCount = caps.minImageCount + 1;
         if (caps.maxImageCount > 0 && imageCount > caps.maxImageCount)
@@ -890,7 +878,7 @@ namespace kes::vk
         swapInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         r.swapchainCanCopy = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         if (r.swapchainCanCopy)
-            swapInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // frame capture
+            swapInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         const uint32_t queueFamilyIndices[] = { r.graphicsQueueFamily, r.presentQueueFamily };
         if (r.graphicsQueueFamily != r.presentQueueFamily)
@@ -928,9 +916,7 @@ namespace kes::vk
                 return false;
         }
 
-        // One "render finished" semaphore per swapchain image: the presentation
-        // engine may still hold the semaphore of an image until that image is
-        // acquired again, so a single shared semaphore is not safe to reuse.
+        // One per swapchain image: presentation may hold a semaphore until its image is acquired again.
         r.renderFinishedSemaphores.resize(actualImageCount, VK_NULL_HANDLE);
         VkSemaphoreCreateInfo semaphoreInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         for (uint32_t i = 0; i < actualImageCount; ++i)
@@ -960,7 +946,6 @@ namespace kes::vk
             return false;
         }
 
-        // Shadow maps: depth attachment + sampled, preferably with linear (PCF) filtering.
         const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         for (bool requireLinear : { true, false })
         {
@@ -993,29 +978,32 @@ namespace kes::vk
         return VK_SAMPLE_COUNT_1_BIT;
     }
 
-    // HDR color (+ depth); with MSAA the color resolves into a single-sample
-    // attachment that the tonemap samples.
-    static bool CreateSceneRenderPass(Renderer& r)
+    enum class ScenePassKind { Whole, Opaque, Resume };
+
+    static bool CreateSceneRenderPass(Renderer& r, ScenePassKind kind, VkRenderPass& out)
     {
         const bool msaa = r.msaaSamples != VK_SAMPLE_COUNT_1_BIT;
+        const bool storeAll = kind == ScenePassKind::Opaque;
+        const bool resume = kind == ScenePassKind::Resume;
         VkAttachmentDescription attachments[3] = {};
 
         attachments[0].format = kSceneColorFormat;
         attachments[0].samples = r.msaaSamples;
-        attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[0].storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[0].loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachments[0].storeOp = msaa && !storeAll ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
         attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachments[0].initialLayout = !resume ? VK_IMAGE_LAYOUT_UNDEFINED
+            : msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         attachments[0].finalLayout = msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         attachments[1].format = r.depthFormat;
         attachments[1].samples = r.msaaSamples;
-        attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachments[1].loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachments[1].storeOp = storeAll ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[1].stencilLoadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachments[1].stencilStoreOp = storeAll ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[1].initialLayout = resume ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
         attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
         attachments[2].format = kSceneColorFormat;
@@ -1041,9 +1029,7 @@ namespace kes::vk
         VkSubpassDependency dependencies[2] = {};
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
-        // Previous frame's tonemap / bloom / histogram reads of the color target
-        // (WAR) and its depth writes (WAW): with several frames in flight, frames
-        // overlap on the GPU.
+        // Previous frames' reads (WAR) and depth writes (WAW): frames overlap on the GPU.
         dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
             VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
@@ -1065,12 +1051,33 @@ namespace kes::vk
         passInfo.dependencyCount = 2;
         passInfo.pDependencies = dependencies;
 
-        VK_CHECK_RET(vkCreateRenderPass(r.device, &passInfo, nullptr, &r.sceneRenderPass), "vkCreateRenderPass (scene)", false);
+        // Must match in all three scene passes or Vulkan treats them as incompatible.
+        dependencies[0].srcStageMask |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        dependencies[0].srcAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        dependencies[0].dstAccessMask |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+        VK_CHECK_RET(vkCreateRenderPass(r.device, &passInfo, nullptr, &out), "vkCreateRenderPass (scene)", false);
         return true;
     }
 
-    // Depth only. Shadow images live in DEPTH_STENCIL_READ_ONLY_OPTIMAL between
-    // passes, so layers not rendered this frame stay valid for sampling.
+    static bool CreateSceneRenderPasses(Renderer& r)
+    {
+        return CreateSceneRenderPass(r, ScenePassKind::Whole, r.sceneRenderPass) &&
+            CreateSceneRenderPass(r, ScenePassKind::Opaque, r.sceneOpaqueRenderPass) &&
+            CreateSceneRenderPass(r, ScenePassKind::Resume, r.sceneResumeRenderPass);
+    }
+
+    static void DestroySceneRenderPasses(Renderer& r)
+    {
+        for (VkRenderPass* pass : { &r.sceneRenderPass, &r.sceneOpaqueRenderPass, &r.sceneResumeRenderPass })
+        {
+            if (*pass)
+                vkDestroyRenderPass(r.device, *pass, nullptr);
+            *pass = VK_NULL_HANDLE;
+        }
+    }
+
+    // Shadow images stay DEPTH_STENCIL_READ_ONLY between passes, so layers not rendered stay sampleable.
     static bool CreateShadowRenderPass(Renderer& r)
     {
         VkAttachmentDescription depth = {};
@@ -1111,8 +1118,7 @@ namespace kes::vk
         passInfo.pDependencies = dependencies;
         VK_CHECK_RET(vkCreateRenderPass(r.device, &passInfo, nullptr, &r.shadowRenderPass), "vkCreateRenderPass (shadow)", false);
 
-        // Local shadow atlas: tiles keep their contents across frames and are
-        // cleared one by one, so the pass loads.
+        // Tiles keep their contents across frames, so the pass loads.
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         VK_CHECK_RET(vkCreateRenderPass(r.device, &passInfo, nullptr, &r.shadowAtlasRenderPass), "vkCreateRenderPass (shadow atlas)", false);
         return true;
@@ -1230,7 +1236,6 @@ namespace kes::vk
         if (!CreateMaterialSampler(r))
             return false;
 
-        // Environment, tonemap and UI: bilinear, clamped.
         VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
         info.magFilter = VK_FILTER_LINEAR;
         info.minFilter = VK_FILTER_LINEAR;
@@ -1241,7 +1246,6 @@ namespace kes::vk
         info.maxLod = VK_LOD_CLAMP_NONE;
         VK_CHECK_RET(vkCreateSampler(r.device, &info, nullptr, &r.linearSampler), "vkCreateSampler (linear)", false);
 
-        // PCF: depth comparison, outside the map counts as lit.
         VkSamplerCreateInfo shadow = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
         shadow.magFilter = r.shadowLinearFilter ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
         shadow.minFilter = shadow.magFilter;
@@ -1261,8 +1265,6 @@ namespace kes::vk
 
     static bool CreateDescriptorSetLayouts(Renderer& r)
     {
-        // set 0 for mesh pipelines: SceneCB (fixed), ModelCB (dynamic), MaterialCB (dynamic),
-        // cluster lights, cluster grid, decals
         VkDescriptorSetLayoutBinding bindings[6] = {};
         bindings[0].binding = 0;
         bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -1289,8 +1291,7 @@ namespace kes::vk
         uboLayoutInfo.pBindings = bindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &uboLayoutInfo, nullptr, &r.uboSetLayout), "vkCreateDescriptorSetLayout (ubo)", false);
 
-        // set 1: material textures. The sampler is written per set (not
-        // immutable), so changing anisotropy only rewrites the sets.
+        // Sampler written per set, not immutable, so anisotropy changes only rewrite the sets.
         VkDescriptorSetLayoutBinding materialBindings[render::kMaterialTextureCount] = {};
         for (uint32_t i = 0; i < render::kMaterialTextureCount; ++i)
         {
@@ -1304,8 +1305,7 @@ namespace kes::vk
         materialLayoutInfo.pBindings = materialBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &materialLayoutInfo, nullptr, &r.materialSetLayout), "vkCreateDescriptorSetLayout (material)", false);
 
-        // set 2: environment cube, cascade + local shadow arrays, linear + compare samplers.
-        VkDescriptorSetLayoutBinding globalBindings[10] = {};
+        VkDescriptorSetLayoutBinding globalBindings[12] = {};
         for (uint32_t i = 0; i < 3; ++i)
         {
             globalBindings[i].binding = i;
@@ -1324,21 +1324,23 @@ namespace kes::vk
         globalBindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         globalBindings[4].pImmutableSamplers = &r.shadowSampler;
         globalBindings[5] = globalBindings[0];
-        globalBindings[5].binding = 5; // screen-space lighting
+        globalBindings[5].binding = 5;
         globalBindings[6] = globalBindings[0];
-        globalBindings[6].binding = 6; // screen-space reflections
+        globalBindings[6].binding = 6;
         for (uint32_t i = 7; i < 10; ++i)
         {
             globalBindings[i] = globalBindings[0];
-            globalBindings[i].binding = i; // decal atlases
+            globalBindings[i].binding = i;
         }
+        globalBindings[10] = globalBindings[0];
+        globalBindings[10].binding = 10;
+        globalBindings[11] = globalBindings[0];
+        globalBindings[11].binding = 11;
         VkDescriptorSetLayoutCreateInfo globalLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-        globalLayoutInfo.bindingCount = 10;
+        globalLayoutInfo.bindingCount = 12;
         globalLayoutInfo.pBindings = globalBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &globalLayoutInfo, nullptr, &r.globalSetLayout), "vkCreateDescriptorSetLayout (global)", false);
 
-        // Screen-space pass inputs: three images (depth, normal or raw input,
-        // history color) and the linear sampler.
         VkDescriptorSetLayoutBinding sslBindings[4] = { globalBindings[0], globalBindings[0], globalBindings[0], globalBindings[3] };
         sslBindings[1].binding = 1;
         sslBindings[2].binding = 2;
@@ -1349,7 +1351,6 @@ namespace kes::vk
         sslLayoutInfo.pBindings = sslBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &sslLayoutInfo, nullptr, &r.sslSetLayout), "vkCreateDescriptorSetLayout (ssl)", false);
 
-        // Tonemap and UI: one combined image sampler, linear immutable sampler.
         VkDescriptorSetLayoutBinding texBinding = {};
         texBinding.binding = 0;
         texBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1362,7 +1363,6 @@ namespace kes::vk
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &texLayoutInfo, nullptr, &r.texSetLayout), "vkCreateDescriptorSetLayout (tex)", false);
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &texLayoutInfo, nullptr, &r.uiTexSetLayout), "vkCreateDescriptorSetLayout (ui tex)", false);
 
-        // Debug draw: the depth prepass as a plain sampled image (read with Load).
         VkDescriptorSetLayoutBinding debugBinding = {};
         debugBinding.binding = 0;
         debugBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -1373,7 +1373,6 @@ namespace kes::vk
         debugLayoutInfo.pBindings = &debugBinding;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &debugLayoutInfo, nullptr, &r.debugSetLayout), "vkCreateDescriptorSetLayout (debug)", false);
 
-        // Tonemap: scene color, bloom (linear immutable samplers), exposure state.
         VkDescriptorSetLayoutBinding tonemapBindings[3] = { texBinding, texBinding, {} };
         tonemapBindings[1].binding = 1;
         tonemapBindings[2].binding = 2;
@@ -1385,7 +1384,6 @@ namespace kes::vk
         tonemapLayoutInfo.pBindings = tonemapBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &tonemapLayoutInfo, nullptr, &r.tonemapSetLayout), "vkCreateDescriptorSetLayout (tonemap)", false);
 
-        // Eye adaptation: scene color, histogram, state (bindings of exposure_*.slang).
         VkDescriptorSetLayoutBinding exposureBindings[3] = {};
         for (uint32_t i = 0; i < 3; ++i)
         {
@@ -1399,7 +1397,6 @@ namespace kes::vk
         exposureLayoutInfo.pBindings = exposureBindings;
         VK_CHECK_RET(vkCreateDescriptorSetLayout(r.device, &exposureLayoutInfo, nullptr, &r.exposureSetLayout), "vkCreateDescriptorSetLayout (exposure)", false);
 
-        // set 0 for the sky pipeline: SkyCB, sky cube (the environment cube when there is none).
         VkDescriptorSetLayoutBinding skyBindings[2] = {};
         skyBindings[0].binding = 0;
         skyBindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -1466,7 +1463,7 @@ namespace kes::vk
 
         VkPushConstantRange uiPushRange = {};
         uiPushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-        uiPushRange.size = sizeof(float) * 4; // ui.slang UiConstants
+        uiPushRange.size = sizeof(float) * 4;
         VkPipelineLayoutCreateInfo uiLayoutInfo = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
         uiLayoutInfo.setLayoutCount = 1;
         uiLayoutInfo.pSetLayouts = &r.uiTexSetLayout;
@@ -1489,16 +1486,14 @@ namespace kes::vk
 
     static bool CreateDescriptorPool(Renderer& r)
     {
-        // Material sets (5 images each) are allocated per unique texture set, UI
-        // sets per UI texture, the rest a few per frame in flight.
         VkDescriptorPoolSize poolSizes[7] = {};
         poolSizes[0] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8 };
         poolSizes[1] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8 };
         poolSizes[2] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384 };
-        poolSizes[3] = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 80 };
+        poolSizes[3] = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 96 };
         poolSizes[4] = { VK_DESCRIPTOR_TYPE_SAMPLER, 16 };
-        poolSizes[5] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8 }; // CMAA2
-        poolSizes[6] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32 + 3 * kMaxFramesInFlight }; // CMAA2, eye adaptation, tonemap, clusters, decals
+        poolSizes[5] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8 };
+        poolSizes[6] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32 + 3 * kMaxFramesInFlight };
 
         VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
         poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -1525,7 +1520,6 @@ namespace kes::vk
         return set;
     }
 
-    // One combined image sampler at binding 0 (tonemap / UI layouts, linear immutable sampler).
     static VkDescriptorSet AllocateTextureDescriptorSet(Renderer& r, VkImageView view, VkDescriptorSetLayout layout)
     {
         VkDescriptorSet set = AllocateDescriptorSet(r, layout);
@@ -1535,7 +1529,7 @@ namespace kes::vk
         VkDescriptorImageInfo imageInfo = {};
         imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         imageInfo.imageView = view;
-        imageInfo.sampler = r.linearSampler; // ignored (immutable sampler), set for clarity
+        imageInfo.sampler = r.linearSampler;
 
         VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
         write.dstSet = set;
@@ -1584,8 +1578,6 @@ namespace kes::vk
         vkUpdateDescriptorSets(r.device, 2, writes, 0, nullptr);
     }
 
-    // Updates just the ModelCB or MaterialCB dynamic-buffer binding on the frame's
-    // uboDescriptorSet, at creation and when a ring buffer is replaced.
     static void UpdateDynamicRingDescriptorBinding(Renderer& r, VkDescriptorSet set, uint32_t binding, const GPUDynamicRingBuffer& ring)
     {
         VkDescriptorBufferInfo info = { ring.buffer, 0, ring.rangeSize };
@@ -1600,8 +1592,7 @@ namespace kes::vk
         vkUpdateDescriptorSets(r.device, 1, &write, 0, nullptr);
     }
 
-    // Points set 2 at the current environment and shadow images. Only called
-    // while no frame using the set can be in flight (after vkDeviceWaitIdle).
+    // Only while no frame using the set is in flight.
     static void UpdateGlobalDescriptorSet(Renderer& r)
     {
         const GPUShadowArray& cascades = r.cascadeShadows.arrayView ? r.cascadeShadows : r.dummyShadows;
@@ -1616,11 +1607,27 @@ namespace kes::vk
         VkDescriptorImageInfo decalImages[render::DecalAtlas_Count] = {};
         for (int i = 0; i < render::DecalAtlas_Count; ++i)
             decalImages[i] = { VK_NULL_HANDLE, r.decalAtlas[i].view ? r.decalAtlas[i].view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet writes[16] = {};
+        // Prepass depth only in the set used on frames that ran the prepass.
+        const VkDescriptorImageInfo refractionImages[3] = {
+            { VK_NULL_HANDLE, r.refractionColor.view ? r.refractionColor.view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { VK_NULL_HANDLE, r.prepassDepth.view ? r.prepassDepth.view : r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { VK_NULL_HANDLE, r.whiteTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        };
+        VkWriteDescriptorSet writes[20] = {};
         uint32_t count = 0;
         for (VkDescriptorSet set : { r.globalDescriptorSet, r.globalNoSslDescriptorSet })
         {
             const bool withSsl = set == r.globalDescriptorSet;
+            for (uint32_t i = 0; i < 2; ++i)
+            {
+                VkWriteDescriptorSet& write = writes[count++];
+                write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+                write.dstSet = set;
+                write.dstBinding = 10 + i;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                write.pImageInfo = i == 0 ? &refractionImages[0] : withSsl ? &refractionImages[1] : &refractionImages[2];
+            }
             for (uint32_t i = 0; i < 5; ++i)
             {
                 VkWriteDescriptorSet& write = writes[count++];
@@ -1648,9 +1655,7 @@ namespace kes::vk
         r.globalSetDirty = false;
     }
 
-    // Dynamic uniform ring buffers (ModelCB / MaterialCB per-draw data). Each draw
-    // takes only the aligned bytes it writes; the end of the buffer keeps a whole
-    // struct free so the descriptor range stays inside it at any offset.
+    // The end of a ring keeps a whole struct free so the descriptor range stays inside it at any offset.
     static constexpr VkDeviceSize kInitialDynamicRingSize = 1024 * 1024;
 
     static bool CreateDynamicRingBuffer(Renderer& r, GPUDynamicRingBuffer& ring, VkDeviceSize rangeSize, VkDeviceSize size)
@@ -1676,9 +1681,7 @@ namespace kes::vk
         ring.cursor = 0;
     }
 
-    // Only valid before the frame binds `set`: replacing the buffer of a bound set
-    // would invalidate the command buffer. The frame's fence has been waited, so
-    // the GPU no longer uses this frame's ring.
+    // Only before the frame binds `set`: replacing a bound set's buffer invalidates the command buffer.
     static bool EnsureDynamicRingCapacity(Renderer& r, GPUDynamicRingBuffer& ring, VkDeviceSize requiredBytes, VkDescriptorSet set, uint32_t binding)
     {
         const VkDeviceSize needed = requiredBytes + ring.rangeSize;
@@ -1697,8 +1700,6 @@ namespace kes::vk
         return true;
     }
 
-    // Takes `bytes` from the ring, which EnsureDynamicRingCapacity sized for the
-    // frame. Returns the offset for the writes and the dynamic descriptor offset.
     static VkDeviceSize AcquireDynamicSlot(GPUDynamicRingBuffer& ring, VkDeviceSize bytes)
     {
         const VkDeviceSize offset = ring.cursor;
@@ -1746,9 +1747,7 @@ namespace kes::vk
 
     static bool CreateCmaa2Targets(Renderer& r, uint32_t width, uint32_t height)
     {
-        // An edges group covers 28x28 pixels (14x14 quads inside a one quad border).
-        // The edge and list head images cover every group, so the edges pass never
-        // writes out of bounds.
+        // A group covers 28x28 pixels (14x14 quads plus a one-quad border).
         r.cmaa2GroupsX = (width + 27) / 28;
         r.cmaa2GroupsY = (height + 27) / 28;
         const uint32_t quadsX = r.cmaa2GroupsX * 14;
@@ -1760,12 +1759,12 @@ namespace kes::vk
         // Sizes from Intel's reference integration; the shaders drop what does not fit.
         const VkDeviceSize pixels = static_cast<VkDeviceSize>(width) * height;
         const VkDeviceSize sizes[Renderer::kCmaa2BufferCount] = {
-            std::max<VkDeviceSize>(pixels / 4, 1) * sizeof(uint32_t), // shape candidates
-            std::max<VkDeviceSize>((pixels + 3) / 6, 1) * sizeof(uint32_t), // blend locations
-            std::max<VkDeviceSize>(pixels / 2, 1) * sizeof(uint32_t) * 2, // blend items (uint2)
-            16 * sizeof(uint32_t), // control counters
+            std::max<VkDeviceSize>(pixels / 4, 1) * sizeof(uint32_t),
+            std::max<VkDeviceSize>((pixels + 3) / 6, 1) * sizeof(uint32_t),
+            std::max<VkDeviceSize>(pixels / 2, 1) * sizeof(uint32_t) * 2,
+            16 * sizeof(uint32_t),
             4 * sizeof(uint32_t)
-        }; // indirect dispatch args
+        };
         for (int i = 0; i < Renderer::kCmaa2BufferCount; ++i)
         {
             VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -1781,7 +1780,6 @@ namespace kes::vk
         if (!r.cmaa2DescriptorSet)
             return false;
 
-        // Bindings match the [[vk::binding]]s in cmaa2.slang.
         const VkDescriptorImageInfo images[4] = {
             { VK_NULL_HANDLE, r.ldrColor.view, VK_IMAGE_LAYOUT_GENERAL },
             { VK_NULL_HANDLE, r.cmaa2Edges.view, VK_IMAGE_LAYOUT_GENERAL },
@@ -1820,7 +1818,6 @@ namespace kes::vk
         return true;
     }
 
-    // Non-fatal: on failure post AA stays off.
     static void CreatePostAATargets(Renderer& r)
     {
         const PostAntiAliasing mode = r.options.postAntiAliasing;
@@ -1887,7 +1884,6 @@ namespace kes::vk
         r.bloomThisFrame = false;
     }
 
-    // Tonemap binding 1: bloom level 0, or the scene color when there is no bloom.
     static void WriteTonemapBloomBinding(Renderer& r, VkDescriptorSet set, VkImageView view)
     {
         VkDescriptorImageInfo imageInfo = { r.linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -1900,7 +1896,7 @@ namespace kes::vk
         vkUpdateDescriptorSets(r.device, 1, &write, 0, nullptr);
     }
 
-    // Non-fatal: on failure bloom stays off. Needs the device idle (rewrites the tonemap set).
+    // Needs the device idle (rewrites the tonemap set).
     static void CreateBloomTargets(Renderer& r)
     {
         if (!r.options.bloom || !r.bloomAvailable || r.bloomLevelCount > 0 || !r.tonemapDescriptorSet)
@@ -2056,8 +2052,6 @@ namespace kes::vk
         return vkCreateFramebuffer(r.device, &fbInfo, nullptr, &out) == VK_SUCCESS;
     }
 
-    // Non-fatal: on failure AO and contact shadows stay off. The global sets
-    // pick the new image up before the next frame (globalSetDirty).
     static void CreateScreenSpaceTargets(Renderer& r)
     {
         if (!r.screenSpaceAvailable || r.ssl.view || !r.whiteTexture.view ||
@@ -2150,6 +2144,7 @@ namespace kes::vk
         DestroyScreenSpaceTargets(r);
         DestroyPostAATargets(r);
         DestroyBloomTargets(r);
+        DestroyGPUTexture(r, r.refractionColor);
         FreeDescriptorSet(r, r.tonemapDescriptorSet);
         FreeDescriptorSet(r, r.tonemapNoBloomDescriptorSet);
         FreeDescriptorSet(r, r.sceneColorDescriptorSet);
@@ -2180,7 +2175,7 @@ namespace kes::vk
         }
     }
 
-    static bool CreateSceneTargets(Renderer& r)
+    static bool CreateSceneTargetsOrFail(Renderer& r)
     {
         const bool msaa = r.msaaSamples != VK_SAMPLE_COUNT_1_BIT;
         ImageDesc color;
@@ -2196,7 +2191,7 @@ namespace kes::vk
         {
             ImageDesc ms = color;
             ms.samples = r.msaaSamples;
-            ms.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            ms.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
             if (!CreateImage(r, ms, r.sceneColorMSImage, r.sceneColorMSMemory))
                 return false;
             r.sceneColorMSView = CreateImageView(r, r.sceneColorMSImage, kSceneColorFormat, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -2231,10 +2226,27 @@ namespace kes::vk
         r.exposureDescriptorSet = AllocateExposureDescriptorSet(r);
         if (!r.sceneColorDescriptorSet || !r.tonemapDescriptorSet || !r.tonemapNoBloomDescriptorSet || !r.exposureDescriptorSet)
             return false;
+        if (!CreateColorImage(r, color.width, color.height, kSceneColorFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                r.refractionColor))
+        {
+            DestroyGPUTexture(r, r.refractionColor);
+            EngineLog("Create refraction copy target failed; refractive materials draw without it.");
+        }
+        r.refractionInitialized = false;
+        r.globalSetDirty = true;
         CreatePostAATargets(r);
         CreateBloomTargets(r);
         CreateScreenSpaceTargets(r);
         return true;
+    }
+
+    // All or nothing: an existing scene framebuffer is taken to mean the whole set is ready.
+    static bool CreateSceneTargets(Renderer& r)
+    {
+        if (CreateSceneTargetsOrFail(r))
+            return true;
+        DestroySceneTargets(r);
+        return false;
     }
 
     static void DestroyRenderTargets(Renderer& r)
@@ -2243,7 +2255,6 @@ namespace kes::vk
         DestroySwapchainObjects(r);
     }
 
-    // Creates the swapchain and, when they are missing, the scene targets.
     static bool CreateRenderTargets(Renderer& r)
     {
         if (!CreateSwapchain(r))
@@ -2257,7 +2268,6 @@ namespace kes::vk
                 return false;
         }
 
-        // Backbuffer framebuffers, one per swap chain image.
         r.backbufferFramebuffers.resize(r.swapchainImageViews.size());
         for (size_t i = 0; i < r.swapchainImageViews.size(); ++i)
         {
@@ -2307,7 +2317,6 @@ namespace kes::vk
         if (!CreateImage(r, desc, shadows.image, shadows.memory))
             return false;
 
-        // Every layer starts in the layout the passes and the sampler expect.
         VkCommandBuffer cmd = BeginSingleTimeCommands(r);
         if (!cmd)
             return false;
@@ -2381,8 +2390,6 @@ namespace kes::vk
         attrs[5] = { 5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(RenderVertex, boneWeights) };
     }
 
-    // Scene pipelines (variant bits) or, with shadowPipeline, the depth-only shadow
-    // pipeline; with prepassPipeline, the depth + normal prepass.
     static VkPipeline CreateMeshPipeline(Renderer& r, const GPUShaderProgram& program, uint32_t variant, bool shadowPipeline,
         bool prepassPipeline = false)
     {
@@ -2485,7 +2492,6 @@ namespace kes::vk
         return pipeline;
     }
 
-    // Lazily builds (and caches) the pipeline for the requested state combination.
     static VkPipeline GetOrCreateMeshPipelineVariant(Renderer& r, GPUShaderProgram& program, bool wireframe, bool doubleSided, bool transparent)
     {
         uint32_t variant = 0;
@@ -2503,7 +2509,6 @@ namespace kes::vk
         return program.pipelines[variant];
     }
 
-    // particle.slang: ParticleVertex input, depth test without writes, no culling, one pipeline per blend mode.
     static VkPipeline GetParticlePipeline(Renderer& r, ParticleBlend blend)
     {
         GPUShaderProgram& program = r.particleProgram;
@@ -2646,7 +2651,6 @@ namespace kes::vk
         if (!shader)
             return nullptr;
 
-        // Stages a .shader asset doesn't provide fall back to the engine's template program.
         const std::string vs = shader->vertexShaderFile.empty() ? std::string(kEngineShaderMeshFallback) : shader->vertexShaderFile;
         const std::string ps = shader->pixelShaderFile.empty() ? std::string(kEngineShaderMeshFallback) : shader->pixelShaderFile;
 
@@ -2694,7 +2698,6 @@ namespace kes::vk
         VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
         multisample.rasterizationSamples = samples;
 
-        // The sky tests against the cleared depth without writing it.
         VkPipelineDepthStencilStateCreateInfo depthStencil = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
         depthStencil.depthTestEnable = hasDepthAttachment ? VK_TRUE : VK_FALSE;
         depthStencil.depthWriteEnable = VK_FALSE;
@@ -2766,8 +2769,7 @@ namespace kes::vk
         return r.tonemapPipeline != VK_NULL_HANDLE;
     }
 
-    // Tonemap target for post AA. Stored bottom-up like the scene (flipped
-    // viewport), so the present pass ends upright like the plain tonemap.
+    // Stored bottom-up like the scene (flipped viewport), so present ends upright.
     static bool CreateLdrRenderPass(Renderer& r)
     {
         VkAttachmentDescription color = {};
@@ -2787,7 +2789,6 @@ namespace kes::vk
         subpass.pColorAttachments = &colorRef;
 
         VkSubpassDependency dependencies[2] = {};
-        // Previous frame's present read and CMAA2 access of the target (WAR / WAW).
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
         dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
@@ -2832,10 +2833,10 @@ namespace kes::vk
             bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
             bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         }
-        bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; // color output
-        bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; // edges
-        bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; // blend list heads
-        bindings[8].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; // color input
+        bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[8].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         VkDescriptorSetLayoutCreateInfo layoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
         layoutInfo.bindingCount = 9;
         layoutInfo.pBindings = bindings;
@@ -2914,7 +2915,6 @@ namespace kes::vk
         r.postAAAvailable = false;
     }
 
-    // Non-fatal: without these pipelines post AA stays off.
     static void CreatePostAAPipelines(Renderer& r)
     {
         bool ok = CreateLdrRenderPass(r);
@@ -2947,7 +2947,6 @@ namespace kes::vk
         return r.graphicsQueueFamily < familyCount && (families[r.graphicsQueueFamily].queueFlags & VK_QUEUE_COMPUTE_BIT);
     }
 
-    // Bloom level pass: overwrite (downsample) or add onto (upsample) a level.
     static bool CreateBloomRenderPass(Renderer& r, bool load, VkRenderPass& out, VkFormat format = kSceneColorFormat)
     {
         VkAttachmentDescription color = {};
@@ -2967,7 +2966,6 @@ namespace kes::vk
         subpass.pColorAttachments = &colorRef;
 
         VkSubpassDependency dependencies[2] = {};
-        // Earlier reads of the level (previous upsample or tonemap) and its earlier writes.
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
         dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -2992,7 +2990,6 @@ namespace kes::vk
         return true;
     }
 
-    // Prepass: normal + roughness and depth, both left shader-readable.
     static bool CreatePrepassRenderPass(Renderer& r)
     {
         VkAttachmentDescription attachments[2] = {};
@@ -3016,7 +3013,6 @@ namespace kes::vk
         subpass.pDepthStencilAttachment = &depthRef;
 
         VkSubpassDependency dependencies[2] = {};
-        // The previous frame's screen-space reads (WAR) and writes (WAW).
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
         dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
@@ -3075,7 +3071,6 @@ namespace kes::vk
         r.screenSpaceAvailable = false;
     }
 
-    // Non-fatal: without them AO and contact shadows are off.
     static void CreateScreenSpacePipelines(Renderer& r)
     {
         bool ok = CreatePrepassRenderPass(r) && CreateBloomRenderPass(r, false, r.sslRenderPass, kScreenLightingFormat) &&
@@ -3105,7 +3100,6 @@ namespace kes::vk
         }
         r.screenSpaceAvailable = true;
 
-        // Reflections and depth of field are optional on top; both draw into RGBA16F.
         if (!CreateBloomRenderPass(r, false, r.ssrRenderPass, kSceneColorFormat))
             return;
         r.ssrVS = CreateShaderModuleFromBinary(r, kEngineShaderScreenSpaceReflections, ShaderStage::Vertex);
@@ -3182,7 +3176,6 @@ namespace kes::vk
         r.exposureAvailable = false;
     }
 
-    // Non-fatal: bloom and eye adaptation are each switched off when their part fails.
     static void CreatePostProcessPipelines(Renderer& r)
     {
         r.bloomDownVS = CreateShaderModuleFromBinary(r, kEngineShaderBloomDownsample, ShaderStage::Vertex);
@@ -3216,7 +3209,6 @@ namespace kes::vk
             EngineLog("Auto exposure is unavailable on this device; the manual exposure is used.");
     }
 
-    // Resolution independent, bound by the tonemap set, so required.
     static bool CreateExposureBuffers(Renderer& r)
     {
         const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -3251,7 +3243,6 @@ namespace kes::vk
         return barrier;
     }
 
-    // CMAA2 on ldrColor, in place. Leaves it in SHADER_READ_ONLY_OPTIMAL for the present pass.
     static void RecordCmaa2(Renderer& r)
     {
         VkCommandBuffer cmd = r.commandBuffer;
@@ -3273,8 +3264,6 @@ namespace kes::vk
             r.cmaa2NeedsInit = false;
         }
 
-        // Tonemap output -> storage image; the previous frame's CMAA2 work on the
-        // shared buffers (counters reset, indirect args read) is ordered too.
         {
             VkMemoryBarrier previous = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
             previous.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -3333,8 +3322,6 @@ namespace kes::vk
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             r.exposureNeedsInit = false;
         }
-        // The scene color (render pass end), the previous frame's adapt pass and
-        // tonemap read of the state buffer.
         GlobalBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
@@ -3359,7 +3346,6 @@ namespace kes::vk
         begin.framebuffer = r.bloomFramebuffers[target];
         begin.renderArea.extent = { static_cast<uint32_t>(r.bloomSizes[target][0]), static_cast<uint32_t>(r.bloomSizes[target][1]) };
         vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-        // Flipped like the scene, so every pass keeps the image orientation.
         const VkViewport viewport = BuildFlippedViewport(static_cast<float>(r.bloomSizes[target][0]), static_cast<float>(r.bloomSizes[target][1]));
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &begin.renderArea);
@@ -3386,7 +3372,6 @@ namespace kes::vk
                 static_cast<float>(r.bloomSizes[i][1]), radius);
     }
 
-    // UI pipeline (ui.slang): UiVertex input, premultiplied alpha, dynamic scissor.
     static bool CreateUiPipeline(Renderer& r)
     {
         r.uiVS = CreateShaderModuleFromBinary(r, kEngineShaderUi, ShaderStage::Vertex);
@@ -3538,7 +3523,6 @@ namespace kes::vk
         return CreateTexture2D(r, levels, VK_FORMAT_R8G8B8A8_UNORM, r.whiteTexture);
     }
 
-    // BC is decoded to RGBA8 when the device can't sample it.
     static VkFormat CookedTextureLevels(Renderer& r, const TextureFileData& file, std::vector<render::MipLevel>& levels)
     {
         const bool srgb = (file.flags & TextureFileFlag_Srgb) != 0;
@@ -3597,7 +3581,6 @@ namespace kes::vk
         }
         else if (file.version < 2)
         {
-            // Version 1: RGBA8 mip 0 only, mips and color space from the slot.
             std::vector<render::MipLevel> levels;
             render::GenerateMips(file.pixels.data(), file.width, file.height, usage, levels);
             const VkFormat format = usage == render::TextureUsage::Color ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
@@ -3615,8 +3598,6 @@ namespace kes::vk
         return r.gpuTextures.emplace(key, texture).first->second.view;
     }
 
-    // Set 1 for a material: its five textures (white where missing). Materials
-    // with the same textures share a set.
     static const GPUMaterialSet& GetMaterialSet(Renderer& r, const MaterialData* material)
     {
         static const MaterialData kNone = {};
@@ -3700,8 +3681,6 @@ namespace kes::vk
         }
     }
 
-    // Copies new decal tiles into the atlases (created on first use). Only
-    // called while nothing is in flight.
     static void UploadDecalTiles(Renderer& r)
     {
         render::DecalAtlas& atlas = r.frame.decalAtlas;
@@ -3758,8 +3737,6 @@ namespace kes::vk
             UpdateGlobalDescriptorSet(r);
     }
 
-    // Points every frame's sky set at the sky cube, or the environment cube
-    // without one. Only called while no frame is in flight.
     static void UpdateSkyImageBindings(Renderer& r)
     {
         const VkImageView view = r.skyCube.view ? r.skyCube.view : r.environmentMap.view;
@@ -4067,8 +4044,7 @@ namespace kes::vk
         DestroyBuffer(r, mesh.indexBuffer, mesh.indexMemory);
     }
 
-    // Caches keyed by asset handles, which mean nothing once the asset system is
-    // cleared. Textures and material sets are keyed by file path and survive.
+    // Keyed by asset handles, meaningless once the asset system is cleared.
     static void DestroyHandleKeyedCaches(Renderer& r)
     {
         for (auto& pair : r.gpuMeshes)
@@ -4082,8 +4058,6 @@ namespace kes::vk
         r.gpuShaders.clear();
     }
 
-    // After a preload: material sets the new assets didn't use, and textures no
-    // remaining set samples. The GPU must be idle.
     static void EvictUnusedTextures(Renderer& r)
     {
         size_t evictedSets = 0;
@@ -4180,8 +4154,6 @@ namespace kes::vk
         KES_ZONE_FN(RENDER);
         render::InvalidateShadowCache(r.frame.shadowCache);
         render::InvalidateDecalAtlas(r.frame.decalAtlas);
-        // Nothing here may be in flight: callers only invoke this outside of an
-        // active frame (asset-generation change, or full shutdown).
         DestroyMaterialSets(r);
         for (auto& pair : r.gpuTextures)
             DestroyGPUTexture(r, pair.second);
@@ -4225,7 +4197,7 @@ namespace kes::vk
             VK_CHECK_RET(vkCreateSemaphore(r.device, &semInfo, nullptr, &frame.imageAvailableSemaphore), "vkCreateSemaphore (imageAvailable)", false);
 
             VkFenceCreateInfo fenceInfo = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-            fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT; // start signaled so the first frames do not block
+            fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
             VK_CHECK_RET(vkCreateFence(r.device, &fenceInfo, nullptr, &frame.inFlightFence), "vkCreateFence", false);
         }
 
@@ -4237,7 +4209,6 @@ namespace kes::vk
     }
 
     // Init / shutdown / resize
-    // Debug draw pipelines (debug_draw.slang): DebugVertex input, premultiplied alpha, no depth attachment.
     static bool CreateDebugPipelines(Renderer& r)
     {
         r.debugVS = CreateShaderModuleFromBinary(r, kEngineShaderDebugDraw, ShaderStage::Vertex);
@@ -4350,19 +4321,19 @@ namespace kes::vk
         if (ok)
             r.msaaSamples = ChooseMsaaSamples(r, r.options.msaaSamples);
         ok = ok && CreateSamplers(r) && CreateDescriptorSetLayouts(r) && CreatePipelineLayouts(r) && CreateDescriptorPool(r) &&
-            CreateUboDescriptorSets(r) && CreateCommandObjects(r) && CreateSceneRenderPass(r) && CreateShadowRenderPass(r) &&
+            CreateUboDescriptorSets(r) && CreateCommandObjects(r) && CreateSceneRenderPasses(r) && CreateShadowRenderPass(r) &&
             CreateExposureBuffers(r) && CreateRenderTargets(r) && CreateMeshPrograms(r) && CreateSkyPipeline(r) && CreateTonemapPipeline(r) &&
             CreateUiPipeline(r) && CreateConstantBuffers(r) && CreateWhiteTexture(r) &&
             CreateShadowArray(r, r.dummyShadows, 1, 1, false);
         if (ok)
-            CreateShadowTargets(r); // non-fatal: shadows stay off on failure
+            CreateShadowTargets(r);
         if (ok)
         {
-            CreatePostAAPipelines(r); // non-fatal: post AA stays off on failure
+            CreatePostAAPipelines(r);
             CreatePostAATargets(r);
-            CreatePostProcessPipelines(r); // non-fatal as well
+            CreatePostProcessPipelines(r);
             CreateBloomTargets(r);
-            CreateScreenSpacePipelines(r); // non-fatal
+            CreateScreenSpacePipelines(r);
             CreateScreenSpaceTargets(r);
         }
         if (ok)
@@ -4372,7 +4343,6 @@ namespace kes::vk
         }
         if (ok)
         {
-            // Non-fatal: RenderDebug draws nothing without them.
             if (CreateDebugPipelines(r))
                 r.debugNoDepthDescriptorSet = AllocateSampledImageDescriptorSet(r, r.whiteTexture.view, r.debugSetLayout);
             else
@@ -4385,8 +4355,6 @@ namespace kes::vk
         }
 
 #if KES_PROFILE_GPU
-        // Records and submits a few one-off command buffers on the graphics queue
-        // to calibrate GPU timestamps; the frame command buffer is reset before use.
         r.gpuProfiler = TracyVkContext(r.physicalDevice, r.device, r.graphicsQueue, r.commandBuffer);
         TracyVkContextName(r.gpuProfiler, "Vulkan", 6);
 #endif
@@ -4411,7 +4379,7 @@ namespace kes::vk
 
         if (CreateRenderTargets(r))
             return true;
-        r.swapchainNeedsRecreate = true; // e.g. zero-size window; retried at frame start
+        r.swapchainNeedsRecreate = true;
         return false;
     }
 
@@ -4420,7 +4388,7 @@ namespace kes::vk
         KES_ZONE_FN(RENDER);
         if (!r.device || width <= 0 || height <= 0)
             return false;
-        if (width == r.renderWidth && height == r.renderHeight)
+        if (width == r.renderWidth && height == r.renderHeight && r.sceneFramebuffer)
             return true;
 
         r.renderWidth = width;
@@ -4439,7 +4407,7 @@ namespace kes::vk
         if (r.vsync == enabled)
             return;
         r.vsync = enabled;
-        r.swapchainNeedsRecreate = true; // present mode is a swapchain property
+        r.swapchainNeedsRecreate = true;
     }
 
     void RendererSetGraphicsOptions(Renderer& r, const GraphicsOptions& options)
@@ -4471,10 +4439,9 @@ namespace kes::vk
                 vkDestroyPipeline(r.device, r.skyPipeline, nullptr);
                 r.skyPipeline = VK_NULL_HANDLE;
             }
-            vkDestroyRenderPass(r.device, r.sceneRenderPass, nullptr);
-            r.sceneRenderPass = VK_NULL_HANDLE;
+            DestroySceneRenderPasses(r);
             r.msaaSamples = samples;
-            if (!CreateSceneRenderPass(r) || !CreateSceneTargets(r) || !CreateSkyPipeline(r))
+            if (!CreateSceneRenderPasses(r) || !CreateSceneTargets(r) || !CreateSkyPipeline(r))
                 EngineLog("Recreating the scene pass for the new MSAA setting failed.");
         }
         else
@@ -4511,10 +4478,7 @@ namespace kes::vk
             std::clamp(options.anisotropy, 1, 16));
     }
 
-    // Per-draw dynamic constant writes
-    // Writes only what the shader reads: the two matrices, the skin info and the
-    // skin matrices that are actually used. ModelCBData is ~8 KB because of the
-    // 128-matrix skin palette, too much to copy for every static mesh draw.
+    // ModelCB is ~8 KB (128-matrix skin palette): write only what the shader reads.
     static VkDeviceSize ModelConstantsSize(uint32_t skinMatrixCount)
     {
         return offsetof(render::ModelCBData, skinMatrices) + static_cast<VkDeviceSize>(skinMatrixCount) * 16u * sizeof(float);
@@ -4544,9 +4508,7 @@ namespace kes::vk
         return offset;
     }
 
-    // Viewports (negative-height trick: makes Vulkan's screen-space Y and
-    // depth-range conventions match D3D11's, so the shared camera/projection
-    // math, shadow matrices and every clip-space computation need no changes)
+    // Negative-height viewport: matches D3D11's Y and depth conventions, so shared projection math needs no changes.
 
     static VkViewport BuildPresentationViewport(const Renderer& r)
     {
@@ -4579,7 +4541,7 @@ namespace kes::vk
         const float topLeftY = (static_cast<float>(r.windowHeight) - targetHeight) * 0.5f;
 
         vp.x = topLeftX;
-        vp.y = topLeftY + targetHeight; // flipped
+        vp.y = topLeftY + targetHeight;
         vp.width = targetWidth;
         vp.height = -targetHeight;
         return vp;
@@ -4625,8 +4587,7 @@ namespace kes::vk
 
     // Frame lifecycle
 
-    // Starts recording this frame's command buffer the first time any render
-    // call is made (D3D11's immediate context has no explicit "begin frame").
+    // D3D11's immediate context has no explicit begin frame.
     static void BeginFrameIfNeeded(Renderer& r)
     {
         if (r.frameActive || !r.fatalError.empty())
@@ -4635,15 +4596,11 @@ namespace kes::vk
         KES_ZONE_FN(RENDER);
         FrameResources& frame = r.frames[r.frameIndex];
         {
-            // Time blocked here = CPU waiting on the GPU (or on vsync).
             KES_ZONE(RENDER, "Wait for GPU (in-flight fence)");
             if (!CheckGpuResult(r, vkWaitForFences(r.device, 1, &frame.inFlightFence, VK_TRUE, UINT64_MAX), "vkWaitForFences"))
                 return;
 
-            // Under vsync, running a frame ahead only makes the CPU wait in bursts
-            // (alternating ~0 ms and two refresh intervals), and the uneven frame
-            // deltas show up as judder. Wait for the previous frame too, so vsync
-            // gets one frame in flight; without vsync frames overlap for throughput.
+            // Under vsync, running a frame ahead makes the CPU wait in bursts (judder): wait for the previous frame too.
             if (r.vsync)
             {
                 const FrameResources& previous = r.frames[(r.frameIndex + kMaxFramesInFlight - 1) % kMaxFramesInFlight];
@@ -4653,8 +4610,6 @@ namespace kes::vk
         }
         vkResetFences(r.device, 1, &frame.inFlightFence);
 
-        // The fence wait above means every frame before frameNumber - (kMaxFramesInFlight - 1)
-        // has finished on the GPU, so UI textures released by then are unused.
         if (!r.retiredUiTextures.empty())
         {
             auto finished = [&r](const RetiredUiTexture& retired)
@@ -4689,7 +4644,6 @@ namespace kes::vk
 
 #if KES_PROFILE_GPU
         {
-            // Reads back finished queries; must be outside a render pass.
             KES_ZONE(GPU, "Collect GPU timestamps");
             TracyVkCollect(r.gpuProfiler, r.commandBuffer);
         }
@@ -4701,7 +4655,6 @@ namespace kes::vk
         r.haveSwapchainImage = false;
     }
 
-    // Redundant-state filter for consecutive draws.
     struct DrawState
     {
         VkPipeline pipeline = VK_NULL_HANDLE;
@@ -4741,7 +4694,6 @@ namespace kes::vk
         }
     }
 
-    // Draws one scene object with `viewProj` (camera or shadow view), culled against `frustum`.
     enum class MeshPass
     {
         Scene,
@@ -4779,7 +4731,6 @@ namespace kes::vk
             state.pipeline = pipeline;
         }
 
-        // Material constants and textures are identical for every draw of a material.
         if (!state.haveMaterial || item.material != state.material)
         {
             const GPUMaterialSet& materialSet = GetMaterialSet(r, item.material);
@@ -4791,8 +4742,7 @@ namespace kes::vk
         if (!state.materialSet)
             return;
 
-        // Skinned: glTF semantics, the skin matrices already place the mesh, so the mesh node's
-        // own transform doesn't apply. Not culled (the bind-pose bounds don't cover the animation).
+        // Skinned: the skin matrices already place the mesh; not culled (bind-pose bounds don't cover the animation).
         const Matrix4 worldViewProj = render::MatrixMultiply(item.world, viewProj);
         const uint32_t matrixCount = item.skinned ? std::min<uint32_t>(obj.skinMatrixCount, SceneObject::MaxSkinMatrices) : 0u;
         const VkDeviceSize modelOffset = WriteModelConstants(r, worldViewProj, item.world,
@@ -4800,8 +4750,6 @@ namespace kes::vk
         DrawGPUMesh(r, state, *item.mesh, item.firstIndex, item.indexCount, modelOffset);
     }
 
-    // Makes room for every draw of this frame before the first one is recorded,
-    // counting each object as if no view culled it.
     static bool ReserveDynamicConstants(Renderer& r)
     {
         FrameResources& frame = r.frames[r.frameIndex];
@@ -4846,7 +4794,6 @@ namespace kes::vk
         return true;
     }
 
-    // Inside the scene pass, after the transparent meshes; set 2 is already bound.
     static void DrawParticles(Renderer& r, const AssetSystem& assets)
     {
         FrameResources& frame = r.frames[r.frameIndex];
@@ -4907,7 +4854,6 @@ namespace kes::vk
         vkCmdEndRenderPass(r.commandBuffer);
     }
 
-    // Depth + normal prepass of the opaque draws, then AO / contact shadows into `ssl`.
     static void RenderScreenSpaceLighting(Renderer& r, const AssetSystem& assets)
     {
         KES_ZONE(RENDER, "Screen-space lighting");
@@ -4926,7 +4872,6 @@ namespace kes::vk
             vkCmdSetViewport(r.commandBuffer, 0, 1, &viewport);
             const VkRect2D scissor = { { 0, 0 }, passBegin.renderArea.extent };
             vkCmdSetScissor(r.commandBuffer, 0, 1, &scissor);
-            // Decals change the prepass normals too: their atlases and the linear sampler are in set 2.
             vkCmdBindDescriptorSets(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r.meshPipelineLayout, 2, 1, &r.globalNoSslDescriptorSet, 0, nullptr);
             DrawState state;
             for (const DrawItem& item : r.opaqueDrawItems)
@@ -4943,7 +4888,6 @@ namespace kes::vk
             KES_VK_GPU_ZONE(r, "Reflections");
             if (!r.historyInitialized)
             {
-                // Never written yet; the frame's constants keep reflections off until it is.
                 const VkImageMemoryBarrier barrier = ColorImageBarrier(r.historyColor.image, VK_IMAGE_LAYOUT_UNDEFINED,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, VK_ACCESS_SHADER_READ_BIT);
                 vkCmdPipelineBarrier(r.commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
@@ -4954,7 +4898,6 @@ namespace kes::vk
         }
     }
 
-    // Scene color -> dst (history color, TAA history). Leaves both shader-readable.
     static void CopySceneColor(Renderer& r, GPUTexture& dst, bool& initialized)
     {
         KES_VK_GPU_ZONE(r, "History copy");
@@ -4983,7 +4926,6 @@ namespace kes::vk
         initialized = true;
     }
 
-    // An image sampled before its first write: UNDEFINED -> shader-readable once.
     static void EnsureShaderReadable(Renderer& r, GPUTexture& texture, bool& initialized)
     {
         if (initialized)
@@ -4995,8 +4937,6 @@ namespace kes::vk
         initialized = true;
     }
 
-    // TAA, depth of field and motion blur, in that order, each on a fresh copy
-    // of the scene color. The first copy also feeds next frame's reflections.
     static void RecordSceneColorPasses(Renderer& r, bool copyForReflections)
     {
         const render::SceneCBData& cb = r.frame.scene;
@@ -5042,7 +4982,6 @@ namespace kes::vk
 
         const auto drawCasters = [&](const render::ShadowView& view)
         {
-            // The light's frustum (far plane = range for local lights) culls casters.
             const render::Frustum frustum = render::ExtractFrustum(view.viewProj);
             DrawState state;
             for (const DrawItem& item : r.opaqueDrawItems)
@@ -5076,8 +5015,6 @@ namespace kes::vk
             vkCmdEndRenderPass(r.commandBuffer);
         }
 
-        // Local tiles: one pass over the atlas that keeps the cached tiles;
-        // each tile drawn now is cleared on its own first.
         if (r.localShadows.framebuffers.empty())
             return;
         bool passOpen = false;
@@ -5120,17 +5057,14 @@ namespace kes::vk
 
         if (r.assetGeneration != assets.GetGeneration())
         {
-            // No pending command buffer may still reference the caches, and this
-            // must run before BeginFrameIfNeeded records anything that uses them.
+            // No pending command buffer may reference the caches; must run before BeginFrameIfNeeded.
             KES_ZONE(RENDER, "Asset generation changed (device wait idle)");
             vkDeviceWaitIdle(r.device);
             DestroyRendererAssetCaches(r);
             r.assetGeneration = assets.GetGeneration();
         }
 
-        // Swapchain/target recreation (resize, present mode change, out-of-date)
-        // must happen before this frame's command buffer starts recording:
-        // destroying targets the buffer already references invalidates it.
+        // Before this frame's command buffer records: destroying targets it references invalidates it.
         if (r.swapchainNeedsRecreate && !r.frameActive)
         {
             KES_ZONE(RENDER, "Recreate swapchain");
@@ -5140,9 +5074,8 @@ namespace kes::vk
                 r.swapchainNeedsRecreate = false;
         }
         if (!r.sceneFramebuffer || !r.swapchain)
-            return; // targets unavailable (window minimized); retry next frame
+            return;
 
-        // Ambient environment, rebuilt when the sky (or flat ambient) changes.
         const uint64_t environmentKey = render::EnvironmentKey(scene, sceneObj, assets);
         const uint64_t skyCubeKey = render::SkyCubeKey(sceneObj, assets);
         const bool rebuildEnvironment = environmentKey != r.environment.key || !r.environmentMap.view;
@@ -5199,7 +5132,6 @@ namespace kes::vk
         render::SetScreenSpaceLighting(r.frame.scene, sceneObj.GetPostProcess(), r.options, r.renderWidth, r.renderHeight, screenSpace);
         std::memcpy(r.prevViewProj, unjitteredViewProj, sizeof(r.prevViewProj));
         r.havePrevViewProj = true;
-        // Reflections need a history first, so the prepass and the copy run before they show.
         const PostProcessSettings& framePost = sceneObj.GetPostProcess();
         const bool reflectionsWanted = r.ssrFramebuffer && render::WantsScreenReflections(framePost, r.options);
         if (!reflectionsWanted)
@@ -5233,7 +5165,6 @@ namespace kes::vk
         if (!r.frame.decals.empty())
             std::memcpy(r.frames[r.frameIndex].decals.mapped, r.frame.decals.data(), r.frame.decals.size() * sizeof(render::GPUDecal));
 
-        // Draw lists (shared by shadow and scene passes).
         std::vector<DrawItem>& opaqueItems = r.opaqueDrawItems;
         std::vector<DrawItem>& transparentItems = r.transparentDrawItems;
         opaqueItems.clear();
@@ -5258,7 +5189,6 @@ namespace kes::vk
                 item.world = render::SceneObjectMatrix(obj, worldScale);
                 const KModelData* model = assets.GetModel(obj.model);
                 item.skinned = model && !model->bones.empty() && obj.skinMatrixCount > 0;
-                // One draw item per mesh section, each with its slot's material.
                 const auto addSections = [&](GPUMesh* mesh, uint32_t lod)
                 {
                     item.mesh = mesh;
@@ -5275,7 +5205,6 @@ namespace kes::vk
                 {
                     if (sceneObject)
                         r.occlusion.GetSkinnedBounds(obj, item.boundsCenter, item.boundsRadius);
-                    // One LOD for every mesh of the model, by the largest bind-pose bounds on screen.
                     const uint32_t meshCount = static_cast<uint32_t>(model->meshes.size());
                     float screenSize = 0.0f;
                     const std::vector<MeshLod>* lods = nullptr;
@@ -5311,10 +5240,8 @@ namespace kes::vk
                 addObject(obj, true);
             for (const SceneObject& obj : sceneObj.GetParticles().meshObjects)
                 addObject(obj, false);
-            // Opaque: group by material, near-to-far inside a group (early depth reject).
             std::sort(opaqueItems.begin(), opaqueItems.end(), [](const DrawItem& a, const DrawItem& b)
                 { return a.material != b.material ? a.material < b.material : a.distanceSq < b.distanceSq; });
-            // Transparent: back-to-front for correct blending.
             std::sort(transparentItems.begin(), transparentItems.end(), [](const DrawItem& a, const DrawItem& b)
                 { return a.distanceSq > b.distanceSq; });
             KES_PROFILE_PLOT("Opaque draw items", static_cast<int64_t>(opaqueItems.size()));
@@ -5327,15 +5254,24 @@ namespace kes::vk
         if (!drawParticles)
             r.particleGeometry.draws.clear();
 
-        // Before reserving the per-draw constants: it decides how many shadow views there are.
         if (r.cascadeShadows.arrayView && r.localShadows.arrayView)
         {
             render::GatherShadowCasters(opaqueItems, [](const MaterialData* m) { return CastsShadows(m); }, r.shadowCasters);
             render::UpdateLocalShadows(r.frame, r.shadowCasters);
         }
+        // Before the reservation: refraction can add the prepass view.
+        const bool refraction = r.refractionColor.view && render::AnyRefractiveDraw(transparentItems);
+        if (refraction && r.prepassFramebuffer && !r.globalSetDirty)
+            r.prepassThisFrame = true;
         if (!ReserveDynamicConstants(r))
             return;
 
+        render::SetRefractionAvailability(r.frame.scene, refraction, refraction && r.prepassThisFrame && r.prepassDepth.view);
+        std::memcpy(static_cast<uint8_t*>(r.frames[r.frameIndex].sceneCBMapped) + offsetof(render::SceneCBData, waterParams),
+            r.frame.scene.waterParams, sizeof(r.frame.scene.waterParams));
+
+        if (r.refractionColor.view)
+            EnsureShaderReadable(r, r.refractionColor, r.refractionInitialized);
         RenderShadowMaps(r, assets);
         if (r.prepassThisFrame)
             RenderScreenSpaceLighting(r, assets);
@@ -5348,7 +5284,7 @@ namespace kes::vk
         clearValues[1].depthStencil = { 1.0f, 0 };
 
         VkRenderPassBeginInfo passBegin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-        passBegin.renderPass = r.sceneRenderPass;
+        passBegin.renderPass = refraction ? r.sceneOpaqueRenderPass : r.sceneRenderPass;
         passBegin.framebuffer = r.sceneFramebuffer;
         passBegin.renderArea.extent = { static_cast<uint32_t>(r.renderWidth), static_cast<uint32_t>(r.renderHeight) };
         passBegin.clearValueCount = r.msaaSamples != VK_SAMPLE_COUNT_1_BIT ? 3u : 2u;
@@ -5371,6 +5307,19 @@ namespace kes::vk
             for (const DrawItem& item : opaqueItems)
                 DrawSceneObject(r, state, item, r.frame.viewProj, r.frame.frustum, assets, MeshPass::Scene, scene.wireframe, false);
         }
+        if (refraction)
+        {
+            vkCmdEndRenderPass(r.commandBuffer);
+            CopySceneColor(r, r.refractionColor, r.refractionInitialized);
+            passBegin.renderPass = r.sceneResumeRenderPass;
+            passBegin.clearValueCount = 0;
+            passBegin.pClearValues = nullptr;
+            vkCmdBeginRenderPass(r.commandBuffer, &passBegin, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(r.commandBuffer, 0, 1, &viewport);
+            vkCmdSetScissor(r.commandBuffer, 0, 1, &scissor);
+            vkCmdBindDescriptorSets(r.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, r.meshPipelineLayout, 2, 1, &globalSet, 0, nullptr);
+            state = DrawState();
+        }
         {
             KES_ZONE(RENDER, "Draw transparent");
             KES_VK_GPU_ZONE(r, "Transparent");
@@ -5391,7 +5340,6 @@ namespace kes::vk
         if (r.frame.scene.taaParams[2] < 0.5f)
             r.taaHistoryValid = false;
 
-        // Eye adaptation and bloom on the resolved scene.
         const PostProcessSettings& post = sceneObj.GetPostProcess();
         const bool autoExposure = r.exposureAvailable && post.autoExposure;
         r.bloomThisFrame = r.bloomLevelCount > 0 && post.bloomIntensity > 0.0f;
@@ -5414,8 +5362,6 @@ namespace kes::vk
 
     void RendererBeginBackbufferOverlay(Renderer& r)
     {
-        // Scene pass skipped this frame (targets missing) or recreation pending:
-        // recreation happens at the start of the next RendererRenderScene.
         if (!r.frameActive || r.swapchainNeedsRecreate || !r.swapchain)
         {
             r.haveSwapchainImage = false;
@@ -5424,7 +5370,6 @@ namespace kes::vk
 
         VkResult acquireResult = VK_SUCCESS;
         {
-            // Can block when every swapchain image is still queued for display (vsync).
             KES_ZONE(RENDER, "vkAcquireNextImageKHR");
             acquireResult = vkAcquireNextImageKHR(r.device, r.swapchain, UINT64_MAX, r.frames[r.frameIndex].imageAvailableSemaphore, VK_NULL_HANDLE, &r.currentSwapchainImageIndex);
         }
@@ -5445,8 +5390,6 @@ namespace kes::vk
         const render::TonemapCBData& tonemap = r.tonemap;
         VkDescriptorSet tonemapSet = r.bloomThisFrame && r.bloomLevelCount > 0 ? r.tonemapDescriptorSet : r.tonemapNoBloomDescriptorSet;
 
-        // Post AA: tonemap into ldrColor at render resolution, CMAA2 in place,
-        // then present.slang (FXAA or copy) replaces the tonemap draw below.
         const bool postAA = r.postAA != PostAntiAliasing::Off && r.ldrFramebuffer;
         if (postAA)
         {
@@ -5509,7 +5452,6 @@ namespace kes::vk
         }
         vkCmdDraw(r.commandBuffer, 3, 1, 0, 0);
 
-        // Left open for RendererRenderUi; RendererPresent ends it.
         r.backbufferPassOpen = true;
     }
 
@@ -5604,7 +5546,6 @@ namespace kes::vk
         vkCmdBindVertexBuffers(r.commandBuffer, 0, 1, &frame.uiVertices.buffer, &vertexOffset);
         vkCmdBindIndexBuffer(r.commandBuffer, frame.uiIndices.buffer, 0, VK_INDEX_TYPE_UINT32);
 
-        // Pixels -> clip space; Vulkan clip Y points down like UI coordinates.
         const float scaleOffset[4] = { 2.0f / viewport.width, 2.0f / viewport.height, -1.0f, -1.0f };
         vkCmdPushConstants(r.commandBuffer, r.uiPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(scaleOffset), scaleOffset);
 
@@ -5709,7 +5650,6 @@ namespace kes::vk
         return true;
     }
 
-    // Records the swapchain image -> host buffer copy after the backbuffer pass (layout PRESENT_SRC).
     static bool RecordCapture(Renderer& r)
     {
         const VkExtent2D extent = r.swapchainExtent;
@@ -6004,7 +5944,7 @@ namespace kes::vk
         DestroyScreenSpacePipelines(r);
         DestroyBuffer(r, r.histogramBuffer, r.histogramMemory);
         DestroyBuffer(r, r.exposureStateBuffer, r.exposureStateMemory);
-        for (VkRenderPass* pass : { &r.sceneRenderPass, &r.shadowRenderPass, &r.shadowAtlasRenderPass, &r.backbufferRenderPass })
+        for (VkRenderPass* pass : { &r.sceneRenderPass, &r.sceneOpaqueRenderPass, &r.sceneResumeRenderPass, &r.shadowRenderPass, &r.shadowAtlasRenderPass, &r.backbufferRenderPass })
         {
             if (*pass)
             {
@@ -6013,8 +5953,6 @@ namespace kes::vk
             }
         }
 
-        // Descriptor sets allocated from a FREE_DESCRIPTOR_SET_BIT pool are
-        // released with the pool itself.
         if (r.descriptorPool)
         {
             vkDestroyDescriptorPool(r.device, r.descriptorPool, nullptr);
@@ -6093,7 +6031,6 @@ namespace
 
         bool Init(SDL_Window* window, const AppConfig& config) override
         {
-            // RendererInit releases everything it created on failure.
             m_initialized = kes::vk::RendererInit(m_state, window, nullptr, config);
             if (!m_initialized)
                 m_state = {};

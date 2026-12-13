@@ -25,6 +25,7 @@ public:
     void FixedUpdate(float fixedDt);
     bool LoadMap(const char* mapName);
     const std::string& GetCurrentMapName() const { return currentMapName; }
+    const std::string& GetLastMapLoadError() const { return lastMapLoadError; }
     void SetPaused(bool paused);
     bool IsPaused() const { return paused; }
     void QueueMapLoad(const std::string& mapName);
@@ -76,8 +77,10 @@ private:
     std::vector<std::pair<std::string, EntityFactoryFunction>> customEntityFactories;
     std::string pendingMapLoad;
     std::string currentMapName;
+    std::string lastMapLoadError;
     std::string playerClassName;
     bool paused = false;
+    bool initialized = false;
     bool deferMapLoads = false;
     uint64_t levelGeneration = 0;
 };

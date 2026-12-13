@@ -14,7 +14,7 @@ set(KES_PACKAGE_FORMAT_MACOS   "zip"    CACHE STRING "Package format for macOS (
 
 set(KES_PACKAGE_CONTENT "pak" CACHE STRING "How packages carry content: pak (content/*.pak) or loose (plain files under content/)")
 set_property(CACHE KES_PACKAGE_CONTENT PROPERTY STRINGS pak loose)
-set(KES_PAK_ARCHIVE_SIZE "200" CACHE STRING "Largest pak data archive (<name>_NNN.pak) in MB; bigger files get an archive of their own")
+set(KES_PAK_ARCHIVE_SIZE "256" CACHE STRING "Largest pak data archive (<name>_NNN.pak) in MB; bigger files get an archive of their own")
 set(KES_PAK_COMPRESSION_LEVEL "9" CACHE STRING "zstd level for pak files, 1-22; 0 stores them uncompressed")
 set(KES_PAK_PREVIOUS_DIR "" CACHE PATH "Content folder of a shipped build; paks keep its layout so patches stay small. Empty: full layout")
 set(KES_PACKAGE_SYMBOLS "archive" CACHE STRING "Debug symbols: archive (separate zip, not shipped), package (next to the binaries), both, none")

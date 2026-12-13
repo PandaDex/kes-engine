@@ -393,3 +393,78 @@ TEST_CASE("anim pose: decompose undoes build and sockets follow their bone")
     CHECK_NEAR(socket[12], 0.5, 1e-5);
     CHECK_NEAR(socket[13], 1.0, 1e-5);
 }
+
+TEST_CASE("anim graph: ragdoll node passes its input until a ragdoll pose is set")
+{
+    const KModelData model = MakeTwoNodeModel();
+    const AnimationClipData slide = MakeSlide(1, 2.0f);
+
+    AnimBlendTreeData tree;
+    tree.nodes.push_back(MakeNode(1, "Clip", { { "Clip", "a" } }));
+    tree.nodes.push_back(MakeNode(2, "Ragdoll", { { "ConeAngle", "30" } }));
+    tree.nodes.push_back(MakeNode(3, "BoolParam", { { "Name", "Dead" } }));
+    tree.nodes.push_back(MakeNode(4, "SelectBool", { { "BlendTime", "0" } }));
+    tree.nodes.push_back(MakeNode(5, "Output"));
+    tree.links = { { 1, "Pose", 2, "Pose" }, { 2, "Pose", 4, "True" }, { 1, "Pose", 4, "False" }, { 3, "Value", 4, "Condition" },
+        { 4, "Pose", 5, "Pose" } };
+
+    AnimBlendTreeInstance instance;
+    REQUIRE(instance.Build(tree));
+    const AnimBlendTreeInstance::ClipResolver clips = [&](const std::string& path) -> const AnimationClipData*
+    { return path == "a" ? &slide : nullptr; };
+
+    std::vector<AnimationTransform> pose;
+    AnimRagdollSettings settings;
+    REQUIRE(instance.Evaluate(model, 0.5f, clips, pose));
+    CHECK(!instance.GetActiveRagdoll(settings));
+
+    instance.SetBool("Dead", true);
+    REQUIRE(instance.Evaluate(model, 0.0f, clips, pose));
+    REQUIRE(instance.GetActiveRagdoll(settings));
+    CHECK_NEAR(settings.coneAngle, 30.0 * 3.14159265 / 180.0, 1e-4);
+    REQUIRE(settings.startPose != nullptr);
+    CHECK_NEAR((*settings.startPose)[1].translation[0], 1.0, 1e-4);
+    CHECK_NEAR(pose[1].translation[0], 1.0, 1e-4);
+
+    std::vector<AnimationTransform> physicsPose = pose;
+    physicsPose[1].translation[1] = -5.0f;
+    instance.SetRagdollPose(&physicsPose);
+    REQUIRE(instance.Evaluate(model, 0.1f, clips, pose));
+    CHECK_NEAR(pose[1].translation[1], -5.0, 1e-4);
+    CHECK(instance.GetActiveRagdoll(settings));
+
+    instance.SetBool("Dead", false);
+    REQUIRE(instance.Evaluate(model, 0.1f, clips, pose));
+    CHECK(!instance.GetActiveRagdoll(settings));
+    CHECK_NEAR(pose[1].translation[1], 0.0, 1e-4);
+}
+
+TEST_CASE("anim graph: weight reaching a shared node a second time counts for the ragdoll behind it")
+{
+    const KModelData model = MakeTwoNodeModel();
+    const AnimationClipData slide = MakeSlide(1, 2.0f);
+
+    AnimBlendTreeData tree;
+    tree.nodes.push_back(MakeNode(1, "Clip", { { "Clip", "a" } }));
+    tree.nodes.push_back(MakeNode(2, "Ragdoll"));
+    tree.nodes.push_back(MakeNode(3, "FloatParam", { { "Name", "Zero" }, { "Default", "0" } }));
+    tree.nodes.push_back(MakeNode(4, "FloatParam", { { "Name", "One" }, { "Default", "1" } }));
+    tree.nodes.push_back(MakeNode(5, "Blend"));
+    tree.nodes.push_back(MakeNode(6, "Blend"));
+    tree.nodes.push_back(MakeNode(7, "Output"));
+    tree.links = { { 1, "Pose", 2, "Pose" }, { 2, "Pose", 5, "A" }, { 1, "Pose", 5, "B" }, { 3, "Value", 5, "Alpha" },
+        { 5, "Pose", 6, "A" }, { 5, "Pose", 6, "B" }, { 4, "Value", 6, "Alpha" }, { 6, "Pose", 7, "Pose" } };
+
+    AnimBlendTreeInstance instance;
+    REQUIRE(instance.Build(tree));
+    const AnimBlendTreeInstance::ClipResolver clips = [&](const std::string& path) -> const AnimationClipData*
+    { return path == "a" ? &slide : nullptr; };
+    std::vector<AnimationTransform> pose;
+    AnimRagdollSettings settings;
+    REQUIRE(instance.Evaluate(model, 0.0f, clips, pose));
+    CHECK(instance.GetActiveRagdoll(settings));
+
+    instance.SetFloat("Zero", 1.0f);
+    REQUIRE(instance.Evaluate(model, 0.0f, clips, pose));
+    CHECK(!instance.GetActiveRagdoll(settings));
+}

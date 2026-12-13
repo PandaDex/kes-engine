@@ -21,8 +21,8 @@ enum TextureFileFlags : uint32_t
     TextureFileFlag_PointFiltered = 1 << 3,
     TextureFileFlag_MirrorU = 1 << 4,
     TextureFileFlag_MirrorV = 1 << 5,
-    TextureFileFlag_NoAnisotropy = 1 << 6, // bilinear / trilinear filter
-    TextureFileFlag_NoMipFilter = 1 << 7, // bilinear: nearest mip
+    TextureFileFlag_NoAnisotropy = 1 << 6,
+    TextureFileFlag_NoMipFilter = 1 << 7,
     TextureFileFlag_NormalMap = 1 << 8, // tangent-space XY, Z rebuilt in the shader
 };
 
@@ -33,8 +33,8 @@ enum class TextureCompression : uint32_t
     NormalMap, // BC5, Z rebuilt in the shader
     Masks, // BC7, always linear
     Grayscale, // BC4, red channel
-    UserInterface, // RGBA8
-    Uncompressed, // RGBA8
+    UserInterface,
+    Uncompressed,
 };
 
 enum class TextureMipGen : uint32_t
@@ -45,7 +45,7 @@ enum class TextureMipGen : uint32_t
 
 enum class TextureFilter : uint32_t
 {
-    Default, // anisotropic, as set in the graphics options
+    Default,
     Nearest,
     Bilinear,
     Trilinear,
@@ -63,7 +63,7 @@ struct TextureGroupSettings
     TextureCompression compression = TextureCompression::Default;
     bool srgb = true;
     TextureMipGen mipGen = TextureMipGen::Box;
-    uint32_t maxSize = 0; // 0 = no limit
+    uint32_t maxSize = 0;
     int32_t lodBias = 0; // top mips dropped when cooking
     TextureFilter filter = TextureFilter::Default;
     TextureAddress addressU = TextureAddress::Wrap;
@@ -85,8 +85,8 @@ enum TextureSettingBits : uint32_t
 struct TextureSettings
 {
     std::string group = "World";
-    uint32_t overrides = 0; // TextureSettingBits
-    TextureGroupSettings values; // used for the overridden fields only
+    uint32_t overrides = 0;
+    TextureGroupSettings values;
 };
 
 struct TextureGroup
@@ -119,14 +119,13 @@ struct TextureFileData
 {
     uint32_t version = 0;
     std::string sourcePath;
-    uint32_t width = 0; // mip 0
+    uint32_t width = 0;
     uint32_t height = 0;
     TexturePixelFormat format = TexturePixelFormat::RGBA8;
     uint32_t flags = TextureFileFlag_None;
     uint32_t mipCount = 1;
-    std::vector<uint8_t> pixels; // all mips, mip 0 first
+    std::vector<uint8_t> pixels;
 
-    // Version 2 and later
     TextureSettings settings;
     std::vector<uint8_t> sourceData; // editor only, stripped from packaged builds
 };
@@ -139,7 +138,7 @@ inline uint32_t TextureSamplerFlags(uint32_t flags)
 }
 
 bool IsBlockCompressed(TexturePixelFormat format);
-uint32_t TextureBlockBytes(TexturePixelFormat format); // 4 (bytes per pixel) for RGBA8
+uint32_t TextureBlockBytes(TexturePixelFormat format);
 uint32_t TextureMipWidth(uint32_t width, uint32_t mip);
 uint64_t TextureMipByteSize(TexturePixelFormat format, uint32_t width, uint32_t height);
 uint64_t TextureMipOffset(const TextureFileData& texture, uint32_t mip);

@@ -95,6 +95,53 @@ namespace
     }
 }
 
+namespace
+{
+    void MulQuat(const float a[4], const float b[4], float out[4])
+    {
+        const float r[4] = { a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+            a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+            a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2] };
+        std::copy(r, r + 4, out);
+    }
+
+    void QuatFromZTo(Vector3 direction, float out[4])
+    {
+        direction = Vector3Normalize(direction);
+        const float d = direction.z;
+        if (d < -0.9999f)
+        {
+            out[0] = 1.0f;
+            out[1] = out[2] = out[3] = 0.0f;
+            return;
+        }
+        float q[4] = { -direction.y, direction.x, 0.0f, 1.0f + d };
+        const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[3] * q[3]);
+        for (int i = 0; i < 4; ++i)
+            out[i] = q[i] / length;
+    }
+
+    Vector3 MatrixOrigin(const float* m)
+    {
+        return { m[12], m[13], m[14] };
+    }
+
+    Vector3 TransformPoint(const float m[16], const Vector3& p)
+    {
+        return { p.x * m[0] + p.y * m[4] + p.z * m[8] + m[12], p.x * m[1] + p.y * m[5] + p.z * m[9] + m[13],
+            p.x * m[2] + p.y * m[6] + p.z * m[10] + m[14] };
+    }
+
+    int32_t ColliderNode(const KModelData& model, const KModelCollider& collider)
+    {
+        if (collider.boneIndex < 0 || collider.boneIndex >= (int32_t)model.bones.size())
+            return -1;
+        const int32_t node = model.bones[(size_t)collider.boneIndex].nodeIndex;
+        return node >= 0 && node < (int32_t)model.nodes.size() ? node : -1;
+    }
+}
+
 bool SkinnedModelEntity::OwnsCollider(ColliderHandle handle) const
 {
     if (handle == 0)
@@ -160,7 +207,7 @@ void SkinnedModelEntity::UpdateBoneColliders(const KModelData& model, const std:
         return;
     BuildAnimationWorldMatrices(model, pose, boneWorldScratch);
     const float unitScale[3] = { 1.0f, 1.0f, 1.0f };
-    for (const BoneCollider& bone : boneColliders)
+    for (BoneCollider& bone : boneColliders)
     {
         if (bone.colliderIndex >= model.colliders.size())
             continue;
@@ -168,8 +215,233 @@ void SkinnedModelEntity::UpdateBoneColliders(const KModelData& model, const std:
         float matrix[16];
         BuildBoneAttachmentMatrix(model, boneWorldScratch, source.boneIndex, source.center, source.rotation, unitScale, matrix);
         const RigidShape placed = MakeModelShape(source, matrix, scale);
-        game->collision->SetTargetPose(bone.handle, Position, Rotation, placed.center, placed.rotation, dt);
+        bone.targetPosition = placed.center;
+        std::copy(placed.rotation, placed.rotation + 4, bone.targetRotation);
+        bone.hasTarget = true;
+        if (dt <= 0.0f)
+            game->collision->SetTargetPose(bone.handle, Position, Rotation, placed.center, placed.rotation, 0.0f);
     }
+}
+
+// Re-aimed every physics step: a velocity set once per frame overshoots when a frame runs several steps or none.
+void SkinnedModelEntity::FixedUpdate(float fixedDt)
+{
+    if (ragdollActive || !game || !game->collision)
+        return;
+    for (const BoneCollider& bone : boneColliders)
+    {
+        if (bone.hasTarget)
+            game->collision->SetTargetPose(bone.handle, Position, Rotation, bone.targetPosition, bone.targetRotation, fixedDt);
+    }
+}
+
+void SkinnedModelEntity::StartRagdoll(const KModelData& model, const AnimRagdollSettings& settings)
+{
+    const bool anyBody = std::any_of(boneColliders.begin(), boneColliders.end(), [&](const BoneCollider& bone)
+        { return bone.colliderIndex < model.colliders.size(); });
+    if (!anyBody || !game || !game->collision)
+    {
+        if (!ragdollWarned)
+            EngineLogf("Ragdoll node on %s does nothing: the model has no bone colliders.", modelPath.c_str());
+        ragdollWarned = true;
+        return;
+    }
+    CollisionWorld& physics = *game->collision;
+    const size_t nodeCount = model.nodes.size();
+    if (settings.startPose && settings.startPose->size() == nodeCount)
+        ragdollBasePose = *settings.startPose;
+    else
+        BuildAnimationBindPose(model, ragdollBasePose);
+    ragdollPose = ragdollBasePose;
+
+    UpdateBoneColliders(model, ragdollBasePose, 0.0f);
+    if (collider != 0)
+        physics.SetActive(collider, false);
+
+    const float unitScale[3] = { 1.0f, 1.0f, 1.0f };
+    BuildAnimationWorldMatrices(model, ragdollBasePose, boneWorldScratch);
+    ragdollNodeBody.assign(nodeCount, -1);
+    const int group = physics.AllocateCollisionGroup();
+    for (size_t i = 0; i < boneColliders.size(); ++i)
+    {
+        BoneCollider& bone = boneColliders[i];
+        if (bone.colliderIndex >= model.colliders.size())
+            continue;
+        const KModelCollider& source = model.colliders[bone.colliderIndex];
+        float attach[16], position[3], rotation[4];
+        BuildBoneAttachmentMatrix(model, boneWorldScratch, source.boneIndex, source.center, source.rotation, unitScale, attach);
+        DecomposeMatrix(attach, position, rotation, bone.attachScale);
+
+        physics.SetCollisionGroup(bone.handle, group);
+        physics.SetMotion(bone.handle, ColliderMotion::Dynamic);
+        physics.SetDamping(bone.handle, body.linearDamping, std::max(body.angularDamping, settings.damping));
+        const int32_t node = ColliderNode(model, source);
+        if (node < 0)
+            continue;
+        if (ragdollNodeBody[(size_t)node] < 0)
+            ragdollNodeBody[(size_t)node] = (int32_t)i;
+        else
+            ragdollJoints.push_back(physics.AddWeldJoint(boneColliders[(size_t)ragdollNodeBody[(size_t)node]].handle, bone.handle));
+    }
+
+    // Joint frames come from the bind pose, so the limits are around the rest pose, not the start pose.
+    std::vector<float> bindWorld;
+    BuildBindPoseWorldMatrices(model, bindWorld);
+    const render::Matrix4 entity = render::TransformToMatrix({ Position, Rotation, { 1.0f, 1.0f, 1.0f } });
+    const auto bindShape = [&](int32_t bodyIndex)
+    {
+        const KModelCollider& source = model.colliders[boneColliders[(size_t)bodyIndex].colliderIndex];
+        float attach[16];
+        BuildBoneAttachmentMatrix(model, bindWorld, source.boneIndex, source.center, source.rotation, unitScale, attach);
+        return MakeModelShape(source, attach, scale);
+    };
+    const auto scaled = [&](const Vector3& p) { return Vector3{ p.x * scale.x, p.y * scale.y, p.z * scale.z }; };
+
+    for (size_t node = 0; node < nodeCount; ++node)
+    {
+        const int32_t child = ragdollNodeBody[node];
+        if (child < 0)
+            continue;
+        int32_t parentBody = -1;
+        size_t guard = 0;
+        for (int32_t walk = model.nodes[node].parentIndex; walk >= 0 && walk < (int32_t)nodeCount && guard++ <= nodeCount;
+             walk = model.nodes[(size_t)walk].parentIndex)
+        {
+            if (ragdollNodeBody[(size_t)walk] >= 0)
+            {
+                parentBody = ragdollNodeBody[(size_t)walk];
+                break;
+            }
+        }
+        if (parentBody < 0)
+            continue;
+
+        const RigidShape parentShape = bindShape(parentBody);
+        const RigidShape childShape = bindShape(child);
+        const Vector3 pivot = scaled(MatrixOrigin(bindWorld.data() + node * 16));
+        Vector3 direction = childShape.center - pivot;
+        if (Vector3LengthSq(direction) < 1e-8f)
+            direction = pivot - parentShape.center;
+        if (Vector3LengthSq(direction) < 1e-8f)
+            direction = { 0.0f, 1.0f, 0.0f };
+        float frame[4];
+        QuatFromZTo(direction, frame);
+
+        BallJointDesc desc;
+        const float inverseParent[4] = { -parentShape.rotation[0], -parentShape.rotation[1], -parentShape.rotation[2], parentShape.rotation[3] };
+        const float inverseChild[4] = { -childShape.rotation[0], -childShape.rotation[1], -childShape.rotation[2], childShape.rotation[3] };
+        MulQuat(inverseParent, frame, desc.frameA);
+        MulQuat(inverseChild, frame, desc.frameB);
+        desc.pivot = TransformPoint(entity.m, scaled(MatrixOrigin(boneWorldScratch.data() + node * 16)));
+        desc.coneAngle = settings.coneAngle;
+        desc.twistLower = -settings.twistAngle;
+        desc.twistUpper = settings.twistAngle;
+        ragdollJoints.push_back(physics.AddBallJoint(boneColliders[(size_t)parentBody].handle, boneColliders[(size_t)child].handle, desc));
+    }
+    ragdollModel = modelHandle;
+    ragdollActive = true;
+}
+
+void SkinnedModelEntity::StopRagdoll()
+{
+    if (!ragdollActive)
+        return;
+    ragdollActive = false;
+    snapBoneColliders = true;
+    ragdollNodeBody.clear();
+    if (!game || !game->collision)
+        return;
+    CollisionWorld& physics = *game->collision;
+    for (JointHandle joint : ragdollJoints)
+        physics.RemoveJoint(joint);
+    ragdollJoints.clear();
+    for (const BoneCollider& bone : boneColliders)
+    {
+        physics.SetMotion(bone.handle, ColliderMotion::Kinematic);
+        physics.SetCollisionGroup(bone.handle, 0);
+        physics.SetDamping(bone.handle, body.linearDamping, body.angularDamping);
+    }
+    if (collider != 0)
+        physics.SetActive(collider, true);
+}
+
+bool SkinnedModelEntity::BuildRagdollPose(const KModelData& model)
+{
+    const size_t nodeCount = model.nodes.size();
+    if (!game || !game->collision || ragdollModel != modelHandle || ragdollBasePose.size() != nodeCount ||
+        ragdollNodeBody.size() != nodeCount)
+        return false;
+
+    const render::Matrix4 entity = render::TransformToMatrix({ Position, Rotation, { 1.0f, 1.0f, 1.0f } });
+    float inverseEntity[16];
+    if (!render::InvertMatrix(entity.m, inverseEntity))
+        return false;
+
+    const float one[3] = { 1.0f, 1.0f, 1.0f };
+    std::vector<float>& world = boneWorldScratch;
+    world.assign(nodeCount * 16, 0.0f);
+    std::vector<uint8_t> done(nodeCount, 0);
+    ragdollPose = ragdollBasePose;
+
+    // Parents are usually stored first; the loop repeats for files where they aren't.
+    for (size_t pass = 0; pass < nodeCount; ++pass)
+    {
+        bool progressed = false;
+        for (size_t node = 0; node < nodeCount; ++node)
+        {
+            const int32_t parent = model.nodes[node].parentIndex;
+            const bool hasParent = parent >= 0 && parent < (int32_t)nodeCount;
+            if (done[node] || (hasParent && !done[(size_t)parent]))
+                continue;
+            float* out = world.data() + node * 16;
+            AnimationTransform& local = ragdollPose[node];
+            float localMatrix[16];
+            const int32_t bodyIndex = ragdollNodeBody[node];
+            Vector3 position;
+            float rotation[4];
+            if (bodyIndex >= 0 && boneColliders[(size_t)bodyIndex].colliderIndex < model.colliders.size() &&
+                game->collision->GetBodyTransform(boneColliders[(size_t)bodyIndex].handle, game->fixedStepAlpha, position, rotation))
+            {
+                const BoneCollider& bone = boneColliders[(size_t)bodyIndex];
+                const KModelCollider& source = model.colliders[bone.colliderIndex];
+                const float bodyPosition[3] = { position.x, position.y, position.z };
+                float bodyWorld[16], bodyEntity[16];
+                BuildTransformMatrix(bodyPosition, rotation, one, bodyWorld);
+                MultiplyMatrices(bodyWorld, inverseEntity, bodyEntity);
+                float entityPosition[3], entityRotation[4], ignored[3];
+                DecomposeMatrix(bodyEntity, entityPosition, entityRotation, ignored);
+                const float modelPosition[3] = { std::fabs(scale.x) > 1e-6f ? entityPosition[0] / scale.x : 0.0f,
+                    std::fabs(scale.y) > 1e-6f ? entityPosition[1] / scale.y : 0.0f,
+                    std::fabs(scale.z) > 1e-6f ? entityPosition[2] / scale.z : 0.0f };
+                float attach[16], colliderMatrix[16], inverseCollider[16];
+                BuildTransformMatrix(modelPosition, entityRotation, bone.attachScale, attach);
+                BuildTransformMatrix(source.center, source.rotation, one, colliderMatrix);
+                render::InvertMatrix(colliderMatrix, inverseCollider);
+                MultiplyMatrices(inverseCollider, attach, out);
+
+                float inverseParent[16];
+                if (hasParent && render::InvertMatrix(world.data() + (size_t)parent * 16, inverseParent))
+                    MultiplyMatrices(out, inverseParent, localMatrix);
+                else
+                    std::copy(out, out + 16, localMatrix);
+                float scaleOut[3];
+                DecomposeMatrix(localMatrix, local.translation, local.rotation, scaleOut);
+            }
+            else
+            {
+                BuildTransformMatrix(local.translation, local.rotation, local.scale, localMatrix);
+                if (hasParent)
+                    MultiplyMatrices(localMatrix, world.data() + (size_t)parent * 16, out);
+                else
+                    std::copy(localMatrix, localMatrix + 16, out);
+            }
+            done[node] = 1;
+            progressed = true;
+        }
+        if (!progressed)
+            break;
+    }
+    return true;
 }
 
 void SkinnedModelEntity::CreateCollider()
@@ -221,6 +493,12 @@ void SkinnedModelEntity::Update(float dt)
 
 void SkinnedModelEntity::Teleport(const Vector3& newPosition)
 {
+    if (ragdollActive && game && game->collision)
+    {
+        const Vector3 delta = newPosition - Position;
+        for (const BoneCollider& bone : boneColliders)
+            game->collision->SetPosition(bone.handle, game->collision->GetWorldPosition(bone.handle) + delta);
+    }
     Entity::Teleport(newPosition);
     if (collider != 0 && game && game->collision)
         game->collision->SetPosition(collider, newPosition);
@@ -528,6 +806,9 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
 
     if (childPartsModel != modelHandle)
     {
+        DestroyColliders();
+        CreateCollider();
+        ragdollWarned = false;
         DestroyChildParts();
         CreateChildParts(modelHandle, -1, 0);
         childPartsModel = modelHandle;
@@ -558,15 +839,28 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
     localPose.clear();
     bool sampledClip = false;
 
-    if (ResolveBlendTree())
+    const bool blendTreePlays = ResolveBlendTree();
+    if (!blendTreePlays)
+        StopRagdoll();
+    if (blendTreePlays)
     {
         const AnimBlendTreeInstance::ClipResolver clips = [this](const std::string& path)
         { return game->assets->GetAnimationClip(game->assets->LoadAnimationClip(path.c_str())); };
+        if (ragdollActive && !BuildRagdollPose(*model))
+            StopRagdoll();
+        blendTree.SetRagdollPose(ragdollActive ? &ragdollPose : nullptr);
         if (blendTree.Evaluate(*model, dt, clips, localPose))
         {
             sampledClip = true;
             currentAnimationClipPath = animationGraphPath;
         }
+        blendTree.SetRagdollPose(nullptr);
+        AnimRagdollSettings ragdoll;
+        const bool wantsRagdoll = blendTree.GetActiveRagdoll(ragdoll);
+        if (wantsRagdoll && !ragdollActive)
+            StartRagdoll(*model, ragdoll);
+        else if (!wantsRagdoll)
+            StopRagdoll();
     }
     else if (!animationGraphPath.empty())
     {
@@ -601,7 +895,11 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
     if (localPose.empty())
         BuildAnimationBindPose(*model, localPose);
     lastPose = localPose;
-    UpdateBoneColliders(*model, localPose, dt);
+    if (!ragdollActive)
+    {
+        UpdateBoneColliders(*model, localPose, snapBoneColliders ? 0.0f : dt);
+        snapBoneColliders = false;
+    }
     UpdateChildParts(*model, localPose, dt);
 
     if (game->animationDebugEnabled)
@@ -820,18 +1118,32 @@ bool SkinnedModelEntity::SetChildAnimTrigger(const std::string& child, const std
                                  part.blendTree.SetTrigger(name); });
 }
 
+void SkinnedModelEntity::DestroyColliders()
+{
+    CollisionWorld* physics = game ? game->collision : nullptr;
+    for (JointHandle joint : ragdollJoints)
+    {
+        if (physics)
+            physics->RemoveJoint(joint);
+    }
+    ragdollJoints.clear();
+    ragdollActive = false;
+    ragdollNodeBody.clear();
+    if (physics && collider != 0)
+        physics->Remove(collider);
+    collider = 0;
+    for (const BoneCollider& bone : boneColliders)
+    {
+        if (physics)
+            physics->Remove(bone.handle);
+    }
+    boneColliders.clear();
+}
+
 void SkinnedModelEntity::OnDestroy()
 {
     DestroyChildParts();
     if (game && game->scene)
         game->scene->RemoveObject(objectId);
-    if (game && game->collision && collider != 0)
-        game->collision->Remove(collider);
-    collider = 0;
-    for (const BoneCollider& bone : boneColliders)
-    {
-        if (game && game->collision)
-            game->collision->Remove(bone.handle);
-    }
-    boneColliders.clear();
+    DestroyColliders();
 }

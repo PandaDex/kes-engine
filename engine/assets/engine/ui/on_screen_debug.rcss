@@ -1,0 +1,28 @@
+body
+{
+    pointer-events: none;
+    padding: 10dp;
+    box-sizing: border-box;
+    z-index: 1000;
+}
+
+.row
+{
+    display: block;
+    pointer-events: none;
+    margin-bottom: 10dp;
+}
+
+/* No percentage max-width: RmlUi resolves it to 0 while measuring inline-block text. */
+.message
+{
+    display: inline-block;
+    pointer-events: none;
+    padding: 4dp 6dp;
+    line-height: 24dp;
+    font-size: 15dp;
+    color: #ffffff;
+}
+.info    { border-left: 4dp #1573ff; background-color: #1573ff50; }
+.warning { border-left: 4dp #ff9a15; background-color: #ff9a1559; }
+.error   { border-left: 4dp #ff1515; background-color: #ff151550; }
