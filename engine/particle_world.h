@@ -15,26 +15,18 @@ class Scene;
 
 using ParticleSystemHandle = uint32_t;
 
-// Every live particle system of the world. Systems are ticked once per
-// frame after the entities, then turned into Scene render data
-// (Scene::GetParticles). Owned by World; reach it with World::GetParticles().
 class ParticleWorld
 {
 public:
     void Init(AssetSystem* assets, CollisionWorld* collision, Scene* scene);
-    // Destroys every system and forgets the cached assets (map change).
     void Clear();
 
-    // Loads (cached) a .kfx; null when it fails to load.
     const ParticleSystemData* LoadSystem(const std::string& path);
 
-    // Creates and activates a system. autoDestroy: removed once it completes
-    // (one-shot effects). Rotation in radians. 0 when the file fails to load.
+    // autoDestroy: removed once it completes (one-shot effects).
     ParticleSystemHandle Spawn(const std::string& path, const Vector3& position, const Vector3& rotation = {}, bool autoDestroy = true,
         const Vector3& scale = { 1.0f, 1.0f, 1.0f });
-    // Spawns from data held in memory (editor previews of unsaved edits). The data is
-    // copied and its assets loaded like a file's; never auto-destroyed. Init errors
-    // go to outErrors when given, else to the log.
+    // Editor previews of unsaved edits; the data is copied and never auto-destroyed.
     ParticleSystemHandle SpawnFromData(const ParticleSystemData& data, const Vector3& position,
         std::vector<std::string>* outErrors = nullptr);
     ParticleSystemInstance* Find(ParticleSystemHandle handle);
@@ -55,7 +47,6 @@ private:
     {
         ParticleSystemData data;
         bool loaded = false;
-        // [emitter][renderer]
         std::vector<std::vector<RendererAssets>> assets;
     };
     struct Entry
@@ -74,6 +65,6 @@ private:
     Scene* scene = nullptr;
     std::unordered_map<std::string, std::unique_ptr<CachedSystem>> cache;
     std::unordered_map<ParticleSystemHandle, Entry> systems;
-    std::unordered_map<ParticleSystemHandle, std::unique_ptr<CachedSystem>> dataSystems; // SpawnFromData
+    std::unordered_map<ParticleSystemHandle, std::unique_ptr<CachedSystem>> dataSystems;
     ParticleSystemHandle nextHandle = 1;
 };

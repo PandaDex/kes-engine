@@ -27,12 +27,14 @@ enum class AnimBlendTreeInstance::Kind
     Math,
     Compare,
     Logic,
-    MapRange
+    MapRange,
+    Ragdoll
 };
 
 namespace
 {
     using Pose = std::vector<AnimationTransform>;
+    constexpr float kDegreesToRadians = 3.14159265f / 180.0f;
 
     AnimNodePortInfo PosePort(const char* name)
     {
@@ -61,6 +63,11 @@ namespace
             { FloatPort("Speed", 1.0f) },
             { PosePort("Pose"), FloatPort("Progress") },
             { { "Clip", AnimParamKind::Clip, "", {} }, { "Loop", AnimParamKind::Bool, "true", {} } } });
+        c.push_back({ "Ragdoll", "Ragdoll", "Pose",
+            "Physics pose from the model's bone colliders. Simulates while it feeds the output, starting from Pose.",
+            { PosePort("Pose") }, { PosePort("Pose") },
+            { { "ConeAngle", AnimParamKind::Float, "45", {} }, { "TwistAngle", AnimParamKind::Float, "30", {} },
+                { "Damping", AnimParamKind::Float, "0.5", {} } } });
         c.push_back({ "Blend", "Blend", "Blend", "Mixes A and B. Alpha 0 is all A, 1 is all B.",
             { PosePort("A"), PosePort("B"), FloatPort("Alpha", 0.5f) }, { PosePort("Pose") }, {} });
         c.push_back({ "Blend1D", "Blend Space 1D", "Blend",
@@ -528,6 +535,7 @@ bool AnimBlendTreeInstance::Build(const AnimBlendTreeData& tree, std::string* ou
         { "Compare", Kind::Compare },
         { "Logic", Kind::Logic },
         { "MapRange", Kind::MapRange },
+        { "Ragdoll", Kind::Ragdoll },
     };
 
     std::unordered_map<int32_t, const AnimBlendTreeState*> stateById;
@@ -787,6 +795,19 @@ void AnimBlendTreeInstance::Reset()
     for (Machine& machine : machines)
         ResetMachine(machine);
     frame = 0;
+    activeRagdoll = -1;
+}
+
+bool AnimBlendTreeInstance::GetActiveRagdoll(AnimRagdollSettings& outSettings) const
+{
+    if (activeRagdoll < 0)
+        return false;
+    const Node& node = nodes[(size_t)activeRagdoll];
+    outSettings.coneAngle = node.params[0] * kDegreesToRadians;
+    outSettings.twistAngle = node.params[1] * kDegreesToRadians;
+    outSettings.damping = std::max(node.params[2], 0.0f);
+    outSettings.startPose = &node.pose;
+    return true;
 }
 
 void AnimBlendTreeInstance::ResetMachine(Machine& machine)
@@ -893,6 +914,14 @@ bool AnimBlendTreeInstance::Evaluate(const KModelData& evalModel, float dt, cons
     outPose = InputPose(nodes[(size_t)outputNode], 0, 1.0f);
     nodes[(size_t)outputNode].stamp = frame;
     nodes[(size_t)outputNode].weight = 1.0f;
+
+    activeRagdoll = -1;
+    for (size_t i = 0; i < nodes.size(); ++i)
+    {
+        const Node& node = nodes[i];
+        if (node.kind == Kind::Ragdoll && node.stamp == frame && node.weight > 1e-4f)
+            activeRagdoll = (int32_t)i;
+    }
     model = nullptr;
     clips = nullptr;
     return true;
@@ -1370,6 +1399,12 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
         break;
     case Kind::StateMachine:
         EvalMachine(node, weight);
+        break;
+    case Kind::Ragdoll:
+        if (ragdollPose && ragdollPose->size() == bindPose.size())
+            node.pose = *ragdollPose;
+        else
+            node.pose = InputPose(node, 0, weight);
         break;
     case Kind::BindPose:
     default:

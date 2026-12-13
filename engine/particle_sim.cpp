@@ -24,7 +24,6 @@ namespace
         return { r * std::cos(a), z, r * std::sin(a) };
     }
 
-    // Orthonormal basis with `axis` as its third vector.
     void Basis(const Vector3& axis, Vector3& outX, Vector3& outY)
     {
         const Vector3 helper = std::fabs(axis.y) < 0.99f ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(1.0f, 0.0f, 0.0f);
@@ -60,7 +59,6 @@ namespace
         return ParticleBlend::Additive;
     }
 
-    // Default per-stream values of a new particle.
     float StreamDefault(int stream)
     {
         switch (stream)
@@ -898,7 +896,6 @@ void ParticleSystemInstance::RunModule(size_t emitterIndex, size_t moduleIndex, 
     auto param = [&](const char* name, int slot) { return EvaluateParam(emitterIndex, module, ms.salt, name, begin, count, true, slot); };
     auto vec = [](const float* values, uint32_t k) { return Vector3(values[k * 4], values[k * 4 + 1], values[k * 4 + 2]); };
     auto id = [&](uint32_t i) { return static_cast<uint32_t>(s[ParticleAttr::Id][i]) ^ e.seed; };
-    // Simulation-space center of the system (local emitters simulate around 0).
     const Vector3 center = d.localSpace ? Vector3() : position;
 
     if (type == "InitializeParticle")
@@ -1450,9 +1447,7 @@ void ParticleSystemInstance::ExtractLights(size_t emitter, const ParticleRendere
         lightOwner.push_back(s[ParticleAttr::Random][i]);
     }
 
-    // Over budget: keep the particles with the lowest random number (the same
-    // ones from frame to frame, unlike array order, which changes as particles
-    // die) and give them the dropped lights' energy, so the total doesn't flicker.
+    // Over budget: keep the lowest random numbers (stable frame to frame, unlike array order).
     const size_t count = out.size() - first;
     if (count > size_t(maxLights))
     {

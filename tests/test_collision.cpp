@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include "test_framework.h"
 #include "collision_world.h"
 
@@ -343,4 +345,59 @@ TEST_CASE("collision: a compound body keeps each shape's offset and rotation")
     CHECK(hit.other == body);
     CHECK(!world.Raycast({ { -3.0f, 1.1f, 0.0f }, { 0.0f, 0.0f, 1.0f } }, hit));
     CHECK(world.AddRigidShapes({}, desc) == 0);
+}
+
+TEST_CASE("physics: a ball joint holds a body inside its cone")
+{
+    CollisionWorld world;
+    RigidBodyDesc anchorDesc;
+    anchorDesc.motion = ColliderMotion::Kinematic;
+    const ColliderHandle anchor = world.AddRigidSphere(0.1f, {}, anchorDesc);
+    RigidBodyDesc armDesc;
+    armDesc.position = { 1.0f, 0.0f, 0.0f };
+    const ColliderHandle arm = world.AddRigidSphere(0.1f, {}, armDesc);
+
+    BallJointDesc joint;
+    const float zToX[4] = { 0.0f, 0.70710678f, 0.0f, 0.70710678f };
+    std::copy(zToX, zToX + 4, joint.frameA);
+    std::copy(zToX, zToX + 4, joint.frameB);
+    joint.coneAngle = 30.0f * 3.14159265f / 180.0f;
+    REQUIRE(world.AddBallJoint(anchor, arm, joint) != 0);
+
+    for (int i = 0; i < 120; ++i)
+        world.Step(1.0f / 60.0f);
+    Vector3 position;
+    float rotation[4];
+    REQUIRE(world.GetBodyTransform(arm, 1.0f, position, rotation));
+    CHECK_NEAR(Vector3Length(position), 1.0, 0.05);
+    const float drop = std::asin(std::clamp(-position.y / Vector3Length(position), -1.0f, 1.0f)) * 180.0f / 3.14159265f;
+    CHECK(drop > 15.0f);
+    CHECK(drop < 36.0f);
+}
+
+TEST_CASE("physics: switching a kinematic body to dynamic keeps its motion")
+{
+    CollisionWorld world;
+    RigidBodyDesc desc;
+    desc.motion = ColliderMotion::Kinematic;
+    const ColliderHandle box = world.AddRigidBox({ 0.25f, 0.25f, 0.25f }, {}, desc);
+    world.SetTargetPosition(box, { 0.1f, 0.0f, 0.0f }, 1.0f / 60.0f);
+    world.Step(1.0f / 60.0f);
+    world.SetTargetPosition(box, { 0.2f, 0.0f, 0.0f }, 1.0f / 60.0f);
+
+    world.SetMotion(box, ColliderMotion::Dynamic);
+    ColliderMotion motion = ColliderMotion::Static;
+    REQUIRE(world.GetMotion(box, motion));
+    CHECK(motion == ColliderMotion::Dynamic);
+    CHECK_NEAR(world.GetLinearVelocity(box).x, 6.0, 0.1);
+    for (int i = 0; i < 30; ++i)
+        world.Step(1.0f / 60.0f);
+    CHECK(world.GetWorldPosition(box).x > 2.5f);
+    CHECK(world.GetWorldPosition(box).y < -0.5f);
+
+    world.SetMotion(box, ColliderMotion::Kinematic);
+    const Vector3 held = world.GetWorldPosition(box);
+    for (int i = 0; i < 30; ++i)
+        world.Step(1.0f / 60.0f);
+    CHECK_NEAR(world.GetWorldPosition(box).y, held.y, 1e-4);
 }

@@ -45,5 +45,5 @@ private:
     bool enabled = true;
     std::unordered_set<uint64_t> overlappingEntities;
     std::unordered_set<uint64_t> currentOverlaps; // scratch, kept to reuse its storage
-    std::vector<Entity*> enteredEntities; // scratch
+    std::vector<Entity*> enteredEntities;
 };

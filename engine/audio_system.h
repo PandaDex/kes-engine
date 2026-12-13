@@ -40,10 +40,7 @@ struct AudioClip
     bool streamed = false;
 };
 
-// Audio pushed from code at runtime (voice chat, procedural sound) instead of
-// read from a clip. The voice plays silence while starved and waits until
-// `prebufferSeconds` are queued before (re)starting, so late packets become a
-// short gap instead of crackle.
+// Plays silence while starved and waits for `prebufferSeconds` before (re)starting.
 struct AudioStreamDesc
 {
     int sampleRate = 48000;
@@ -65,8 +62,8 @@ struct AudioPcmQueue
     int sampleRate = 0;
     std::vector<float> ring;
     uint64_t ringFrames = 0;
-    uint64_t writeFrame = 0;   // total frames ever queued
-    double readFrame = 0.0;    // same timeline as writeFrame
+    uint64_t writeFrame = 0;
+    double readFrame = 0.0;
     uint64_t prebufferFrames = 0;
     uint64_t maxLatencyFrames = 0;
     bool buffering = true;
@@ -127,9 +124,7 @@ public:
     void StopMusic(float fadeSeconds = 1.0f);
     AudioVoiceId GetMusicVoice() const { return musicVoice; }
 
-    // Streams live until StopVoice; feed them with QueueStreamSamples.
     AudioVoiceId PlayStream(const AudioStreamDesc& desc);
-    // Interleaved frames in the stream's channel count. Returns frames queued.
     int QueueStreamSamples(AudioVoiceId id, const int16_t* samples, int frameCount);
     int QueueStreamSamples(AudioVoiceId id, const float* samples, int frameCount);
     int GetStreamQueuedFrames(AudioVoiceId id) const;
@@ -152,9 +147,7 @@ public:
     bool HasOutput() const { return stream != nullptr; }
     size_t GetVoiceCount() const;
 
-    // Steam Audio (KES_STEAM_AUDIO): HRTF, occlusion and transmission through
-    // physics materials, reflections. Settings given before Init decide what
-    // the spatializer is created with; afterwards only the live ones apply.
+    // Settings given before Init decide what the spatializer is created with.
     void SetSpatialAudioSettings(const SpatialAudioSettings& settings);
     const SpatialAudioSettings& GetSpatialAudioSettings() const { return spatialSettings; }
     bool IsSpatialAudioActive() const { return spatial.IsActive(); }
@@ -201,7 +194,7 @@ private:
 private:
     SDL_AudioStream* stream = nullptr;
     SDL_AudioSpec deviceSpec = {};
-    std::vector<float> mixBuffer; // one block, audio thread only
+    std::vector<float> mixBuffer;
     int mixBufferRead = kBlockFrames;
     std::vector<float> monoScratch;
     std::vector<size_t> mixOrder;

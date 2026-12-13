@@ -8,6 +8,7 @@
 #include "ent_water_volume.h"
 #include "file_paths.h"
 #include "input.h"
+#include "anim_blend_tree.h"
 #include "animation_clip.h"
 #include "kmodel.h"
 #include "render_common.h"
@@ -53,6 +54,23 @@ namespace
 
         CollisionWorld& Collision() { return *world.GetGameContext().collision; }
         Entity& Player() { return *world.GetEntities().GetEntityOfClass<EnginePlayerEntity>(); }
+
+        // Like the engine loop: fixed steps from an accumulator, then a frame update.
+        void RunFrames(int frames, float frameDt)
+        {
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                accumulator += frameDt;
+                while (accumulator >= kFixedDt)
+                {
+                    world.FixedUpdate(kFixedDt);
+                    accumulator -= kFixedDt;
+                }
+                world.GetGameContext().fixedStepAlpha = accumulator / kFixedDt;
+                world.Update(frameDt);
+            }
+        }
+        float accumulator = 0.0f;
 
         void Run(int steps)
         {
@@ -732,3 +750,87 @@ TEST_CASE("world: LoadMap accepts a bare map name")
     CHECK(!loaded.world.LoadMap("missing"));
     CHECK(loaded.world.GetCurrentMapName() == "maps/startup.mapc");
 }
+
+TEST_CASE("world: a ragdoll node simulates the bone colliders and lets go when unused")
+{
+    LoadedWorld loaded;
+    Vector3 start;
+    const float surface = loaded.FindDropPoint(start);
+    REQUIRE(surface > -1e8f);
+    kestest::TempDir dir;
+
+    KModelData model = MakeBenderModel();
+    KModelCollider lower;
+    lower.shape = KModelColliderShape::Capsule;
+    lower.boneIndex = 0;
+    lower.center[1] = 0.5f;
+    lower.radius = 0.15f;
+    lower.halfHeight = 0.3f;
+    model.colliders.push_back(lower);
+    const std::string modelPath = dir.File("ragdoll.mdl");
+    REQUIRE(SaveKModelFile(modelPath.c_str(), model));
+
+    AnimBlendTreeData tree;
+    const auto node = [](int32_t id, const char* type, std::vector<std::pair<std::string, std::string>> values)
+    {
+        AnimBlendTreeNode n;
+        n.id = id;
+        n.type = type;
+        n.values = std::move(values);
+        return n;
+    };
+    AnimationClipData swing;
+    swing.duration = 1.0f;
+    AnimationNodeTrack track;
+    track.nodeIndex = 2;
+    track.rotationKeys = { { 0.0f, { 0.0f, 0.0f, 0.0f, 1.0f } }, { 0.5f, { 0.0f, 0.0f, 0.38268343f, 0.92387953f } },
+        { 1.0f, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+    swing.tracks.push_back(track);
+    const std::string clipPath = dir.File("swing.anim");
+    REQUIRE(SaveAnimationClipFile(clipPath.c_str(), swing));
+
+    tree.nodes = { node(1, "Clip", { { "Clip", clipPath } }), node(2, "Ragdoll", {}), node(3, "BoolParam", { { "Name", "Dead" } }),
+        node(4, "SelectBool", { { "BlendTime", "0" } }), node(5, "Output", {}) };
+    tree.links = { { 1, "Pose", 2, "Pose" }, { 2, "Pose", 4, "True" }, { 1, "Pose", 4, "False" }, { 3, "Value", 4, "Condition" },
+        { 4, "Pose", 5, "Pose" } };
+    const std::string graphPath = dir.File("ragdoll.ag");
+    REQUIRE(SaveAnimBlendTreeFile(graphPath.c_str(), tree));
+
+    loaded.world.GetGameContext().animationDebugEnabled = true;
+    auto* doll = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
+    doll->ApplyProperty("Model", modelPath);
+    doll->ApplyProperty("AnimGraph", graphPath);
+    const float tilt = start.x > loaded.Player().Position.x ? -0.3f : 0.3f;
+    doll->Rotation = { 0.0f, 0.0f, tilt };
+    doll->Teleport({ start.x, surface + 0.05f, start.z });
+    const auto upperHeight = [&]
+    {
+        const std::vector<float>& bones = doll->GetDebugBoneWorldMatrices();
+        return bones.size() >= 3 * 16 ? bones[2 * 16 + 13] : -1e9f;
+    };
+
+    loaded.RunFrames(60, 1.0f / 240.0f);
+    CHECK(!doll->IsRagdollActive());
+
+    doll->SetAnimBool("Dead", true);
+    loaded.RunFrames(1, 1.0f / 240.0f);
+    CHECK(doll->IsRagdollActive());
+    float highest = upperHeight();
+    for (int frame = 0; frame < 960; ++frame)
+    {
+        loaded.RunFrames(1, 1.0f / 240.0f);
+        highest = (std::max)(highest, upperHeight());
+    }
+    CHECK(highest < 1.1f);
+    CHECK(upperHeight() < 0.6f);
+    CHECK(doll->Position.y == surface + 0.05f);
+
+    doll->SetAnimBool("Dead", false);
+    loaded.Run(2);
+    CHECK(!doll->IsRagdollActive());
+    CHECK_NEAR(upperHeight(), 1.0, 1e-3);
+    RaycastHit hit;
+    REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
+    CHECK(doll->OwnsCollider(hit.other));
+}
+

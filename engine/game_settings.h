@@ -4,59 +4,25 @@
 #include <vector>
 #include "ini_file.h"
 #include "shared.h"
-#include "render_backend.h" // GraphicsOptions, ShadowQuality
-#include "audio_system.h" // AudioBus
+#include "render_backend.h"
+#include "audio_system.h"
 
 struct AppWindow;
 class IRenderer;
 class AudioSystem;
 
 // Player-facing engine settings, modelled on Unreal's UGameUserSettings.
-//
-// Typical settings-menu flow (same as in Unreal):
-//
-//   GameSettings* settings = GetGameSettings();
-//   settings->SetScreenResolution({ 1920, 1080 });
-//   settings->SetFullscreenMode(WindowMode::WindowedFullscreen);
-//   settings->SetVSyncEnabled(false);
-//   settings->ApplySettings(false);          // apply + save
-//   // ...ask "Keep these settings?"...
-//   settings->ConfirmVideoMode();             // or RevertVideoMode() + ApplySettings(false)
-//   settings->SaveSettings();
-//
-// Storage: <user config dir>/Config/GameSettings.ini (SDL_GetPrefPath),
-// layered on top of <exe>/config/DefaultGameSettings.ini and the
-// AppConfig defaults.
-//
-// Games add their own settings either with the Custom* key/value helpers or
-// by subclassing and registering the class before EngineStart:
-//
-//   class MySettings : public GameSettings
-//   {
-//   public:
-//       float fieldOfView = 90.0f;
-//   protected:
-//       void SetToDefaults() override { GameSettings::SetToDefaults(); fieldOfView = 90.0f; }
-//       void LoadCustomSettings(const IniFile& ini) override { fieldOfView = ini.GetFloat("MySettings", "FieldOfView", fieldOfView); }
-//       void SaveCustomSettings(IniFile& ini) const override { ini.SetFloat("MySettings", "FieldOfView", fieldOfView); }
-//   };
-//   EngineSetGameSettingsClass<MySettings>(app);
-//   ...
-//   GetGameSettings<MySettings>()->fieldOfView = 100.0f;
 class GameSettings
 {
 public:
-    // Bump to reset every player's settings file to defaults on the next launch
-    // (e.g. after changing what a setting means).
+    // Bump to reset every player's settings file to defaults (e.g. after a setting changes meaning).
     static constexpr int kSettingsVersion = 1;
 
     GameSettings() = default;
     virtual ~GameSettings() = default;
 
-    // Engine-owned instance, valid between EngineStart and EngineShutdown.
     static GameSettings* GetGameSettings();
 
-    // Screen
     void SetScreenResolution(IntPoint resolution);
     IntPoint GetScreenResolution() const { return m_resolution; }
     IntPoint GetLastConfirmedScreenResolution() const { return m_lastConfirmedResolution; }
@@ -66,7 +32,6 @@ public:
     void SetFullscreenMode(WindowMode mode);
     WindowMode GetFullscreenMode() const { return m_fullscreenMode; }
     WindowMode GetLastConfirmedFullscreenMode() const { return m_lastConfirmedFullscreenMode; }
-    // Fullscreen flavour used when toggling out of Windowed (Alt+Enter).
     void SetPreferredFullscreenMode(WindowMode mode);
     WindowMode GetPreferredFullscreenMode() const { return m_preferredFullscreenMode; }
 
@@ -80,19 +45,15 @@ public:
     void SetFrameRateLimit(float framesPerSecond);
     float GetFrameRateLimit() const { return m_frameRateLimit; }
 
-    // Internal render resolution as a percentage of the window's pixel size
-    // (Unreal's r.ScreenPercentage; AppConfig::renderWidth/Height before the
-    // window exists). Normalized maps 0..1 to the min..100% range.
+    // Percent of the window's pixel size, like Unreal's r.ScreenPercentage.
     void SetResolutionScaleValue(float percent);
     float GetResolutionScaleValue() const { return m_resolutionScale; }
     void SetResolutionScaleNormalized(float normalized);
     float GetResolutionScaleNormalized() const;
     IntPoint GetRenderResolution() const;
 
-    // Graphics quality, applied with ApplyNonResolutionSettings (IRenderer::SetGraphicsOptions).
     void SetShadowQuality(ShadowQuality quality) { m_shadowQuality = quality; }
     ShadowQuality GetShadowQuality() const { return m_shadowQuality; }
-    // MSAA samples: 1 (off), 2, 4 or 8; clamped to what the GPU supports.
     void SetAntiAliasingSamples(int samples) { m_msaaSamples = samples; }
     int GetAntiAliasingSamples() const { return m_msaaSamples; }
     void SetPostAntiAliasing(PostAntiAliasing mode) { m_postAntiAliasing = mode; }
@@ -119,33 +80,28 @@ public:
     float GetLodBias() const { return m_lodBias; }
     GraphicsOptions GetGraphicsOptions() const;
 
-    // Look controls, applied live (multipliers on the player's base values,
-    // clamped to 0.05-10).
+    // Multipliers on the player's base values, clamped to 0.05-10.
     void SetMouseSensitivity(float multiplier) { m_mouseSensitivity = multiplier; }
     float GetMouseSensitivity() const { return m_mouseSensitivity; }
     void SetGamepadLookSensitivity(float multiplier) { m_gamepadLookSensitivity = multiplier; }
     float GetGamepadLookSensitivity() const { return m_gamepadLookSensitivity; }
     void SetLookYInverted(bool inverted) { m_invertLookY = inverted; }
     bool IsLookYInverted() const { return m_invertLookY; }
-    // Gamepad rumble (InputRumble), applied live.
     void SetGamepadVibrationEnabled(bool enabled) { m_gamepadVibration = enabled; }
     bool IsGamepadVibrationEnabled() const { return m_gamepadVibration; }
 
-    // Audio volumes (0-1), applied live. A bus volume multiplies the master
-    // volume: Effects, Music, Ambient, Voice and Ui (audio_system.h).
+    // A bus volume multiplies the master volume.
     void SetMasterVolume(float volume);
     float GetMasterVolume() const { return m_masterVolume; }
     void SetAudioBusVolume(AudioBus bus, float volume);
     float GetAudioBusVolume(AudioBus bus) const;
-    // Steam Audio, applied live: binaural HRTF (headphones) or speaker panning, and reflections.
     void SetHeadphoneSpatialization(bool enabled);
     bool GetHeadphoneSpatialization() const { return m_headphoneSpatialization; }
     void SetAudioReflections(bool enabled);
     bool GetAudioReflections() const { return m_audioReflections; }
     void ApplyAudioSettings();
 
-    // Player consent to upload crash reports (docs/guides/crash-reporting.md). Off until
-    // the game asks; applied live.
+    // Off until the game asks the player.
     void SetCrashReportUploadEnabled(bool enabled);
     bool IsCrashReportUploadEnabled() const { return m_crashReportUpload; }
 
@@ -158,21 +114,16 @@ public:
     void SetPreferredRenderer(RendererBackend backend) { m_preferredRenderer = backend; }
     RendererBackend GetPreferredRenderer() const { return m_preferredRenderer; }
 
-    // Dirty state (compared with what is currently applied)
     bool IsDirty() const;
     bool IsScreenResolutionDirty() const;
     bool IsFullscreenModeDirty() const;
     bool IsVSyncDirty() const;
 
-    // Apply / persistence
-    // ApplySettings = ApplyResolutionSettings + ApplyNonResolutionSettings + SaveSettings.
-    // Command line overrides (-ResX= -ResY= -windowed -fullscreen -borderless
-    // -vsync -novsync -fps=) affect what is applied but are never saved.
+    // Command line overrides (-ResX= -windowed -vsync -fps= ...) are applied but never saved.
     virtual void ApplySettings(bool checkForCommandLineOverrides);
     virtual void ApplyResolutionSettings(bool checkForCommandLineOverrides);
     virtual void ApplyNonResolutionSettings();
 
-    // Video mode confirmation, for "keep these settings?" prompts.
     void ConfirmVideoMode();
     void RevertVideoMode();
 
@@ -180,13 +131,11 @@ public:
     virtual void SaveSettings();
     virtual void ValidateSettings();
     virtual void SetToDefaults();
-    // Discards unapplied changes: reloads the values that are currently in effect.
     void ResetToCurrentSettings();
 
     std::string GetSettingsFilePath() const;
     std::string GetDefaultSettingsFilePath() const;
 
-    // Custom key/value settings, saved in [CustomSettings]
     void SetCustomString(std::string_view key, std::string_view value);
     void SetCustomFloat(std::string_view key, float value);
     void SetCustomInt(std::string_view key, int value);
@@ -196,13 +145,12 @@ public:
     int GetCustomInt(std::string_view key, int fallback) const;
     bool GetCustomBool(std::string_view key, bool fallback) const;
 
-    // Engine wiring (called by the engine, not by game code)
+    // Called by the engine, not by game code.
     void AttachEngine(AppWindow* window, IRenderer* renderer, const AppConfig* defaults);
     void AttachAudio(AudioSystem* audio);
     void SetActiveInstance(bool active);
 
 protected:
-    // Subclass hooks for game specific settings stored in the same file.
     virtual void LoadCustomSettings(const IniFile& ini) { (void)ini; }
     virtual void SaveCustomSettings(IniFile& ini) const { (void)ini; }
 
@@ -226,40 +174,39 @@ private:
     void ReadFromIni(const IniFile& ini);
     void WriteToIni(IniFile& ini) const;
 
-    // Saved values (Unreal key names in comments where they match).
-    IntPoint m_resolution = { 1280, 720 }; // ResolutionSizeX/Y
-    IntPoint m_lastConfirmedResolution = { 1280, 720 }; // LastUserConfirmedResolutionSizeX/Y
-    WindowMode m_fullscreenMode = WindowMode::Windowed; // FullscreenMode
-    WindowMode m_lastConfirmedFullscreenMode = WindowMode::Windowed; // LastConfirmedFullscreenMode
-    WindowMode m_preferredFullscreenMode = WindowMode::WindowedFullscreen; // PreferredFullscreenMode
+    IntPoint m_resolution = { 1280, 720 };
+    IntPoint m_lastConfirmedResolution = { 1280, 720 };
+    WindowMode m_fullscreenMode = WindowMode::Windowed;
+    WindowMode m_lastConfirmedFullscreenMode = WindowMode::Windowed;
+    WindowMode m_preferredFullscreenMode = WindowMode::WindowedFullscreen;
     int m_displayIndex = 0;
-    bool m_vsync = true; // bUseVSync
-    float m_frameRateLimit = 0.0f; // FrameRateLimit
-    float m_resolutionScale = 100.0f; // ResolutionScale (percent)
+    bool m_vsync = true;
+    float m_frameRateLimit = 0.0f;
+    float m_resolutionScale = 100.0f;
     RendererBackend m_preferredRenderer = RendererBackend::Auto;
-    ShadowQuality m_shadowQuality = ShadowQuality::High; // ShadowQuality (0-3)
-    int m_msaaSamples = 4; // AntiAliasing
-    PostAntiAliasing m_postAntiAliasing = PostAntiAliasing::Off; // PostAntiAliasing
-    int m_anisotropy = 8; // AnisotropicFiltering
-    float m_shadowDistance = 60.0f; // ShadowDistance
-    bool m_bloom = true; // bBloom
-    bool m_occlusionCulling = true; // bOcclusionCulling
-    bool m_ambientOcclusion = true; // bAmbientOcclusion
-    bool m_contactShadows = true; // bContactShadows
-    bool m_screenSpaceReflections = true; // bScreenSpaceReflections
-    bool m_depthOfField = true; // bDepthOfField
-    bool m_motionBlur = true; // bMotionBlur
-    float m_lodBias = 1.0f; // LodBias
-    float m_mouseSensitivity = 1.0f; // MouseSensitivity
-    float m_gamepadLookSensitivity = 1.0f; // GamepadLookSensitivity
-    bool m_invertLookY = false; // bInvertLookY
-    bool m_gamepadVibration = true; // bGamepadVibration
-    bool m_crashReportUpload = false; // bCrashReportUpload
-    std::string m_language = "auto"; // Language
-    float m_masterVolume = 1.0f; // MasterVolume
-    float m_busVolumes[static_cast<size_t>(AudioBus::Count)] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f }; // <Bus>Volume
-    bool m_headphoneSpatialization = true; // bHeadphoneSpatialization
-    bool m_audioReflections = true; // bAudioReflections
+    ShadowQuality m_shadowQuality = ShadowQuality::High;
+    int m_msaaSamples = 4;
+    PostAntiAliasing m_postAntiAliasing = PostAntiAliasing::Off;
+    int m_anisotropy = 8;
+    float m_shadowDistance = 60.0f;
+    bool m_bloom = true;
+    bool m_occlusionCulling = true;
+    bool m_ambientOcclusion = true;
+    bool m_contactShadows = true;
+    bool m_screenSpaceReflections = true;
+    bool m_depthOfField = true;
+    bool m_motionBlur = true;
+    float m_lodBias = 1.0f;
+    float m_mouseSensitivity = 1.0f;
+    float m_gamepadLookSensitivity = 1.0f;
+    bool m_invertLookY = false;
+    bool m_gamepadVibration = true;
+    bool m_crashReportUpload = false;
+    std::string m_language = "auto";
+    float m_masterVolume = 1.0f;
+    float m_busVolumes[static_cast<size_t>(AudioBus::Count)] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    bool m_headphoneSpatialization = true;
+    bool m_audioReflections = true;
 
     std::string m_appliedLanguage;
     bool m_languageApplied = false;
@@ -274,7 +221,6 @@ private:
     AudioSystem* m_audio = nullptr;
 };
 
-// Global accessor (Unreal: UGameUserSettings::GetGameUserSettings()).
 inline GameSettings* GetGameSettings()
 {
     return GameSettings::GetGameSettings();

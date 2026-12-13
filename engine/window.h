@@ -4,9 +4,6 @@
 #include <SDL3/SDL.h>
 #include "shared.h"
 
-// Application window: creation, window modes, display queries, focus /
-// minimize tracking and mouse cursor state.
-
 struct AppWindow
 {
     SDL_Window* handle = nullptr;
@@ -18,15 +15,14 @@ struct AppWindow
 
     WindowMode mode = WindowMode::Windowed;
     int displayIndex = 0;
-    IntPoint windowedSize = { 1280, 720 }; // restored when leaving fullscreen
+    IntPoint windowedSize = { 1280, 720 };
 
     bool shown = false;
     bool minimized = false;
     bool occluded = false;
     bool focused = true;
 
-    // Requested cursor state. Applied only while the window has focus; on
-    // focus loss the cursor is always released so alt-tab works.
+    // Applied only while focused; on focus loss the cursor is released so alt-tab works.
     bool cursorVisible = true;
     bool mouseLocked = false; // relative mode: hidden, confined, raw deltas
 };
@@ -38,7 +34,7 @@ struct WindowDesc
     int height = 720;
     WindowMode mode = WindowMode::Windowed;
     int displayIndex = 0;
-    SDL_WindowFlags extraFlags = 0; // backend flags, see GetRendererWindowFlags()
+    SDL_WindowFlags extraFlags = 0;
 };
 
 bool CreateAppWindow(AppWindow& outWindow, const WindowDesc& desc);
@@ -46,11 +42,9 @@ void DestroyAppWindow(AppWindow& window);
 void ShowAppWindow(AppWindow& window);
 void SetWindowTitle(AppWindow& window, const char* title);
 
-// Switches window mode / resolution. For Fullscreen the closest supported
-// display mode is used; for WindowedFullscreen the resolution is ignored.
+// WindowedFullscreen ignores the resolution.
 bool SetAppWindowMode(AppWindow& window, WindowMode mode, IntPoint resolution, int displayIndex);
 
-// True when there is something to render to (not minimized, non-zero size).
 bool IsAppWindowRenderable(const AppWindow& window);
 
 enum AppWindowEventFlags : uint32_t
@@ -63,14 +57,11 @@ enum AppWindowEventFlags : uint32_t
     AppWindowEvent_VisibilityChanged = 1u << 4,
 };
 
-// Updates window state from an SDL event; returns AppWindowEvent_* flags.
 uint32_t AppWindowHandleEvent(AppWindow& window, const SDL_Event& event);
 
-// Cursor
 void SetAppWindowCursor(AppWindow& window, bool visible, bool locked);
-void ApplyAppWindowCursor(AppWindow& window); // re-apply after focus changes
+void ApplyAppWindowCursor(AppWindow& window);
 
-// Displays (index 0 = primary)
 int GetDisplayCount();
 IntPoint GetDesktopResolution(int displayIndex);
 std::vector<IntPoint> GetSupportedFullscreenResolutions(int displayIndex);

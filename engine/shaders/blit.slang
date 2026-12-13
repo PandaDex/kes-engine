@@ -1,31 +1,27 @@
-// Tonemap: the HDR scene (resolved, linear) to the display. Sharpening (CAS),
-// bloom, exposure (manual times eye adaptation), vignette, colour grading, the
-// selected tonemap curve, lift/gamma/gain, sRGB encoding and a little dither
-// against banding. The backbuffer stays UNORM, so the UI keeps drawing in
-// display space.
+// Layout: render::TonemapCBData (engine/render_common.h).
 #include "fullscreen.slang"
 
 struct TonemapConstants
 {
-    float4 params;          // x = exposure, y = dither strength, z = 1 auto exposure, w = bloom intensity
-    float4 vignette;        // x = intensity, y = smoothness, z = aspect, w = 1 / bloom level count
-    float4 vignetteColor;   // rgb, w = tonemapper (Tonemapper in scene.h)
-    float4 whiteBalance;    // xyz = LMS scale, w = saturation
-    float4 colorFilter;     // rgb, w = contrast
-    float4 lift;            // rgb, w = sharpen strength
-    float4 gamma;           // rgb = 1 / gamma, w = 1 / scene width
-    float4 gain;            // rgb, w = 1 / scene height
+    float4 params;
+    float4 vignette;
+    float4 vignetteColor;
+    float4 whiteBalance;
+    float4 colorFilter;
+    float4 lift;
+    float4 gamma;
+    float4 gain;
 };
 
 [[vk::push_constant]]
-ConstantBuffer<TonemapConstants> uTonemap;   // b0 on D3D
+ConstantBuffer<TonemapConstants> uTonemap;
 
 [[vk::binding(0, 0)]]
 Sampler2D uSceneColor : register(t0);
 [[vk::binding(1, 0)]]
 Sampler2D uBloom : register(t1);
 [[vk::binding(2, 0)]]
-StructuredBuffer<float> uExposureState : register(t2);   // [0] = adapted exposure
+StructuredBuffer<float> uExposureState : register(t2);
 
 static const float3x3 kAcesInput = float3x3(
     0.59719, 0.35458, 0.04823,

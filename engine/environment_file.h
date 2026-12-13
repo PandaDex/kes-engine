@@ -5,13 +5,6 @@
 
 using EnvironmentHandle = uint32_t;
 
-// .env: an HDR sky baked at import time. Holds the sky as a cube for the
-// background, the GGX-prefiltered reflection cube and the SH9 irradiance used
-// for ambient light, so nothing is filtered at runtime.
-//
-// Cube faces are ordered +X -X +Y -Y +Z -Z, rows top to bottom, and stored
-// face by face, each face with its mips largest first.
-
 enum class EnvironmentSkyFormat : uint32_t
 {
     RGBA16F = 1,
@@ -30,7 +23,7 @@ struct EnvironmentFileData
 
     uint32_t specularFaceSize = 0;
     uint32_t specularMipCount = 0;
-    std::vector<uint16_t> specular; // RGBA16F
+    std::vector<uint16_t> specular;
 
     float sh[9][3] = {}; // irradiance / pi, cosine-convolved
 
@@ -42,7 +35,6 @@ uint64_t EnvironmentSkyOffset(const EnvironmentFileData& env, uint32_t face, uin
 uint64_t EnvironmentSpecularOffset(const EnvironmentFileData& env, uint32_t face, uint32_t mip); // in uint16_t
 bool ValidateEnvironmentData(const EnvironmentFileData& env, std::string* outError);
 
-// One sky mip as RGBA16F (BC6H decoded on the CPU, for GPUs without BC).
 void DecodeEnvironmentSkyMip(const EnvironmentFileData& env, uint32_t face, uint32_t mip, std::vector<uint16_t>& outTexels);
 
 bool ReadKEnv(const uint8_t* data, size_t size, EnvironmentFileData& outEnv, std::string* outError, bool keepSource = true);

@@ -1,9 +1,4 @@
-// Temporal anti-aliasing on the HDR scene. The projection is jittered every
-// frame (render_common ApplyTemporalJitter); this pass blends the frame into
-// the reprojected history, clipped to the current 3x3 neighbourhood
-// (variance clipping in YCoCg, in a reversible tonemapped space against
-// fireflies). Camera motion only: the history is reprojected through the
-// prepass depth with last frame's matrix, moving objects rely on the clip.
+// History is reprojected and clipped to the neighbourhood; jitter comes from render_common ApplyTemporalJitter.
 #include "fullscreen.slang"
 #include "kes_scene.slang"
 
@@ -83,8 +78,7 @@ float4 psMain(FullscreenVSOut input) : SV_Target
     if (uTaaParams.w < 0.5)
         return float4(current, 1.0);
 
-    // Neighbourhood statistics, and the nearest depth for the reprojection
-    // (keeps foreground edges from picking up the background's motion).
+    // Nearest depth for the reprojection keeps foreground edges from picking up the background's motion.
     float3 m1 = float3(0.0, 0.0, 0.0);
     float3 m2 = float3(0.0, 0.0, 0.0);
     float closestDepth = 1.0;

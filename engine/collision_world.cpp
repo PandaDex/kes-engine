@@ -11,9 +11,8 @@
 
 namespace
 {
-    // A shape only matches a query when its mask has the query's category too,
-    // so triggers accept kCategoryQuery and nothing that collides.
-    constexpr uint64_t kCategorySolid = 1u << 0; // static and kinematic
+    // A shape only matches a query when its mask has the query's category, so triggers accept kCategoryQuery only.
+    constexpr uint64_t kCategorySolid = 1u << 0;
     constexpr uint64_t kCategoryDynamic = 1u << 1;
     constexpr uint64_t kCategoryTrigger = 1u << 2;
     constexpr uint64_t kCategoryQuery = 1u << 3;
@@ -193,7 +192,6 @@ namespace
         return filter;
     }
 
-    // Corners of the hull: every point where three planes meet that no plane cuts away.
     std::vector<b3Vec3> HullPointsFromPlanes(const std::vector<CollisionPlane>& planes)
     {
         struct Plane
@@ -323,7 +321,7 @@ struct CollisionWorld::Impl
         ColliderType type = ColliderType::Box;
         ColliderMotion motion = ColliderMotion::Static;
         Vector3 offset = {};
-        Pose previous; // dynamic bodies: the last two steps, for interpolation
+        Pose previous;
         Pose current;
         b3JointId lock = b3_nullJointId;
         bool lockAxes[3] = {};
@@ -350,6 +348,9 @@ struct CollisionWorld::Impl
     std::unordered_map<WaterHandle, Water> waters;
     WaterHandle nextWater = 1;
     b3BodyId lockGround = b3_nullBodyId;
+    std::unordered_map<JointHandle, b3JointId> joints;
+    JointHandle nextJoint = 1;
+    int nextGroup = 1;
     double time = 0.0;
     int workerCount = 1;
 
@@ -960,6 +961,126 @@ bool CollisionWorld::GetMotion(ColliderHandle handle, ColliderMotion& outMotion)
     return true;
 }
 
+void CollisionWorld::SetMotion(ColliderHandle handle, ColliderMotion motion)
+{
+    Impl::Entry* entry = impl->Find(handle);
+    if (!entry || entry->motion == motion)
+        return;
+
+    const b3Vec3 linear = b3Body_GetLinearVelocity(entry->body);
+    const b3Vec3 angular = b3Body_GetAngularVelocity(entry->body);
+    b3Body_SetType(entry->body, motion == ColliderMotion::Dynamic ? b3_dynamicBody
+            : motion == ColliderMotion::Kinematic                 ? b3_kinematicBody
+                                                                  : b3_staticBody);
+    const bool dynamic = motion == ColliderMotion::Dynamic;
+    b3Body_SetLinearVelocity(entry->body, dynamic ? linear : b3Vec3{ 0.0f, 0.0f, 0.0f });
+    b3Body_SetAngularVelocity(entry->body, dynamic ? angular : b3Vec3{ 0.0f, 0.0f, 0.0f });
+
+    b3ShapeId shapes[16];
+    const int count = b3Body_GetShapes(entry->body, shapes, 16);
+    for (int i = 0; i < count; ++i)
+    {
+        b3Filter filter = b3Shape_GetFilter(shapes[i]);
+        if (filter.categoryBits == kCategoryTrigger)
+            continue;
+        filter.categoryBits = dynamic ? kCategoryDynamic : kCategorySolid;
+        b3Shape_SetFilter(shapes[i], filter, true);
+    }
+
+    std::vector<ColliderHandle>& bodies = impl->dynamicBodies;
+    if (dynamic)
+        bodies.push_back(handle);
+    else if (entry->motion == ColliderMotion::Dynamic)
+        bodies.erase(std::remove(bodies.begin(), bodies.end(), handle), bodies.end());
+    entry->motion = motion;
+    const b3WorldTransform transform = b3Body_GetTransform(entry->body);
+    entry->current = { transform.p, transform.q };
+    entry->previous = entry->current;
+}
+
+void CollisionWorld::SetDamping(ColliderHandle handle, float linear, float angular)
+{
+    if (Impl::Entry* entry = impl->Find(handle))
+    {
+        b3Body_SetLinearDamping(entry->body, std::max(linear, 0.0f));
+        b3Body_SetAngularDamping(entry->body, std::max(angular, 0.0f));
+    }
+}
+
+int CollisionWorld::AllocateCollisionGroup()
+{
+    return impl->nextGroup++;
+}
+
+void CollisionWorld::SetCollisionGroup(ColliderHandle handle, int group)
+{
+    Impl::Entry* entry = impl->Find(handle);
+    if (!entry)
+        return;
+    b3ShapeId shapes[16];
+    const int count = b3Body_GetShapes(entry->body, shapes, 16);
+    for (int i = 0; i < count; ++i)
+    {
+        b3Filter filter = b3Shape_GetFilter(shapes[i]);
+        filter.groupIndex = -group;
+        b3Shape_SetFilter(shapes[i], filter, true);
+    }
+}
+
+JointHandle CollisionWorld::AddBallJoint(ColliderHandle a, ColliderHandle b, const BallJointDesc& desc)
+{
+    const Impl::Entry* first = impl->Find(a);
+    const Impl::Entry* second = impl->Find(b);
+    if (!first || !second)
+        return 0;
+
+    b3SphericalJointDef def = b3DefaultSphericalJointDef();
+    def.base.bodyIdA = first->body;
+    def.base.bodyIdB = second->body;
+    def.base.localFrameA.p = b3Body_GetLocalPoint(first->body, b3ToPos(ToB3(desc.pivot)));
+    def.base.localFrameB.p = b3Body_GetLocalPoint(second->body, b3ToPos(ToB3(desc.pivot)));
+    def.base.localFrameA.q = b3NormalizeQuat({ { desc.frameA[0], desc.frameA[1], desc.frameA[2] }, desc.frameA[3] });
+    def.base.localFrameB.q = b3NormalizeQuat({ { desc.frameB[0], desc.frameB[1], desc.frameB[2] }, desc.frameB[3] });
+    def.enableConeLimit = true;
+    def.coneAngle = std::clamp(desc.coneAngle, 0.0f, kPi);
+    def.enableTwistLimit = true;
+    def.lowerTwistAngle = std::clamp(desc.twistLower, -0.99f * kPi, 0.0f);
+    def.upperTwistAngle = std::clamp(desc.twistUpper, 0.0f, 0.99f * kPi);
+    const JointHandle handle = impl->nextJoint++;
+    impl->joints[handle] = b3CreateSphericalJoint(impl->world, &def);
+    return handle;
+}
+
+JointHandle CollisionWorld::AddWeldJoint(ColliderHandle a, ColliderHandle b)
+{
+    const Impl::Entry* first = impl->Find(a);
+    const Impl::Entry* second = impl->Find(b);
+    if (!first || !second)
+        return 0;
+
+    const b3WorldTransform target = b3Body_GetTransform(second->body);
+    b3WeldJointDef def = b3DefaultWeldJointDef();
+    def.base.bodyIdA = first->body;
+    def.base.bodyIdB = second->body;
+    def.base.localFrameA.p = b3Body_GetLocalPoint(first->body, target.p);
+    def.base.localFrameA.q = b3InvMulQuat(b3Body_GetRotation(first->body), target.q);
+    def.base.localFrameB = b3Transform_identity;
+    const JointHandle handle = impl->nextJoint++;
+    impl->joints[handle] = b3CreateWeldJoint(impl->world, &def);
+    return handle;
+}
+
+void CollisionWorld::RemoveJoint(JointHandle handle)
+{
+    const auto found = impl->joints.find(handle);
+    if (found == impl->joints.end())
+        return;
+    // Destroying a body already took its joints with it.
+    if (b3Joint_IsValid(found->second))
+        b3DestroyJoint(found->second, true);
+    impl->joints.erase(found);
+}
+
 void CollisionWorld::SetActive(ColliderHandle handle, bool active)
 {
     if (Impl::Entry* entry = impl->Find(handle))
@@ -1061,6 +1182,31 @@ bool CollisionWorld::GetBodyPose(ColliderHandle handle, float alpha, Vector3& ou
     const Vector3 to = FromB3(b3ToVec3(entry->current.position));
     outPosition = from + (to - from) * t;
     outRotation = EulerFromQuat(BlendQuat(entry->previous.rotation, entry->current.rotation, t));
+    return true;
+}
+
+bool CollisionWorld::GetBodyTransform(ColliderHandle handle, float alpha, Vector3& outPosition, float outRotation[4]) const
+{
+    const Impl::Entry* entry = impl->Find(handle);
+    if (!entry)
+        return false;
+
+    Pose from = entry->previous;
+    Pose to = entry->current;
+    if (entry->motion != ColliderMotion::Dynamic)
+    {
+        const b3WorldTransform transform = b3Body_GetTransform(entry->body);
+        from = to = { transform.p, transform.q };
+    }
+    const float t = ClampFloat(alpha, 0.0f, 1.0f);
+    const Vector3 a = FromB3(b3ToVec3(from.position));
+    const Vector3 b = FromB3(b3ToVec3(to.position));
+    outPosition = a + (b - a) * t;
+    const b3Quat q = BlendQuat(from.rotation, to.rotation, t);
+    outRotation[0] = q.v.x;
+    outRotation[1] = q.v.y;
+    outRotation[2] = q.v.z;
+    outRotation[3] = q.s;
     return true;
 }
 
@@ -1221,7 +1367,6 @@ std::size_t CollisionWorld::RaycastAll(const Ray& ray, std::vector<RaycastHit>& 
     };
     b3World_CastRay(impl->world, origin, ToB3(direction * query.maxDistance), filter, castCallback, &context);
 
-    // Shapes the ray starts inside, which the cast skips.
     const auto overlapCallback = [](b3ShapeId shape, void* userContext) -> bool
     {
         auto* cast = static_cast<Context*>(userContext);
@@ -1244,7 +1389,6 @@ std::size_t CollisionWorld::RaycastAll(const Ray& ray, std::vector<RaycastHit>& 
     std::stable_sort(outHits.begin(), outHits.end(), [](const RaycastHit& a, const RaycastHit& b)
         { return a.distance < b.distance; });
 
-    // One hit per collider: bodies can have several shapes.
     std::vector<RaycastHit> unique;
     unique.reserve(outHits.size());
     for (const RaycastHit& hit : outHits)
@@ -1428,7 +1572,10 @@ void CollisionWorld::Clear()
     impl->waters.clear();
     impl->waterEvents.clear();
     impl->wetLastStep.clear();
+    impl->joints.clear();
     impl->nextHandle = 1;
     impl->nextWater = 1;
+    impl->nextJoint = 1;
+    impl->nextGroup = 1;
     impl->CreateWorld();
 }

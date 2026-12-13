@@ -79,7 +79,6 @@ namespace
         return fallback;
     }
 
-    // Values that are actually applied: saved settings plus command line overrides.
     struct EffectiveVideoMode
     {
         IntPoint resolution;
@@ -170,8 +169,6 @@ const AppConfig& GameSettings::Defaults() const
     return m_defaults ? *m_defaults : fallback;
 }
 
-// Screen
-
 void GameSettings::SetScreenResolution(IntPoint resolution)
 {
     m_resolution = resolution;
@@ -255,8 +252,6 @@ GraphicsOptions GameSettings::GetGraphicsOptions() const
     return options;
 }
 
-// Dirty state
-
 bool GameSettings::IsScreenResolutionDirty() const
 {
     return !m_applied.valid || m_applied.resolution != m_resolution || m_applied.displayIndex != m_displayIndex;
@@ -276,8 +271,6 @@ bool GameSettings::IsDirty() const
 {
     return IsScreenResolutionDirty() || IsFullscreenModeDirty() || IsVSyncDirty();
 }
-
-// Apply
 
 void GameSettings::ApplySettings(bool checkForCommandLineOverrides)
 {
@@ -388,8 +381,6 @@ void GameSettings::ResetToCurrentSettings()
     m_vsync = m_applied.vsync;
 }
 
-// Defaults / validation
-
 void GameSettings::SetToDefaults()
 {
     const AppConfig& defaults = Defaults();
@@ -484,8 +475,6 @@ void GameSettings::ValidateSettings()
     fixSensitivity(m_gamepadLookSensitivity);
 }
 
-// Persistence
-
 void GameSettings::SetCrashReportUploadEnabled(bool enabled)
 {
     m_crashReportUpload = enabled;
@@ -494,8 +483,6 @@ void GameSettings::SetCrashReportUploadEnabled(bool enabled)
 
 std::string GameSettings::GetSettingsFilePath() const
 {
-    // Per-user, writable location (e.g. %APPDATA%/<company>/<project>/ on Windows,
-    // ~/.local/share/<company>/<project>/ on Linux).
     return (GetUserDataDirectory() / "Config" / "GameSettings.ini").string();
 }
 
@@ -640,8 +627,6 @@ void GameSettings::SaveSettings()
     if (!m_ini.SaveToFile(path))
         EngineLogf("Failed to save game settings to %s.", path.c_str());
 }
-
-// Custom values
 
 void GameSettings::SetCustomString(std::string_view key, std::string_view value)
 {

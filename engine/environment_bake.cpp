@@ -124,7 +124,6 @@ namespace
         return top * (1.0f - ty) + bottom * ty;
     }
 
-    // Float RGB cube with a full mip chain, faces[face][mip].
     struct Cube
     {
         uint32_t size = 0;
@@ -165,7 +164,6 @@ namespace
         }
     };
 
-    // Mip 0 from the equirect; cube.faces[*][0] must already be sized.
     void BuildSourceCube(const HdrImage& image, Cube& cube)
     {
         const uint32_t size = cube.size;
@@ -306,9 +304,7 @@ namespace
         return static_cast<float>(bits) * 2.3283064365386963e-10f;
     }
 
-    // GGX prefilter with filtered importance sampling: each sample reads the
-    // source mip whose texel matches the sample's solid angle, which keeps a
-    // bright sun from turning into fireflies at low sample counts.
+    // Filtered importance sampling: each sample reads the mip matching its solid angle, so a bright sun doesn't turn into fireflies.
     void BuildSpecular(const Cube& source, EnvironmentFileData& env)
     {
         env.specularFaceSize = kSpecularFaceSize;
@@ -423,8 +419,6 @@ namespace
             for (int c = 0; c < 3; ++c)
                 env.sh[i][c] = static_cast<float>(coefficients[i][c] * normalize * band[i]);
     }
-
-    // RGBE
 
     float RgbeComponent(uint8_t mantissa, uint8_t exponent)
     {

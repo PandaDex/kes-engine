@@ -11,8 +11,7 @@ EntityManager::~EntityManager()
 void EntityManager::StartPending()
 {
     KES_ZONE_FN(WORLD);
-    // Start() may create entities (spawners); those start in the same call.
-    // The list is swapped out first because CreateEntity appends to it.
+    // Start() may create entities; the list is swapped out first because CreateEntity appends to it.
     for (int guard = 0; !pendingStart.empty() && guard < 64; ++guard)
     {
         std::vector<Entity*> starting;
@@ -29,9 +28,7 @@ void EntityManager::StartPending()
     }
 }
 
-// Indexed loops with the count taken up front: Update may create entities,
-// which appends to `entities` (and may reallocate it). New entities run from
-// the next frame, after their Start().
+// Indexed with the count taken up front: Update may append to (and reallocate) `entities`.
 void EntityManager::Update(float dt)
 {
     KES_ZONE_FN(WORLD);
@@ -44,7 +41,6 @@ void EntityManager::Update(float dt)
         Entity* entity = entities[i].get();
         if (!entity->IsPendingDestroy())
         {
-            // Per-entity zone tagged with the C++ class name (KES_PROFILE_ENTITIES).
             KES_ZONE(ENTITIES, "Entity::Update");
             KES_ZONE_TEXTF(ENTITIES, "%s", typeid(*entity).name());
             entity->Update(dt);
@@ -78,8 +74,7 @@ void EntityManager::DestroyPending()
 {
     KES_ZONE_FN(WORLD);
     updating = true;
-    // OnDestroy may destroy or create other entities: indexed, and repeated
-    // until a pass finds nothing new to destroy.
+    // OnDestroy may destroy or create others: indexed, repeated until a pass finds nothing new.
     for (bool ran = true; ran;)
     {
         ran = false;
@@ -154,6 +149,5 @@ void EntityManager::DestroyAll()
     entities.clear();
     byGuid.clear();
     pendingStart.clear(); // entities created by OnDestroy are dropped too
-    // Ids are not reset: they stay unique for the whole session, so an id kept
-    // across a map change can never name a different entity.
+    // Ids are never reset, so an id kept across a map change can't name a different entity.
 }

@@ -1,21 +1,18 @@
-// World-space debug / editor geometry (IRenderer::RenderDebug), drawn on the
-// backbuffer after the tonemap so colors are exact. Occlusion is tested in the
-// shader against the depth prepass; hidden parts are faded by occludedAlpha.
+// Drawn on the backbuffer after the tonemap; occlusion is tested in the shader against the depth prepass.
 
 struct DebugConstants
 {
     row_major float4x4 viewProj; // the scene camera's, without TAA jitter
-    float4 viewport; // backbuffer pixels: xy = scene image origin, zw = its size
+    float4 viewport;
     // x, y: ndc z = x + y / viewZ. z: 1 when the depth texture holds the scene.
     // w: alpha multiplier for occluded fragments.
     float4 depthParams;
-    float4 depthSize; // xy = depth texture size in texels
+    float4 depthSize;
 };
 
 [[vk::push_constant]]
-ConstantBuffer<DebugConstants> uDebug; // b0 on D3D
+ConstantBuffer<DebugConstants> uDebug;
 
-// Set 0 binding 0 on Vulkan, t0 on D3D: the depth prepass (or white when there is none). Read with Load only.
 [[vk::binding(0, 0)]]
 Texture2D<float> uSceneDepth : register(t0);
 

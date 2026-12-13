@@ -63,8 +63,7 @@ namespace
         return buffer;
     }
 
-    // Editor geometry -> engine mesh. The axis swap mirrors the geometry, which
-    // also flips triangle winding, so every triangle is re-wound here.
+    // The axis swap mirrors the geometry, which flips winding, so every triangle is re-wound.
     MeshData ConvertMesh(const MapMesh& source)
     {
         MeshData mesh;
@@ -152,8 +151,7 @@ void World::Shutdown()
 void World::Update(float dt)
 {
     KES_ZONE_FN(WORLD);
-    // While paused, per-frame scene state that entities set (fog, post-process
-    // volumes) is kept as it was, so the paused frame looks the same.
+    // While paused, entity-set scene state (fog, post-process volumes) is kept so the paused frame looks the same.
     if (!paused)
     {
         scene.GetFog() = {};
@@ -190,6 +188,7 @@ void World::FixedUpdate(float fixedDt)
     KES_ZONE_FN(WORLD);
     if (paused)
         return;
+    gameContext.fixedDt = fixedDt;
     entities.FixedUpdate(fixedDt);
     collision.Step(fixedDt);
 }
@@ -233,8 +232,7 @@ bool World::LoadMap(const char* mapName)
     if (!loaded)
     {
         lastMapLoadError = (mapName && mapName[0]) ? error : "No map name given.";
-        // The file is read before anything is torn down, so a bad map name
-        // (typo in a trigger, missing pak) leaves the current level playable.
+        // Read before anything is torn down, so a bad map name leaves the current level playable.
         EngineLogf("LoadMap failed for %s: %s%s", mapName ? mapName : "<null>", error.c_str(),
             currentMapName.empty() ? "" : " Keeping the current level.");
         return false;
@@ -357,14 +355,13 @@ void World::ClearLevelState()
     collision.Clear();
     audio.ClearAcousticGeometry();
     scene.Clear();
-    gameContext.activeCameraEntityId = 0; // the camera entity is gone
+    gameContext.activeCameraEntityId = 0;
     SyncContext();
 }
 
 void World::InstantiateMap(const CompiledMap& map)
 {
     KES_ZONE_FN(WORLD);
-    // Materials. "" (faces without a material) and missing files use the default material.
     MaterialHandle defaultMaterial = 0;
     auto getDefaultMaterial = [&]()
     {
@@ -389,7 +386,6 @@ void World::InstantiateMap(const CompiledMap& map)
         return index < materials.size() ? materials[index] : getDefaultMaterial();
     };
 
-    // World geometry, collision and the acoustic scene (physics materials of the faces).
     const bool acoustics = audio.IsSpatialAudioActive();
     std::vector<AcousticMesh> acousticMeshes;
     for (const MapMesh& mesh : map.meshes)
@@ -415,7 +411,6 @@ void World::InstantiateMap(const CompiledMap& map)
         collision.AddConvex({}, hull.planes, hull.boundsMin, hull.boundsMax);
     }
 
-    // Entities, created by class name. Keyvalues go through Entity::ApplyProperty.
     std::vector<Entity*> spawned(map.entities.size(), nullptr);
     for (size_t index = 0; index < map.entities.size(); ++index)
     {
@@ -474,8 +469,7 @@ void World::InstantiateMap(const CompiledMap& map)
     LinkMapScript(map, spawned);
 }
 
-// Links are registered after every entity exists, so each can be checked against the ports
-// of both ends. Mismatches are logged but kept: ports are only a declaration.
+// Mismatched ports are logged but kept: ports are only a declaration.
 void World::LinkMapScript(const CompiledMap& map, const std::vector<Entity*>& spawned)
 {
     for (size_t index = 0; index < map.entities.size(); ++index)
@@ -539,7 +533,6 @@ void World::RegisterBuiltInEntityClasses()
     RegisterBuiltInEntityClass<PostProcessVolumeEntity>(entityFactories, "PostProcessVolumeEntity");
     RegisterBuiltInEntityClass<AudioSourceEntity>(entityFactories, "AudioSourceEntity");
     RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "SkinnedModelEntity");
-    // A static mesh is a model without animation; same entity, clearer name in the editor.
     RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "StaticMeshEntity");
     RegisterBuiltInEntityClass<BrushEntity>(entityFactories, "BrushEntity");
     RegisterBuiltInEntityClass<LogicRelayEntity>(entityFactories, "LogicRelayEntity");
