@@ -267,6 +267,33 @@ TEST_CASE("world: colliders on bones follow the animation")
     CHECK(hitAt(0.0f, 2.0f) < -1e8f);
 }
 
+TEST_CASE("world: bone colliders settle on the pose when frames run several physics steps")
+{
+    LoadedWorld loaded;
+    kestest::TempDir dir;
+    const std::string modelPath = dir.File("bender.mdl");
+    REQUIRE(SaveKModelFile(modelPath.c_str(), MakeBenderModel()));
+    const std::string clipPath = dir.File("bend.anim");
+    REQUIRE(SaveAnimationClipFile(clipPath.c_str(), MakeBendClip()));
+
+    const Vector3 origin = { 500.0f, 500.0f, 500.0f };
+    auto* bender = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
+    bender->ApplyProperty("Model", modelPath);
+    bender->ApplyProperty("AnimClip", clipPath);
+    bender->Teleport(origin);
+
+    const auto tipHeight = [&]
+    {
+        RaycastHit hit;
+        const bool found = loaded.Collision().Raycast({ { origin.x - 1.0f, origin.y + 4.0f, origin.z }, { 0.0f, -1.0f, 0.0f } }, hit);
+        return found && bender->OwnsCollider(hit.other) ? origin.y + 4.0f - hit.distance : -1e9f;
+    };
+    loaded.RunFrames(40, 0.05f);
+    CHECK_NEAR(tipHeight(), origin.y + 1.2f, 0.05);
+    loaded.RunFrames(7, 0.05f);
+    CHECK_NEAR(tipHeight(), origin.y + 1.2f, 0.05);
+}
+
 TEST_CASE("world: child models follow their bone and keep their own material")
 {
     LoadedWorld loaded;
@@ -869,5 +896,30 @@ TEST_CASE("world: a ragdoll node simulates the bone colliders and lets go when u
     RaycastHit hit;
     REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
     CHECK(doll->OwnsCollider(hit.other));
+
+    doll->SetAnimBool("Dead", true);
+    loaded.Run(60);
+    REQUIRE(doll->IsRagdollActive());
+    doll->SetAnimationGraphPath("");
+    loaded.Run(2);
+    CHECK(!doll->IsRagdollActive());
+    CHECK_NEAR(upperHeight(), 1.0, 1e-3);
+    REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
+    CHECK(doll->OwnsCollider(hit.other));
+
+    doll->SetAnimationGraphPath(graphPath);
+    loaded.Run(1);
+    doll->SetAnimBool("Dead", true);
+    loaded.Run(60);
+    REQUIRE(doll->IsRagdollActive());
+    model.colliders.clear();
+    const std::string bareModelPath = dir.File("ragdoll_bare.mdl");
+    REQUIRE(SaveKModelFile(bareModelPath.c_str(), model));
+    doll->SetModelPath(bareModelPath);
+    loaded.Run(10);
+    CHECK(!doll->IsRagdollActive());
+    const bool hitOld = loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit) &&
+        doll->OwnsCollider(hit.other);
+    CHECK(!hitOld);
 }
 

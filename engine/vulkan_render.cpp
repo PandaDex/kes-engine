@@ -2175,7 +2175,7 @@ namespace kes::vk
         }
     }
 
-    static bool CreateSceneTargets(Renderer& r)
+    static bool CreateSceneTargetsOrFail(Renderer& r)
     {
         const bool msaa = r.msaaSamples != VK_SAMPLE_COUNT_1_BIT;
         ImageDesc color;
@@ -2228,13 +2228,25 @@ namespace kes::vk
             return false;
         if (!CreateColorImage(r, color.width, color.height, kSceneColorFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                 r.refractionColor))
-            return false;
+        {
+            DestroyGPUTexture(r, r.refractionColor);
+            EngineLog("Create refraction copy target failed; refractive materials draw without it.");
+        }
         r.refractionInitialized = false;
         r.globalSetDirty = true;
         CreatePostAATargets(r);
         CreateBloomTargets(r);
         CreateScreenSpaceTargets(r);
         return true;
+    }
+
+    // All or nothing: an existing scene framebuffer is taken to mean the whole set is ready.
+    static bool CreateSceneTargets(Renderer& r)
+    {
+        if (CreateSceneTargetsOrFail(r))
+            return true;
+        DestroySceneTargets(r);
+        return false;
     }
 
     static void DestroyRenderTargets(Renderer& r)
@@ -4376,7 +4388,7 @@ namespace kes::vk
         KES_ZONE_FN(RENDER);
         if (!r.device || width <= 0 || height <= 0)
             return false;
-        if (width == r.renderWidth && height == r.renderHeight)
+        if (width == r.renderWidth && height == r.renderHeight && r.sceneFramebuffer)
             return true;
 
         r.renderWidth = width;

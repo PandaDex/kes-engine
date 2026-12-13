@@ -911,9 +911,10 @@ bool AnimBlendTreeInstance::Evaluate(const KModelData& evalModel, float dt, cons
     if (++frame == 0)
         frame = 1;
 
-    outPose = InputPose(nodes[(size_t)outputNode], 0, 1.0f);
+    links.clear();
     nodes[(size_t)outputNode].stamp = frame;
     nodes[(size_t)outputNode].weight = 1.0f;
+    outPose = InputPose(nodes[(size_t)outputNode], 0, 1.0f);
 
     activeRagdoll = -1;
     for (size_t i = 0; i < nodes.size(); ++i)
@@ -933,10 +934,26 @@ float AnimBlendTreeInstance::InputScalar(const Node& node, size_t input)
     return in.node >= 0 ? EvalScalar(in.node, in.port) : in.value;
 }
 
-const std::vector<AnimationTransform>& AnimBlendTreeInstance::InputPose(const Node& node, size_t input, float weight)
+const std::vector<AnimationTransform>& AnimBlendTreeInstance::InputPose(const Node& node, size_t input, float share)
 {
     const Input& in = node.inputs[input];
-    return in.node >= 0 ? EvalPose(in.node, weight) : bindPose;
+    if (in.node < 0)
+        return bindPose;
+    links.push_back({ (int32_t)(&node - nodes.data()), in.node, share });
+    return EvalPose(in.node, node.weight * share);
+}
+
+// A node reached again after its inputs ran passes the extra weight on along the shares it used.
+void AnimBlendTreeInstance::AddWeight(int32_t nodeIndex, float weight)
+{
+    nodes[(size_t)nodeIndex].weight += weight;
+    if (weight <= 0.0f)
+        return;
+    for (size_t i = 0; i < links.size(); ++i)
+    {
+        if (links[i].from == nodeIndex)
+            AddWeight(links[i].to, weight * links[i].share);
+    }
 }
 
 float AnimBlendTreeInstance::EvalScalar(int32_t nodeIndex, int32_t port)
@@ -1032,7 +1049,7 @@ float AnimBlendTreeInstance::EvalScalar(int32_t nodeIndex, int32_t port)
     return result;
 }
 
-void AnimBlendTreeInstance::EvalSelect(Node& node, int32_t target, size_t firstPose, size_t poseCount, float weight)
+void AnimBlendTreeInstance::EvalSelect(Node& node, int32_t target, size_t firstPose, size_t poseCount)
 {
     target = std::clamp(target, 0, (int32_t)poseCount - 1);
     const float blendTime = std::max(node.params[0], 0.0f);
@@ -1056,11 +1073,11 @@ void AnimBlendTreeInstance::EvalSelect(Node& node, int32_t target, size_t firstP
 
     if (node.fade >= 1.0f || node.previous < 0)
     {
-        node.pose = InputPose(node, firstPose + (size_t)node.active, weight);
+        node.pose = InputPose(node, firstPose + (size_t)node.active, 1.0f);
         return;
     }
-    const Pose& from = InputPose(node, firstPose + (size_t)node.previous, weight * (1.0f - node.fade));
-    const Pose& to = InputPose(node, firstPose + (size_t)node.active, weight * node.fade);
+    const Pose& from = InputPose(node, firstPose + (size_t)node.previous, 1.0f - node.fade);
+    const Pose& to = InputPose(node, firstPose + (size_t)node.active, node.fade);
     BlendPoses(from, to, node.fade, node.pose);
 }
 
@@ -1135,7 +1152,7 @@ void AnimBlendTreeInstance::EnterState(Machine& machine, const Node& node, int32
     }
 }
 
-const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalState(Machine& machine, int32_t stateIndex, float weight)
+const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalState(Machine& machine, int32_t stateIndex, float share)
 {
     State& state = machine.states[(size_t)stateIndex];
     if (state.output < 0)
@@ -1143,14 +1160,21 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalState(Machine&
         state.progress = 1.0f;
         return bindPose;
     }
-    const Pose& pose = InputPose(nodes[(size_t)state.output], 0, weight);
     Node& output = nodes[(size_t)state.output];
+    const float weight = nodes[(size_t)machine.node].weight * share;
+    links.push_back({ machine.node, state.output, share });
+    const Pose* pose = &bindPose;
     if (output.stamp == frame)
-        output.weight += weight;
+    {
+        AddWeight(state.output, weight);
+        if (output.inputs[0].node >= 0)
+            pose = &nodes[(size_t)output.inputs[0].node].pose;
+    }
     else
     {
         output.stamp = frame;
         output.weight = weight;
+        pose = &InputPose(output, 0, 1.0f);
     }
 
     // Exit times follow the clip with the most weight in the state.
@@ -1166,10 +1190,10 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalState(Machine&
     }
     if (best < 0.0f)
         state.progress = 1.0f;
-    return pose;
+    return *pose;
 }
 
-void AnimBlendTreeInstance::EvalMachine(Node& node, float weight)
+void AnimBlendTreeInstance::EvalMachine(Node& node)
 {
     Machine& machine = machines[(size_t)node.machine];
     if (machine.states.empty())
@@ -1210,14 +1234,14 @@ void AnimBlendTreeInstance::EvalMachine(Node& node, float weight)
         machine.previous = -1;
         machine.frozen = false;
         machine.states[(size_t)machine.current].weight = 1.0f;
-        node.pose = EvalState(machine, machine.current, weight);
+        node.pose = EvalState(machine, machine.current, 1.0f);
         return;
     }
 
     machine.states[(size_t)machine.current].weight = fade;
     if (machine.frozen)
     {
-        const Pose& to = EvalState(machine, machine.current, weight * fade);
+        const Pose& to = EvalState(machine, machine.current, fade);
         if (machine.frozenPose.size() == to.size())
             BlendPoses(machine.frozenPose, to, fade, node.pose);
         else
@@ -1225,8 +1249,8 @@ void AnimBlendTreeInstance::EvalMachine(Node& node, float weight)
         return;
     }
     machine.states[(size_t)machine.previous].weight = 1.0f - fade;
-    const Pose& from = EvalState(machine, machine.previous, weight * (1.0f - fade));
-    const Pose& to = EvalState(machine, machine.current, weight * fade);
+    const Pose& from = EvalState(machine, machine.previous, 1.0f - fade);
+    const Pose& to = EvalState(machine, machine.current, fade);
     BlendPoses(from, to, fade, node.pose);
 }
 
@@ -1235,7 +1259,7 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
     Node& node = nodes[(size_t)nodeIndex];
     if (node.stamp == frame)
     {
-        node.weight += weight;
+        AddWeight(nodeIndex, weight);
         return node.pose;
     }
     node.stamp = frame;
@@ -1276,8 +1300,8 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
     case Kind::Blend:
     {
         const float alpha = Clamp01(InputScalar(node, 2));
-        const Pose& a = InputPose(node, 0, weight * (1.0f - alpha));
-        const Pose& b = InputPose(node, 1, weight * alpha);
+        const Pose& a = InputPose(node, 0, 1.0f - alpha);
+        const Pose& b = InputPose(node, 1, alpha);
         BlendPoses(a, b, alpha, node.pose);
         break;
     }
@@ -1304,12 +1328,12 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
             { return a.threshold < b.threshold; });
         if (value <= points.front().threshold || points.size() == 1)
         {
-            node.pose = InputPose(node, points.front().input, weight);
+            node.pose = InputPose(node, points.front().input, 1.0f);
             break;
         }
         if (value >= points.back().threshold)
         {
-            node.pose = InputPose(node, points.back().input, weight);
+            node.pose = InputPose(node, points.back().input, 1.0f);
             break;
         }
         size_t upper = 1;
@@ -1319,16 +1343,16 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
         const Point& hi = points[upper];
         const float span = hi.threshold - lo.threshold;
         const float t = span > 1e-8f ? (value - lo.threshold) / span : 0.0f;
-        const Pose& a = InputPose(node, lo.input, weight * (1.0f - t));
-        const Pose& b = InputPose(node, hi.input, weight * t);
+        const Pose& a = InputPose(node, lo.input, 1.0f - t);
+        const Pose& b = InputPose(node, hi.input, t);
         BlendPoses(a, b, t, node.pose);
         break;
     }
     case Kind::Additive:
     {
         const float alpha = InputScalar(node, 2);
-        const Pose& base = InputPose(node, 0, weight);
-        const Pose& additive = InputPose(node, 1, weight * Clamp01(alpha));
+        const Pose& base = InputPose(node, 0, 1.0f);
+        const Pose& additive = InputPose(node, 1, Clamp01(alpha));
         node.pose = base;
         const size_t count = std::min({ base.size(), additive.size(), bindPose.size() });
         for (size_t i = 0; i < count; ++i)
@@ -1356,8 +1380,8 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
     case Kind::LayerBlend:
     {
         const float alpha = Clamp01(InputScalar(node, 2));
-        const Pose& base = InputPose(node, 0, weight);
-        const Pose& layer = InputPose(node, 1, weight * alpha);
+        const Pose& base = InputPose(node, 0, 1.0f);
+        const Pose& layer = InputPose(node, 1, alpha);
         if (node.maskModel != model)
         {
             node.maskModel = model;
@@ -1392,19 +1416,19 @@ const std::vector<AnimationTransform>& AnimBlendTreeInstance::EvalPose(int32_t n
         break;
     }
     case Kind::SelectBool:
-        EvalSelect(node, InputScalar(node, 2) > 0.5f ? 0 : 1, 0, 2, weight);
+        EvalSelect(node, InputScalar(node, 2) > 0.5f ? 0 : 1, 0, 2);
         break;
     case Kind::SelectInt:
-        EvalSelect(node, (int32_t)std::lround(InputScalar(node, 0)), 1, 4, weight);
+        EvalSelect(node, (int32_t)std::lround(InputScalar(node, 0)), 1, 4);
         break;
     case Kind::StateMachine:
-        EvalMachine(node, weight);
+        EvalMachine(node);
         break;
     case Kind::Ragdoll:
         if (ragdollPose && ragdollPose->size() == bindPose.size())
             node.pose = *ragdollPose;
         else
-            node.pose = InputPose(node, 0, weight);
+            node.pose = InputPose(node, 0, 1.0f);
         break;
     case Kind::BindPose:
     default:

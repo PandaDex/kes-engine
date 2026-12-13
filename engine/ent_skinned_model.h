@@ -30,6 +30,7 @@ class SkinnedModelEntity : public Entity
 public:
     void Start() override;
     void Update(float dt) override;
+    void FixedUpdate(float fixedDt) override;
     void Teleport(const Vector3& newPosition) override;
     bool ApplyProperty(const std::string& name, const std::string& value) override;
     bool OwnsCollider(ColliderHandle handle) const override;
@@ -83,6 +84,7 @@ private:
     const AnimationClipData* ResolveAnimationClipHandle(const std::string& path, AnimationClipHandle& handle, std::string& cachedPath);
     void SyncSceneObject(float dt);
     void CreateCollider();
+    void DestroyColliders();
     void CreateChildParts(ModelHandle parentModel, int parentPart, int depth);
     void DestroyChildParts();
     void UpdateChildParts(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt);
@@ -138,11 +140,15 @@ private:
         ColliderHandle handle = 0;
         size_t colliderIndex = 0;
         float attachScale[3] = { 1.0f, 1.0f, 1.0f };
+        Vector3 targetPosition = {};
+        float targetRotation[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        bool hasTarget = false;
     };
     std::vector<BoneCollider> boneColliders;
     std::vector<float> boneWorldScratch;
 
     bool ragdollActive = false;
+    ModelHandle ragdollModel = 0;
     bool ragdollWarned = false;
     bool snapBoneColliders = false;
     std::vector<int32_t> ragdollNodeBody;

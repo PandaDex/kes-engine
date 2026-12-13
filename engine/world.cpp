@@ -188,7 +188,6 @@ void World::FixedUpdate(float fixedDt)
     KES_ZONE_FN(WORLD);
     if (paused)
         return;
-    gameContext.fixedDt = fixedDt;
     entities.FixedUpdate(fixedDt);
     collision.Step(fixedDt);
 }

@@ -25,7 +25,6 @@ struct GameContext
     // How far the frame is between the last two fixed steps (0..1), for
     // drawing physics bodies smoothly at any frame rate.
     float fixedStepAlpha = 1.0f;
-    float fixedDt = 1.0f / 60.0f;
     EntityManager* entities = nullptr;
     MapScriptSystem* mapScript = nullptr;
     ParticleWorld* particles = nullptr;

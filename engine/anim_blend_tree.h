@@ -259,17 +259,25 @@ private:
 
     float EvalScalar(int32_t nodeIndex, int32_t port);
     float InputScalar(const Node& node, size_t input);
-    const std::vector<AnimationTransform>& InputPose(const Node& node, size_t input, float weight);
+    const std::vector<AnimationTransform>& InputPose(const Node& node, size_t input, float share);
+    void AddWeight(int32_t nodeIndex, float weight);
     const std::vector<AnimationTransform>& EvalPose(int32_t nodeIndex, float weight);
-    void EvalSelect(Node& node, int32_t target, size_t firstPose, size_t poseCount, float weight);
-    void EvalMachine(Node& node, float weight);
-    const std::vector<AnimationTransform>& EvalState(Machine& machine, int32_t state, float weight);
+    void EvalSelect(Node& node, int32_t target, size_t firstPose, size_t poseCount);
+    void EvalMachine(Node& node);
+    const std::vector<AnimationTransform>& EvalState(Machine& machine, int32_t state, float share);
     bool TransitionPasses(const Machine& machine, const Transition& transition) const;
     void EnterState(Machine& machine, const Node& node, int32_t state, float duration);
     void ResetMachine(Machine& machine);
 
     std::vector<Node> nodes;
     std::vector<Machine> machines;
+    struct Link
+    {
+        int32_t from;
+        int32_t to;
+        float share;
+    };
+    std::vector<Link> links;
     std::vector<AnimBlendTreeParameter> parameters;
     std::unordered_map<std::string, float> values;
     int32_t outputNode = -1;
