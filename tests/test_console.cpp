@@ -119,6 +119,11 @@ TEST_CASE("console: variables, commands, toggles and chained lines")
     ConsoleExecute("toggle test_flag");
     CHECK(!flag);
 
+    ConsoleRegisterVariable("test_readonly", "", ConsoleVariable{ [] { return std::string("1"); }, {} });
+    ConsoleExecute("toggle test_readonly");
+    CHECK(LastLineIs("test_readonly can't be changed"));
+    ConsoleUnregister("test_readonly");
+
     ConsoleExecute("test_cmd one \"two words\" ;");
     CHECK(calls == 1);
     REQUIRE(received.size() == 2);

@@ -365,7 +365,17 @@ struct CollisionWorld::Impl
         float surface = 0.0f;
         b3AABB bounds = {};
         bool kinematic = false;
+        float dragTotal = 0.0f;
     };
+    struct DragSample
+    {
+        ColliderHandle body = 0;
+        b3Pos point = {};
+        b3Vec3 relative = {};
+        float drag = 0.0f;
+        bool wake = false;
+    };
+    std::vector<DragSample> dragSamples;
     std::unordered_map<WaterHandle, std::vector<WaterEvent>> waterEvents;
     std::vector<ColliderHandle> wetLastStep;
     std::vector<b3ShapeId> waterShapes;
@@ -477,6 +487,76 @@ struct CollisionWorld::Impl
         b3World_OverlapAABB(world, box, filter, wake, nullptr);
     }
 
+    // Volume of the shape below `height`, its centroid, and the shape's whole volume.
+    float SubmergedBelow(b3ShapeId shape, const b3WorldTransform& transform, float height, float& volume, b3Vec3& centroid)
+    {
+        const b3Vec3 bodyPosition = b3ToVec3(transform.p);
+        float submerged = 0.0f;
+        volume = 0.0f;
+        centroid = {};
+        switch (b3Shape_GetType(shape))
+        {
+        case b3_sphereShape:
+        {
+            const b3Sphere sphere = b3Shape_GetSphere(shape);
+            const b3Vec3 center = b3Add(bodyPosition, b3RotateVector(transform.q, sphere.center));
+            volume = SphereVolume(sphere.radius);
+            float y = center.y;
+            submerged = SubmergedSphere(center, sphere.radius, height, y);
+            centroid = { center.x, y, center.z };
+            break;
+        }
+        case b3_capsuleShape:
+        {
+            // Spheres along the axis, each standing for an equal share of the volume.
+            const b3Capsule capsule = b3Shape_GetCapsule(shape);
+            const b3Vec3 a = b3Add(bodyPosition, b3RotateVector(transform.q, capsule.center1));
+            const b3Vec3 b = b3Add(bodyPosition, b3RotateVector(transform.q, capsule.center2));
+            const float r = capsule.radius;
+            volume = kPi * r * r * b3Length(b3Sub(b, a)) + SphereVolume(r);
+            const float share = volume / (kCapsuleWaterSamples * SphereVolume(r));
+            b3Vec3 moment = {};
+            for (int i = 0; i < kCapsuleWaterSamples; ++i)
+            {
+                const b3Vec3 c = b3Lerp(a, b, (i + 0.5f) / kCapsuleWaterSamples);
+                float y = c.y;
+                const float v = SubmergedSphere(c, r, height, y) * share;
+                submerged += v;
+                moment = b3MulAdd(moment, v, b3Vec3{ c.x, y, c.z });
+            }
+            if (submerged > 0.0f)
+                centroid = b3MulSV(1.0f / submerged, moment);
+            break;
+        }
+        case b3_hullShape:
+        {
+            const b3HullData* hull = b3Shape_GetHull(shape);
+            const b3Vec3* local = b3GetHullPoints(hull);
+            hullPoints.resize(static_cast<size_t>(hull->vertexCount));
+            bool allUnder = true;
+            for (int i = 0; i < hull->vertexCount; ++i)
+            {
+                hullPoints[i] = b3Add(bodyPosition, b3RotateVector(transform.q, local[i]));
+                allUnder = allUnder && hullPoints[i].y <= height;
+            }
+            volume = hull->volume;
+            if (allUnder)
+            {
+                submerged = volume;
+                centroid = b3Add(bodyPosition, b3RotateVector(transform.q, hull->center));
+            }
+            else
+            {
+                submerged = std::min(SubmergedHull(hull, hullPoints, height, centroid), volume);
+            }
+            break;
+        }
+        default:
+            return 0.0f;
+        }
+        return submerged;
+    }
+
     void ApplyWater(float timeStep)
     {
         KES_ZONE(PHYSICS, "CollisionWorld::ApplyWater");
@@ -485,6 +565,8 @@ struct CollisionWorld::Impl
 
         wetShapes.clear();
         wetBodies.clear();
+        dragSamples.clear();
+        const float maxDrag = 0.5f / timeStep;
         b3QueryFilter filter = b3DefaultQueryFilter();
         filter.categoryBits = kCategoryQuery;
         filter.maskBits = kCategoryDynamic | kCategorySolid;
@@ -507,10 +589,9 @@ struct CollisionWorld::Impl
             b3World_OverlapAABB(world, box, filter, collect, &waterShapes);
 
             const bool moving = desc.waveHeight > 0.0f || Vector3LengthSq(desc.flow) > 0.0f;
-            const float maxDrag = 0.5f / timeStep;
             for (b3ShapeId shape : waterShapes)
             {
-                if (!wetShapes.insert(b3StoreShapeId(shape)).second)
+                if (wetShapes.count(b3StoreShapeId(shape)))
                     continue;
                 Entry* entry = Find(HandleOf(shape));
                 if (!entry || entry->motion == ColliderMotion::Static)
@@ -524,6 +605,7 @@ struct CollisionWorld::Impl
                 const float surface = SurfaceHeight(desc, cx, cz);
                 if (bounds.lowerBound.y >= surface)
                     continue;
+                wetShapes.insert(b3StoreShapeId(shape));
 
                 BodyWater& wet = wetBodies[HandleOf(shape)];
                 if (wet.water == 0)
@@ -542,87 +624,49 @@ struct CollisionWorld::Impl
                     continue;
 
                 const b3WorldTransform transform = b3Body_GetTransform(entry->body);
-                const b3Vec3 bodyPosition = b3ToVec3(transform.p);
                 float volume = 0.0f;
-                float submerged = 0.0f;
                 b3Vec3 centroid = {};
-                switch (b3Shape_GetType(shape))
+                float submerged = SubmergedBelow(shape, transform, surface, volume, centroid);
+                if (submerged > 0.0f && bounds.lowerBound.y < desc.boundsMin.y)
                 {
-                case b3_sphereShape:
-                {
-                    const b3Sphere sphere = b3Shape_GetSphere(shape);
-                    const b3Vec3 center = b3Add(bodyPosition, b3RotateVector(transform.q, sphere.center));
-                    volume = SphereVolume(sphere.radius);
-                    float y = center.y;
-                    submerged = SubmergedSphere(center, sphere.radius, surface, y);
-                    centroid = { center.x, y, center.z };
-                    break;
-                }
-                case b3_capsuleShape:
-                {
-                    // Spheres along the axis, each standing for an equal share of the volume.
-                    const b3Capsule capsule = b3Shape_GetCapsule(shape);
-                    const b3Vec3 a = b3Add(bodyPosition, b3RotateVector(transform.q, capsule.center1));
-                    const b3Vec3 b = b3Add(bodyPosition, b3RotateVector(transform.q, capsule.center2));
-                    const float r = capsule.radius;
-                    volume = kPi * r * r * b3Length(b3Sub(b, a)) + SphereVolume(r);
-                    const float share = volume / (kCapsuleWaterSamples * SphereVolume(r));
-                    b3Vec3 moment = {};
-                    for (int i = 0; i < kCapsuleWaterSamples; ++i)
-                    {
-                        const b3Vec3 c = b3Lerp(a, b, (i + 0.5f) / kCapsuleWaterSamples);
-                        float y = c.y;
-                        const float v = SubmergedSphere(c, r, surface, y) * share;
-                        submerged += v;
-                        moment = b3MulAdd(moment, v, b3Vec3{ c.x, y, c.z });
-                    }
-                    if (submerged > 0.0f)
-                        centroid = b3MulSV(1.0f / submerged, moment);
-                    break;
-                }
-                case b3_hullShape:
-                {
-                    const b3HullData* hull = b3Shape_GetHull(shape);
-                    const b3Vec3* local = b3GetHullPoints(hull);
-                    hullPoints.resize(static_cast<size_t>(hull->vertexCount));
-                    bool allUnder = true;
-                    for (int i = 0; i < hull->vertexCount; ++i)
-                    {
-                        hullPoints[i] = b3Add(bodyPosition, b3RotateVector(transform.q, local[i]));
-                        allUnder = allUnder && hullPoints[i].y <= surface;
-                    }
-                    volume = hull->volume;
-                    if (allUnder)
-                    {
-                        submerged = volume;
-                        centroid = b3Add(bodyPosition, b3RotateVector(transform.q, hull->center));
-                    }
-                    else
-                    {
-                        submerged = std::min(SubmergedHull(hull, hullPoints, surface, centroid), volume);
-                    }
-                    break;
-                }
-                default:
-                    continue;
+                    float ignored = 0.0f;
+                    b3Vec3 low = {};
+                    const float below = SubmergedBelow(shape, transform, desc.boundsMin.y, ignored, low);
+                    const float inside = submerged - below;
+                    if (below > 0.0f && inside > 1e-9f)
+                        centroid = b3MulSV(1.0f / inside, b3Sub(b3MulSV(submerged, centroid), b3MulSV(below, low)));
+                    submerged = std::max(inside, 0.0f);
                 }
                 if (submerged <= 0.0f || volume <= 0.0f)
                     continue;
 
-                // Drag scales with displaced water so any density settles alike; capped against overshoot.
+                // Drag scales with displaced water so any density settles alike; the per-body overshoot cap comes after all shapes.
                 const bool wake = moving || b3Body_IsAwake(entry->body);
                 const b3Pos point = b3ToPos(centroid);
-                b3Vec3 force = { 0.0f, desc.density * submerged * gravity * entry->buoyancy, 0.0f };
-                const float drag = std::min(desc.linearDrag * entry->waterDrag * desc.density * submerged,
-                    b3Body_GetMass(entry->body) * maxDrag);
-                const b3Vec3 relative = b3Sub(b3Body_GetWorldPointVelocity(entry->body, point), ToB3(desc.flow));
-                force = b3MulAdd(force, -drag, relative);
-                b3Body_ApplyForce(entry->body, force, point, wake);
+                const b3Vec3 lift = { 0.0f, desc.density * submerged * gravity * entry->buoyancy, 0.0f };
+                b3Body_ApplyForce(entry->body, lift, point, wake);
+                DragSample sample;
+                sample.body = HandleOf(shape);
+                sample.point = point;
+                sample.relative = b3Sub(b3Body_GetWorldPointVelocity(entry->body, point), ToB3(desc.flow));
+                sample.drag = desc.linearDrag * entry->waterDrag * desc.density * submerged;
+                sample.wake = wake;
+                dragSamples.push_back(sample);
 
+                wet.dragTotal += sample.drag;
                 wet.submergedVolume += submerged;
                 wet.angularDrag = std::max(wet.angularDrag, desc.angularDrag);
                 wet.wake = wet.wake || wake;
             }
+        }
+
+        for (const DragSample& sample : dragSamples)
+        {
+            const BodyWater& wet = wetBodies[sample.body];
+            const b3BodyId body = entries[sample.body].body;
+            const float budget = b3Body_GetMass(body) * maxDrag;
+            const float scale = wet.dragTotal > budget ? budget / wet.dragTotal : 1.0f;
+            b3Body_ApplyForce(body, b3MulSV(-sample.drag * scale, sample.relative), sample.point, sample.wake);
         }
 
         for (auto& [handle, wet] : wetBodies)
@@ -673,6 +717,15 @@ struct CollisionWorld::Impl
             if (wet.kinematic)
                 entry.submerged = event.submerged;
 
+            if (entry.inWater && entry.water != wet.water)
+            {
+                WaterEvent exit = event;
+                exit.type = WaterEventType::Exit;
+                exit.position = entry.surfacePoint;
+                if (waters.count(entry.water))
+                    PushWaterEvent(entry.water, exit);
+                entry.inWater = false;
+            }
             if (!entry.inWater)
             {
                 event.type = WaterEventType::Enter;

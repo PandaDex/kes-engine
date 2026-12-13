@@ -5247,12 +5247,13 @@ namespace kes::vk
             render::GatherShadowCasters(opaqueItems, [](const MaterialData* m) { return CastsShadows(m); }, r.shadowCasters);
             render::UpdateLocalShadows(r.frame, r.shadowCasters);
         }
-        if (!ReserveDynamicConstants(r))
-            return;
-
+        // Before the reservation: refraction can add the prepass view.
         const bool refraction = r.refractionColor.view && render::AnyRefractiveDraw(transparentItems);
         if (refraction && r.prepassFramebuffer && !r.globalSetDirty)
             r.prepassThisFrame = true;
+        if (!ReserveDynamicConstants(r))
+            return;
+
         render::SetRefractionAvailability(r.frame.scene, refraction, refraction && r.prepassThisFrame && r.prepassDepth.view);
         std::memcpy(static_cast<uint8_t*>(r.frames[r.frameIndex].sceneCBMapped) + offsetof(render::SceneCBData, waterParams),
             r.frame.scene.waterParams, sizeof(r.frame.scene.waterParams));

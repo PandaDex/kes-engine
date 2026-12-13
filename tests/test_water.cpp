@@ -123,6 +123,71 @@ TEST_CASE("water: drag slows a sinking body below free fall")
     CHECK_NEAR(world.GetLinearVelocity(stone).y, -3.27, 0.05);
 }
 
+TEST_CASE("water: drag on a body of several shapes is capped as one")
+{
+    CollisionWorld world;
+    WaterVolumeDesc water = Pool();
+    water.linearDrag = 1.0e4f;
+    world.AddWaterVolume(water);
+
+    std::vector<RigidShape> shapes(4);
+    for (size_t i = 0; i < shapes.size(); ++i)
+    {
+        shapes[i].type = ColliderType::Sphere;
+        shapes[i].radius = 0.25f;
+        shapes[i].center = { static_cast<float>(i) * 0.6f, 0.0f, 0.0f };
+    }
+    RigidBodyDesc desc;
+    desc.position = { 0.0f, -5.0f, 0.0f };
+    desc.density = 1000.0f;
+    desc.gravityScale = 0.0f;
+    const ColliderHandle body = world.AddRigidShapes(shapes, desc);
+    world.SetLinearVelocity(body, { 10.0f, 0.0f, 0.0f });
+
+    world.Step(kDt);
+    const float speed = world.GetLinearVelocity(body).x;
+    CHECK(speed > 4.0f);
+    CHECK(speed < 10.0f);
+}
+
+TEST_CASE("water: only the part of a shape inside the volume displaces water")
+{
+    CollisionWorld world;
+    world.AddWaterVolume(Pool());
+    RigidBodyDesc desc;
+    desc.gravityScale = 0.0f;
+    desc.position = { 0.0f, -10.0f, 0.0f };
+    const ColliderHandle low = world.AddRigidSphere(0.5f, {}, desc);
+    desc.position = { 3.0f, -5.0f, 0.0f };
+    const ColliderHandle inside = world.AddRigidSphere(0.5f, {}, desc);
+    desc.position = { 6.0f, -10.25f, 0.0f };
+    const ColliderHandle box = world.AddRigidBox({ 0.5f, 0.5f, 0.5f }, {}, desc);
+
+    world.Step(kDt);
+    CHECK_NEAR(world.GetSubmergedFraction(low), 0.5, 0.02);
+    CHECK_NEAR(world.GetSubmergedFraction(inside), 1.0, 1e-4);
+    CHECK_NEAR(world.GetSubmergedFraction(box), 0.25, 0.02);
+}
+
+TEST_CASE("water: a shape overlapping a neighbouring volume's edge still floats in its own")
+{
+    CollisionWorld world;
+    WaterVolumeDesc a;
+    a.boundsMin = { -10.0f, -10.0f, -10.0f };
+    a.boundsMax = { 0.0f, 0.0f, 10.0f };
+    WaterVolumeDesc b = a;
+    b.boundsMin.x = 0.0f;
+    b.boundsMax.x = 10.0f;
+    world.AddWaterVolume(a);
+    world.AddWaterVolume(b);
+    RigidBodyDesc desc;
+    desc.gravityScale = 0.0f;
+    desc.position = { 0.3f, -5.0f, 0.0f };
+    const ColliderHandle sphere = world.AddRigidSphere(0.5f, {}, desc);
+    world.Step(kDt);
+    CHECK_NEAR(world.GetSubmergedFraction(sphere), 1.0, 1e-4);
+}
+
 TEST_CASE("water: the current carries a floating body")
 {
     CollisionWorld world;
@@ -320,6 +385,45 @@ TEST_CASE("water events: a falling box enters, a lifted one leaves, a pushed one
     world.DrainWaterEvents(water, events);
     REQUIRE(events.size() == 1);
     CHECK(events[0].type == WaterEventType::Exit);
+}
+
+TEST_CASE("water events: moving straight from one volume into another leaves one and enters the other")
+{
+    CollisionWorld world;
+    WaterVolumeDesc a;
+    a.boundsMin = { -10.0f, -5.0f, -10.0f };
+    a.boundsMax = { -2.0f, 0.0f, 10.0f };
+    WaterVolumeDesc b = a;
+    b.boundsMin.x = 2.0f;
+    b.boundsMax.x = 10.0f;
+    const WaterHandle first = world.AddWaterVolume(a);
+    const WaterHandle second = world.AddWaterVolume(b);
+    RigidBodyDesc desc;
+    desc.position = { -5.0f, -2.0f, 0.0f };
+    const ColliderHandle box = world.AddRigidBox({ 0.5f, 0.5f, 0.5f }, {}, desc);
+
+    std::vector<WaterEvent> events;
+    world.Step(kDt);
+    world.DrainWaterEvents(first, events);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].type == WaterEventType::Enter);
+
+    world.SetPosition(box, { 5.0f, -2.0f, 0.0f });
+    world.Step(kDt);
+    world.DrainWaterEvents(first, events);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].type == WaterEventType::Exit);
+    CHECK(events[0].body == box);
+    world.DrainWaterEvents(second, events);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].type == WaterEventType::Enter);
+
+    world.Step(kDt);
+    world.DrainWaterEvents(first, events);
+    CHECK(events.empty());
+    world.DrainWaterEvents(second, events);
+    for (const WaterEvent& event : events)
+        CHECK(event.type != WaterEventType::Enter);
 }
 
 TEST_CASE("water events: a kinematic character wading through raises events without being pushed")

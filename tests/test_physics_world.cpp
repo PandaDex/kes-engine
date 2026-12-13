@@ -594,6 +594,43 @@ TEST_CASE("world: a water volume floats a dynamic model at its surface")
     CHECK(ball->Position.y < start.y);
 }
 
+TEST_CASE("world: a water brush without a water material still gets a water surface")
+{
+    LoadedWorld loaded;
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
+    AssetSystem& assets = loaded.world.GetAssets();
+    MeshData quad;
+    quad.vertices.resize(3);
+    quad.vertices[1].px = 1.0f;
+    quad.vertices[2].pz = 1.0f;
+    quad.indices = { 0, 1, 2 };
+    const MeshHandle mesh = assets.CreateMesh(quad);
+
+    MaterialData glass;
+    glass.flags |= MaterialFlag_Transparent;
+    const MaterialHandle plain = assets.CreateMaterial(MaterialData{});
+    const MaterialHandle transparent = assets.CreateMaterial(glass);
+
+    const auto surfaceOf = [&](MaterialHandle brushMaterial)
+    {
+        auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
+        MapEntityGeometry geometry;
+        geometry.boundsMin = { -1.0f, -1.0f, -1.0f };
+        geometry.boundsMax = { 1.0f, 1.0f, 1.0f };
+        geometry.meshes.push_back({ mesh, brushMaterial });
+        water->ApplyMapGeometry(geometry);
+        water->Teleport({ 300.0f, 300.0f, 300.0f });
+        loaded.Run(1);
+        const SceneObject* surface = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
+        return surface ? surface->material : MaterialHandle(0);
+    };
+
+    const MaterialData* fallback = assets.GetMaterial(surfaceOf(plain));
+    REQUIRE(fallback != nullptr);
+    CHECK((fallback->flags & MaterialFlag_Refraction) != 0);
+    CHECK(surfaceOf(transparent) == transparent);
+}
+
 TEST_CASE("world: the shipped water assets load")
 {
     LoadedWorld loaded;

@@ -278,7 +278,8 @@ namespace
             if (it == state.entries.end() || !it->second.IsVariable() || !ParseBool(it->second.variable.get(), value))
                 return ConsolePrintf(ConsoleLineType::Error, "Not a 0/1 variable: %s", args[0].c_str());
             const Entry entry = it->second;
-            entry.variable.set(value ? "0" : "1");
+            if (!entry.variable.set || !entry.variable.set(value ? "0" : "1"))
+                return ConsolePrintf(ConsoleLineType::Error, "%s can't be changed", entry.name.c_str());
             ConsolePrint(Describe(entry));
         });
         ConsoleRegisterCommand("echo", "Print the text", [](const ConsoleArgs& args) { ConsolePrint(Join(args, 0)); });

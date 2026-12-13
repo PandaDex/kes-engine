@@ -80,7 +80,10 @@ void WaterVolumeEntity::Start()
         {
             SceneObject object = {};
             object.mesh = game->assets->CreateMesh(BuildSurfaceMesh(size, surfaceDetail));
-            object.material = !geometry.meshes.empty() ? geometry.meshes.front().material : game->assets->LoadMaterial(kDefaultWaterMaterial);
+            const MaterialHandle brushMaterial = !geometry.meshes.empty() ? geometry.meshes.front().material : 0;
+            const MaterialData* brush = brushMaterial ? game->assets->GetMaterial(brushMaterial) : nullptr;
+            const bool usable = brush && (brush->shader != 0 || (brush->flags & MaterialFlag_Transparent));
+            object.material = usable ? brushMaterial : game->assets->LoadMaterial(kDefaultWaterMaterial);
             object.transform.position = Position;
             object.transform.scale = { 1.0f, 1.0f, 1.0f };
             object.occluder = OccluderMode::Never;
