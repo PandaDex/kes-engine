@@ -1,0 +1,8 @@
+<rml>
+<head>
+    <title>On-screen debug</title>
+    <link type="text/rcss" href="/engine/ui/kes.rcss"/>
+    <link type="text/rcss" href="/engine/ui/on_screen_debug.rcss"/>
+</head>
+<body id="kes-on-screen-debug"></body>
+</rml>

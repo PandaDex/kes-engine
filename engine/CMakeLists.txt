@@ -26,6 +26,8 @@ add_library(engine ${_kes_engine_type}
     "engine.cpp"
     "on_screen_debug.h"
     "on_screen_debug.cpp"
+    "console.h"
+    "console.cpp"
     "engine_configuration.h"
     "shared.h"
     "window.h"

@@ -10,6 +10,7 @@
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
 #include "build_info.h"
+#include "console.h"
 #include "command_line.h"
 #include "crash_reporter.h"
 #include "engine_configuration.h"
@@ -194,6 +195,37 @@ namespace
         ApplyCursor(app);
     }
 
+    void RegisterEngineConsoleCommands(EngineApp& app)
+    {
+        ConsoleRegisterCommand("quit", "Close the game", [&app](const ConsoleArgs&) { app.running = false; });
+        ConsoleRegisterCommand("map", "Load a map (maps/<name>.mapc), or print the current one", [&app](const ConsoleArgs& args)
+        {
+            if (args.empty())
+                return ConsolePrint(app.world.GetCurrentMapName());
+            EngineLoadMap(app, args[0]);
+        });
+        ConsoleRegisterCommand("pause", "Pause or resume the world", [&app](const ConsoleArgs&)
+            { EngineSetPaused(app, !EngineIsPaused(app)); });
+        ConsoleRegisterCommand("ui_debugger", "Show or hide the RmlUi debugger", [&app](const ConsoleArgs&)
+            { app.ui.SetDebuggerVisible(!app.ui.IsDebuggerVisible()); });
+        ConsoleRegisterVariable("r_wireframe", "Draw the scene as wireframe", &app.sceneState.wireframe);
+        ConsoleRegisterVariable("r_disableocclusion", "Turn occlusion culling off", &app.sceneState.occlusionDisabled);
+    }
+
+    void SyncConsole(EngineApp& app)
+    {
+        if (ConsoleIsOpen() == app.consoleOpen)
+            return;
+        app.consoleOpen = ConsoleIsOpen();
+        if (app.consoleOpen)
+        {
+            app.inputModeBeforeConsole = app.inputMode;
+            EngineSetInputMode(app, InputMode::UIOnly);
+        }
+        else
+            EngineSetInputMode(app, app.inputModeBeforeConsole);
+    }
+
     // Function-local so the generated project file can set it during static init.
     std::string& ProjectStartupMap()
     {
@@ -323,6 +355,7 @@ bool EngineStart(EngineApp& app)
     // The executable's folder may not be writable (Program Files).
     if (!LoggerInitialize(logRoot) && !LoggerInitialize(GetUserDataDirectory().string()))
         std::printf("[Engine] Logger initialization failed. Continuing with console-only logging.\n");
+    RegisterEngineConsoleCommands(app);
 
     EngineLogf("Engine startup begin (platform: %s).", app.platform->get_name());
     EngineLogf("Build: %s.", BuildInfoDescription().c_str());
@@ -501,6 +534,8 @@ bool EngineTick(EngineApp& app)
 
             // A rebinding prompt's key capture first, then UI: a click on a
             // button or typing into a text field doesn't also reach game input.
+            if (ConsoleProcessEvent(event))
+                continue;
             const bool uiConsumed = InputCaptureEvent(app.input, event) || app.ui.ProcessEvent(event);
             if (!uiConsumed)
                 InputProcessEvent(app.input, event);
@@ -573,6 +608,9 @@ bool EngineTick(EngineApp& app)
 
     app.world.Update(dt);
     OnScreenDebugUpdate(app.ui, dt);
+    SyncConsole(app);
+    ConsoleUpdate(app.ui);
+    SyncConsole(app);
     app.ui.Update();
     ApplyCursor(app); // follows the active input device
 
@@ -704,6 +742,8 @@ void EngineShutdown(EngineApp& app)
     // Before the world (documents may call into game code) and before the
     // renderer (RmlUi releases its textures through it).
     OnScreenDebugShutdown(app.ui);
+    ConsoleShutdown(app.ui);
+    ConsoleUnregisterAll();
     app.ui.Shutdown();
     LocalizationShutdown();
 

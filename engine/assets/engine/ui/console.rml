@@ -1,0 +1,15 @@
+<rml>
+<head>
+    <title>Console</title>
+    <link type="text/rcss" href="/engine/ui/kes.rcss"/>
+    <link type="text/rcss" href="/engine/ui/console.rcss"/>
+</head>
+<body id="kes-console">
+    <div id="log"></div>
+    <div id="input-row">
+        <span id="prompt">&gt;</span>
+        <input id="input" type="text"/>
+    </div>
+    <div id="suggestions"></div>
+</body>
+</rml>

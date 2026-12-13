@@ -55,6 +55,8 @@ struct EngineApp
     std::function<std::unique_ptr<GameSettings>()> settingsFactory; // EngineSetGameSettingsClass
 
     InputMode inputMode = InputMode::GameOnly;
+    bool consoleOpen = false;
+    InputMode inputModeBeforeConsole = InputMode::GameOnly;
     bool showMouseCursor = true; // for GameAndUI / UIOnly
     IntPoint rendererSize = {}; // last backbuffer size handed to the renderer
     unsigned long long frameDeadline = 0; // frame limiter, performance counter ticks
