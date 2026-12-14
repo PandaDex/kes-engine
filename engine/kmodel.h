@@ -148,6 +148,7 @@ struct KModelData
 
 bool LoadKModelFile(const char* path, KModelData& outModel, std::string* outError = nullptr);
 bool SaveKModelFile(const char* path, const KModelData& model, std::string* outError = nullptr);
+bool ReadKModelBoneCount(const char* path, uint32_t& outBoneCount);
 void AppendKModelMeshSections(const KModelMesh& mesh, uint32_t baseIndex, std::vector<MeshSection>& sections);
 bool BuildMeshDataFromKModel(const KModelData& model, MeshData& outMesh, std::string* outError = nullptr, uint32_t meshIndex = KModelAllMeshes);
 // Re-import keeps hand-made sockets, colliders, children, default material and slot materials (by name).

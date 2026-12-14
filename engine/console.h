@@ -45,6 +45,8 @@ void ConsolePrintf(ConsoleLineType type, const char* format, ...)
 #endif
     ;
 void ConsoleClear();
+// 1/0, true/false, on/off, yes/no; case-insensitive.
+bool ConsoleParseBool(const std::string& text, bool& out);
 
 // Sorted names of commands and variables starting with `prefix`.
 std::vector<std::string> ConsoleComplete(std::string_view prefix);

@@ -1,0 +1,15 @@
+<rml>
+<head>
+    <title>FPS</title>
+    <link type="text/rcss" href="/engine/ui/kes.rcss"/>
+    <link type="text/rcss" href="/engine/ui/fps.rcss"/>
+</head>
+<body id="kes-fps">
+    <div id="fps-header"><span id="fps-value">-</span><span id="fps-unit">FPS</span><span id="fps-ms"></span></div>
+    <div id="fps-graph-frame">
+        <fpsgraph id="fps-graph" max-ms="40" ok-color="#6fae6f" slow-color="#f0b050" bad-color="#f07070"/>
+        <div class="fps-ref" id="fps-ref-60"></div>
+        <div class="fps-ref" id="fps-ref-30"></div>
+    </div>
+</body>
+</rml>

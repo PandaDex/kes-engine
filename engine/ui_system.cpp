@@ -198,7 +198,20 @@ namespace
         Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) override
         {
             auto* geometry = new CompiledGeometry();
-            geometry->vertices.assign(vertices.begin(), vertices.end());
+            geometry->vertices.resize(vertices.size());
+            for (size_t i = 0; i < vertices.size(); ++i)
+            {
+                const Rml::Vertex& source = vertices[i];
+                UiVertex& vertex = geometry->vertices[i];
+                vertex.x = source.position.x;
+                vertex.y = source.position.y;
+                vertex.color[0] = source.colour.red;
+                vertex.color[1] = source.colour.green;
+                vertex.color[2] = source.colour.blue;
+                vertex.color[3] = source.colour.alpha;
+                vertex.u = source.tex_coord.x;
+                vertex.v = source.tex_coord.y;
+            }
             geometry->indices.assign(indices.begin(), indices.end());
             return reinterpret_cast<Rml::CompiledGeometryHandle>(geometry);
         }
@@ -217,31 +230,38 @@ namespace
             const uint32_t baseVertex = static_cast<uint32_t>(drawList.vertices.size());
             const uint32_t firstIndex = static_cast<uint32_t>(drawList.indices.size());
 
-            drawList.vertices.reserve(drawList.vertices.size() + geometry->vertices.size());
-            for (const Rml::Vertex& source : geometry->vertices)
+            // Raw pointers: checked iterators make this loop the UI's hot spot in Debug builds.
+            const size_t vertexCount = geometry->vertices.size();
+            drawList.vertices.resize(baseVertex + vertexCount);
+            const UiVertex* source = geometry->vertices.data();
+            UiVertex* target = drawList.vertices.data() + baseVertex;
+            if (m_hasTransform)
             {
-                UiVertex vertex;
-                Rml::Vector2f position = source.position + translation;
-                if (m_hasTransform)
+                for (size_t i = 0; i < vertexCount; ++i)
                 {
-                    const Rml::Vector4f projected = m_transform * Rml::Vector4f(position.x, position.y, 0.0f, 1.0f);
+                    target[i] = source[i];
+                    const Rml::Vector4f projected = m_transform * Rml::Vector4f(source[i].x + translation.x, source[i].y + translation.y, 0.0f, 1.0f);
                     const float w = projected.w != 0.0f ? projected.w : 1.0f;
-                    position = { projected.x / w, projected.y / w };
+                    target[i].x = projected.x / w;
+                    target[i].y = projected.y / w;
                 }
-                vertex.x = position.x;
-                vertex.y = position.y;
-                vertex.color[0] = source.colour.red;
-                vertex.color[1] = source.colour.green;
-                vertex.color[2] = source.colour.blue;
-                vertex.color[3] = source.colour.alpha;
-                vertex.u = source.tex_coord.x;
-                vertex.v = source.tex_coord.y;
-                drawList.vertices.push_back(vertex);
+            }
+            else
+            {
+                for (size_t i = 0; i < vertexCount; ++i)
+                {
+                    target[i] = source[i];
+                    target[i].x += translation.x;
+                    target[i].y += translation.y;
+                }
             }
 
-            drawList.indices.reserve(drawList.indices.size() + geometry->indices.size());
-            for (const int index : geometry->indices)
-                drawList.indices.push_back(baseVertex + static_cast<uint32_t>(index));
+            const size_t sourceIndexCount = geometry->indices.size();
+            drawList.indices.resize(firstIndex + sourceIndexCount);
+            const int* sourceIndex = geometry->indices.data();
+            uint32_t* targetIndex = drawList.indices.data() + firstIndex;
+            for (size_t i = 0; i < sourceIndexCount; ++i)
+                targetIndex[i] = baseVertex + static_cast<uint32_t>(sourceIndex[i]);
 
             const uint32_t indexCount = static_cast<uint32_t>(geometry->indices.size());
             const UiTextureHandle uiTexture = static_cast<UiTextureHandle>(texture);
@@ -337,7 +357,7 @@ namespace
     private:
         struct CompiledGeometry
         {
-            std::vector<Rml::Vertex> vertices;
+            std::vector<UiVertex> vertices;
             std::vector<int> indices;
         };
 

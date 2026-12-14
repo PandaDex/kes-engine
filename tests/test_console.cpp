@@ -4,6 +4,7 @@
 #include "console.h"
 #include "engine_configuration.h"
 #include "file_paths.h"
+#include "fps_panel.h"
 #include "render_backend.h"
 #include "ui_system.h"
 
@@ -156,7 +157,7 @@ TEST_CASE("console: the rml document runs typed lines, completes and keeps histo
     Rml::ElementDocument* document = console.Document();
     REQUIRE(document != nullptr);
     CHECK(document->IsVisible());
-    Rml::Element* log = document->GetElementById("log");
+    Rml::Element* log = document->GetElementById("log-lines");
     REQUIRE(log != nullptr);
     REQUIRE(log->GetNumChildren() >= 1);
     Rml::Element* first = log->GetChild(0);
@@ -186,6 +187,7 @@ TEST_CASE("console: the rml document runs typed lines, completes and keeps histo
     CHECK(echoed->GetLastChild()->GetNumChildren() == 1);
 
     ConsolePrint("[UI] tagged");
+    SDL_Delay(40);
     console.Frame();
     Rml::Element* tagged = log->GetLastChild();
     REQUIRE(tagged->GetNumChildren() == 3);
@@ -219,3 +221,80 @@ TEST_CASE("console: the grave key toggles it and its character is not typed")
     CHECK(!ConsoleIsOpen());
 }
 #endif
+
+TEST_CASE("fps panel: c_showfps shows its own document, which fills its graph")
+{
+    OffscreenConsole console;
+    ConsoleRegisterVariable("c_showfps", "Show the FPS panel", ConsoleVariable{
+        [] { return std::string(FpsPanelIsVisible() ? "1" : "0"); },
+        [](const std::string& text)
+        {
+            bool show = false;
+            if (!ConsoleParseBool(text, show))
+                return false;
+            FpsPanelSetVisible(show);
+            return true;
+        } });
+    ConsoleExecute("toggle c_showfps");
+    CHECK(FpsPanelIsVisible());
+    ConsoleExecute("c_showfps");
+    CHECK(LastLineIs("c_showfps = 1  - Show the FPS panel"));
+    FpsPanelUpdate(console.ui);
+    Rml::ElementDocument* document = console.ui.GetDocument("engine/ui/fps.rml");
+    REQUIRE(document != nullptr);
+    CHECK(document->IsVisible());
+    CHECK(console.Document() == nullptr);
+    Rml::Element* graph = document->GetElementById("fps-graph");
+    REQUIRE(graph != nullptr);
+
+    const Uint64 start = SDL_GetTicks();
+    while (SDL_GetTicks() - start < 400)
+    {
+        SDL_Delay(5);
+        FpsPanelUpdate(console.ui);
+        console.ui.Update();
+    }
+    CHECK(document->GetElementById("fps-value")->GetInnerRML() != "-");
+    CHECK(document->GetElementById("fps-ms")->GetInnerRML().find("ms") != Rml::String::npos);
+    console.ui.Render();
+
+    ConsoleExecute("c_showfps off");
+    FpsPanelUpdate(console.ui);
+    CHECK(!document->IsVisible());
+    FpsPanelShutdown(console.ui);
+    ConsoleUnregister("c_showfps");
+}
+
+TEST_CASE("console: only the visible rows are in the log, and it scrolls back")
+{
+    OffscreenConsole console;
+    ConsoleClear();
+    for (int i = 0; i < 500; ++i)
+        ConsolePrintf(ConsoleLineType::Info, "row %d", i);
+    ConsoleSetOpen(true);
+    console.Frame();
+    console.Frame();
+    Rml::ElementDocument* document = console.Document();
+    REQUIRE(document != nullptr);
+    Rml::Element* lines = document->GetElementById("log-lines");
+    REQUIRE(lines != nullptr);
+    const int rows = lines->GetNumChildren();
+    CHECK(rows > 3);
+    CHECK(rows < 60);
+    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row 499");
+
+    console.Key(Rml::Input::KI_PRIOR);
+    console.Frame();
+    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row " + std::to_string(499 - (rows - 1)));
+    ConsolePrint("row 500");
+    console.Frame();
+    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row " + std::to_string(499 - (rows - 1)));
+
+    console.Key(Rml::Input::KI_NEXT);
+    console.Key(Rml::Input::KI_NEXT);
+    console.Frame();
+    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row 500");
+
+    ConsoleSetOpen(false);
+    console.Frame();
+}

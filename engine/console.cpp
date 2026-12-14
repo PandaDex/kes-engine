@@ -1,6 +1,8 @@
 #include "console.h"
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +22,9 @@ namespace
     constexpr size_t kMaxLines = 2000;
     constexpr size_t kMaxHistory = 100;
     constexpr size_t kMaxSuggestions = 10;
+    constexpr int kWheelLines = 3;
+    constexpr int kMaxRows = 256;
+    constexpr double kNewLinesInterval = 1.0 / 30.0;
 
     struct Entry
     {
@@ -49,7 +54,7 @@ namespace
         std::mutex linesMutex;
         std::deque<Line> lines;
         uint64_t nextLineId = 1;
-        bool cleared = false;
+        uint64_t linesVersion = 1;
 
         std::map<std::string, Entry> entries;
         std::vector<std::string> history;
@@ -63,10 +68,23 @@ namespace
         bool suggestionsDirty = true;
         Rml::ElementDocument* document = nullptr;
         Rml::Element* log = nullptr;
+        Rml::Element* logLines = nullptr;
+        Rml::Element* scrollbar = nullptr;
+        Rml::Element* thumb = nullptr;
         Rml::ElementFormControlInput* input = nullptr;
         Rml::Element* suggestions = nullptr;
-        uint64_t shownLineId = 0;
         InputListener listener;
+
+        // Only the visible rows are in the DOM: RmlUi lays out and walks every element of a document each frame.
+        uint64_t anchorLineId = 0; // bottom line while scrolled back, 0 follows the newest
+        float rowHeight = 0.0f;
+        int rows = 0;
+        uint64_t shownVersion = 0;
+        uint64_t shownAnchor = ~0ull;
+        int shownRows = 0;
+        uint64_t shownFirstId = 0; // ids shownFirstId..shownFirstId+children-1 are in log-lines
+        int thumbFirst = -1, thumbShown = -1, thumbTotal = -1;
+        Uint64 lastRefresh = 0;
     };
 
     State& GetState()
@@ -185,18 +203,6 @@ namespace
         return commands;
     }
 
-    bool ParseBool(const std::string& text, bool& out)
-    {
-        const std::string v = Lower(text);
-        if (v == "1" || v == "true" || v == "on" || v == "yes")
-            out = true;
-        else if (v == "0" || v == "false" || v == "off" || v == "no")
-            out = false;
-        else
-            return false;
-        return true;
-    }
-
     std::string Join(const ConsoleArgs& args, size_t first)
     {
         std::string out;
@@ -275,7 +281,7 @@ namespace
             State& state = GetState();
             const auto it = state.entries.find(Lower(args[0]));
             bool value = false;
-            if (it == state.entries.end() || !it->second.IsVariable() || !ParseBool(it->second.variable.get(), value))
+            if (it == state.entries.end() || !it->second.IsVariable() || !ConsoleParseBool(it->second.variable.get(), value))
                 return ConsolePrintf(ConsoleLineType::Error, "Not a 0/1 variable: %s", args[0].c_str());
             const Entry entry = it->second;
             if (!entry.variable.set || !entry.variable.set(value ? "0" : "1"))
@@ -359,9 +365,35 @@ namespace
         SetInputText(state.historyPos < state.history.size() ? state.history[state.historyPos] : std::string());
     }
 
+    // Positive is toward older lines.
+    void ScrollLog(int lines)
+    {
+        State& state = GetState();
+        std::lock_guard<std::mutex> lock(state.linesMutex);
+        if (state.lines.empty())
+        {
+            state.anchorLineId = 0;
+            return;
+        }
+        const int64_t front = static_cast<int64_t>(state.lines.front().id);
+        const int64_t back = static_cast<int64_t>(state.lines.back().id);
+        const int64_t bottom = state.anchorLineId ? std::clamp<int64_t>(static_cast<int64_t>(state.anchorLineId), front, back) : back;
+        const int64_t lowest = std::min(back, front + std::max(state.rows, 1) - 1);
+        const int64_t next = std::clamp<int64_t>(bottom - lines, lowest, back);
+        state.anchorLineId = next >= back ? 0 : static_cast<uint64_t>(next);
+    }
+
     void InputListener::ProcessEvent(Rml::Event& event)
     {
         State& state = GetState();
+        if (event.GetId() == Rml::EventId::Mousescroll)
+        {
+            const float delta = event.GetParameter<float>("wheel_delta_y", 0.0f);
+            if (delta != 0.0f)
+                ScrollLog(-static_cast<int>(std::lround(delta * kWheelLines)));
+            event.StopPropagation();
+            return;
+        }
         if (event.GetId() == Rml::EventId::Click)
         {
             for (Rml::Element* element = event.GetTargetElement(); element; element = element->GetParentNode())
@@ -399,9 +431,13 @@ namespace
                     state.history.erase(state.history.begin());
             }
             state.historyPos = state.history.size();
+            state.anchorLineId = 0;
+            state.lastRefresh = 0;
             SetInputText({});
             break;
         }
+        case Rml::Input::KI_PRIOR: ScrollLog(std::max(state.rows - 1, 1)); break;
+        case Rml::Input::KI_NEXT: ScrollLog(-std::max(state.rows - 1, 1)); break;
         case Rml::Input::KI_UP: StepHistory(-1); break;
         case Rml::Input::KI_DOWN: StepHistory(1); break;
         case Rml::Input::KI_TAB: Complete(); break;
@@ -416,12 +452,20 @@ namespace
         State& state = GetState();
         state.document = document;
         state.log = document ? document->GetElementById("log") : nullptr;
+        state.logLines = document ? document->GetElementById("log-lines") : nullptr;
+        state.scrollbar = document ? document->GetElementById("log-scrollbar") : nullptr;
+        state.thumb = document ? document->GetElementById("log-thumb") : nullptr;
+        state.rowHeight = 0.0f;
+        state.shownVersion = 0;
+        state.shownFirstId = 0;
+        state.thumbTotal = -1;
         state.input = document ? rmlui_dynamic_cast<Rml::ElementFormControlInput*>(document->GetElementById("input")) : nullptr;
         state.suggestions = document ? document->GetElementById("suggestions") : nullptr;
-        state.shownLineId = 0;
         state.suggestionsDirty = true;
-        if (document && (!state.log || !state.input))
-            EngineLogf("[Console] %s needs elements with ids \"log\" and \"input\".", kDocumentPath);
+        if (document && (!state.log || !state.logLines || !state.input))
+            EngineLogf("[Console] %s needs elements with ids \"log\", \"log-lines\" and \"input\".", kDocumentPath);
+        if (state.log)
+            state.log->AddEventListener(Rml::EventId::Mousescroll, &state.listener);
         if (state.input)
         {
             state.input->AddEventListener(Rml::EventId::Keydown, &state.listener);
@@ -431,44 +475,95 @@ namespace
             state.suggestions->AddEventListener(Rml::EventId::Click, &state.listener);
     }
 
-    void AppendLines()
+    void RefreshLog()
     {
         State& state = GetState();
-        if (!state.log)
-            return;
-        std::vector<Line> fresh;
-        bool cleared = false;
-        {
-            std::lock_guard<std::mutex> lock(state.linesMutex);
-            cleared = state.cleared;
-            state.cleared = false;
-            for (const Line& line : state.lines)
-            {
-                if (line.id > state.shownLineId)
-                    fresh.push_back(line);
-            }
-        }
-        if (cleared)
-            state.log->SetInnerRML("");
-        if (fresh.empty())
+        if (!state.log || !state.logLines)
             return;
 
-        const bool firstFill = state.shownLineId == 0;
-        const bool atBottom = state.log->GetScrollTop() + state.log->GetClientHeight() >= state.log->GetScrollHeight() - 4.0f;
-        for (const Line& line : fresh)
+        for (int i = 0; i < state.logLines->GetNumChildren(); ++i)
+        {
+            const float height = state.logLines->GetChild(i)->GetOffsetHeight();
+            if (height > 0.0f && (state.rowHeight <= 0.0f || height < state.rowHeight))
+                state.rowHeight = height;
+        }
+        const float viewHeight = state.log->GetClientHeight();
+        state.rows = state.rowHeight > 0.0f && viewHeight > 0.0f
+            ? std::clamp(static_cast<int>(std::ceil(viewHeight / state.rowHeight)) + 1, 1, kMaxRows)
+            : kMaxRows / 4;
+
+        Rml::Element* container = state.logLines;
+        auto makeLine = [&](const Line& line)
         {
             Rml::ElementPtr element = state.document->CreateElement("div");
             element->SetClassNames(LineClass(line.type));
             element->SetInnerRML(LineRml(line));
-            state.log->AppendChild(std::move(element));
-        }
-        state.shownLineId = fresh.back().id;
-        while (state.log->GetNumChildren() > static_cast<int>(kMaxLines))
-            state.log->RemoveChild(state.log->GetFirstChild());
-        if (atBottom || firstFill)
+            return element;
+        };
+
+        int first = 0, shown = 0, total = 0;
         {
-            state.document->UpdateDocument();
-            state.log->SetScrollTop(state.log->GetScrollHeight() - state.log->GetClientHeight());
+            std::lock_guard<std::mutex> lock(state.linesMutex);
+            const bool onlyNewLines = state.anchorLineId == state.shownAnchor && state.rows == state.shownRows;
+            if (onlyNewLines && state.linesVersion == state.shownVersion)
+                return;
+            const Uint64 now = SDL_GetPerformanceCounter();
+            if (onlyNewLines && state.shownVersion != 0 &&
+                static_cast<double>(now - state.lastRefresh) < kNewLinesInterval * static_cast<double>(SDL_GetPerformanceFrequency()))
+                return;
+            state.lastRefresh = now;
+            state.shownVersion = state.linesVersion;
+            state.shownAnchor = state.anchorLineId;
+            state.shownRows = state.rows;
+            total = static_cast<int>(state.lines.size());
+            if (total == 0)
+            {
+                while (container->GetNumChildren() > 0)
+                    container->RemoveChild(container->GetLastChild());
+            }
+            else
+            {
+                const uint64_t front = state.lines.front().id;
+                int bottom = total - 1;
+                if (state.anchorLineId)
+                    bottom = static_cast<int>(std::clamp<uint64_t>(state.anchorLineId, front, state.lines.back().id) - front);
+                first = std::max(0, bottom - state.rows + 1);
+                shown = bottom - first + 1;
+
+                // Keep the rows that stay visible; only new rows are built.
+                const uint64_t firstId = front + first, lastId = front + bottom;
+                uint64_t haveFirst = state.shownFirstId;
+                while (container->GetNumChildren() > 0 && (haveFirst < firstId || haveFirst > lastId))
+                {
+                    container->RemoveChild(container->GetFirstChild());
+                    ++haveFirst;
+                }
+                while (container->GetNumChildren() > 0 && haveFirst + container->GetNumChildren() - 1 > lastId)
+                    container->RemoveChild(container->GetLastChild());
+                const int kept = container->GetNumChildren();
+                if (kept == 0)
+                    haveFirst = lastId + 1;
+                const uint64_t haveLast = kept == 0 ? lastId : haveFirst + kept - 1;
+                for (uint64_t id = haveFirst; id-- > firstId;)
+                    container->InsertBefore(makeLine(state.lines[id - front]), container->GetFirstChild());
+                for (uint64_t id = haveLast + 1; id <= lastId; ++id)
+                    container->AppendChild(makeLine(state.lines[id - front]));
+                state.shownFirstId = firstId;
+            }
+        }
+
+        if (state.scrollbar)
+            state.scrollbar->SetClass("hidden", total <= shown);
+        if (state.thumb && total > 0 && (first != state.thumbFirst || shown != state.thumbShown || total != state.thumbTotal))
+        {
+            state.thumbFirst = first;
+            state.thumbShown = shown;
+            state.thumbTotal = total;
+            char value[32];
+            std::snprintf(value, sizeof(value), "%.3f%%", 100.0 * first / total);
+            state.thumb->SetProperty("top", value);
+            std::snprintf(value, sizeof(value), "%.3f%%", 100.0 * shown / total);
+            state.thumb->SetProperty("height", value);
         }
     }
 
@@ -520,7 +615,7 @@ void ConsoleRegisterVariable(const std::string& name, const std::string& help, b
         [value] { return std::string(*value ? "1" : "0"); },
         [value, onChanged](const std::string& text)
         {
-            if (!ParseBool(text, *value))
+            if (!ConsoleParseBool(text, *value))
                 return false;
             if (onChanged)
                 onChanged();
@@ -580,6 +675,18 @@ void ConsoleRegisterVariable(const std::string& name, const std::string& help, s
         } });
 }
 
+bool ConsoleParseBool(const std::string& text, bool& out)
+{
+    const std::string v = Lower(text);
+    if (v == "1" || v == "true" || v == "on" || v == "yes")
+        out = true;
+    else if (v == "0" || v == "false" || v == "off" || v == "no")
+        out = false;
+    else
+        return false;
+    return true;
+}
+
 void ConsoleUnregister(const std::string& name)
 {
     GetState().entries.erase(Lower(name));
@@ -606,6 +713,7 @@ void ConsolePrint(std::string_view text, ConsoleLineType type)
     state.lines.push_back(Line{ state.nextLineId++, type, Now(), std::string(text) });
     if (state.lines.size() > kMaxLines)
         state.lines.pop_front();
+    ++state.linesVersion;
 }
 
 void ConsolePrintf(ConsoleLineType type, const char* format, ...)
@@ -623,7 +731,8 @@ void ConsoleClear()
     State& state = GetState();
     std::lock_guard<std::mutex> lock(state.linesMutex);
     state.lines.clear();
-    state.cleared = true;
+    state.anchorLineId = 0;
+    ++state.linesVersion;
 }
 
 std::vector<std::string> ConsoleComplete(std::string_view prefix)
@@ -719,11 +828,12 @@ void ConsoleUpdate(UiSystem& ui)
             state.document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
             state.historyPos = state.history.size();
             state.suggestionsDirty = true;
+            state.anchorLineId = 0;
+            state.document->PullToFront();
         }
-        state.document->PullToFront();
         if (state.input && ui.GetContext()->GetFocusElement() != state.input)
             state.input->Focus();
-        AppendLines();
+        RefreshLog();
         UpdateSuggestions();
     }
     else if (state.document->IsVisible())

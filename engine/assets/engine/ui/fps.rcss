@@ -1,0 +1,46 @@
+/* Reference lines at 60 and 30 FPS for max-ms="40" in fps.rml. */
+body
+{
+    position: absolute;
+    right: 24dp;
+    bottom: 24dp;
+    width: 256dp;
+    height: auto;
+    padding: 6dp 8dp 8dp 8dp;
+    box-sizing: border-box;
+    z-index: 1500;
+    pointer-events: none;
+    background-color: #0c0e12e0;
+    border: 1dp #3a3f4a;
+    font-size: 14dp;
+    color: #d0d4db;
+}
+
+#fps-header { display: block; line-height: 22dp; margin-bottom: 4dp; }
+#fps-value { font-size: 20dp; color: #ffffff; }
+#fps-unit { color: #e0a040; margin-left: 4dp; }
+#fps-ms { float: right; color: #7a818d; }
+
+#fps-graph-frame
+{
+    position: relative;
+    height: 64dp;
+    background-color: #ffffff08;
+    border-bottom: 1dp #3a3f4a;
+}
+#fps-graph
+{
+    display: block;
+    height: 100%;
+}
+
+.fps-ref
+{
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1dp;
+    background-color: #ffffff30;
+}
+#fps-ref-60 { bottom: 41.67%; }
+#fps-ref-30 { bottom: 83.33%; }

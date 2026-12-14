@@ -507,6 +507,23 @@ namespace
     }
 }
 
+bool ReadKModelBoneCount(const char* path, uint32_t& outBoneCount)
+{
+    outBoneCount = 0;
+    std::ifstream file(std::filesystem::path(path), std::ios::binary);
+    uint32_t header[3] = {};
+    if (!file.read(reinterpret_cast<char*>(header), sizeof(header)))
+        return false;
+    if (header[0] != kKModelMagic || header[1] < 1u || header[1] > kKModelVersion)
+        return false;
+    uint32_t counts[4] = {};
+    file.seekg(header[2], std::ios::cur);
+    if (!file.read(reinterpret_cast<char*>(counts), sizeof(counts)))
+        return false;
+    outBoneCount = counts[3];
+    return true;
+}
+
 bool LoadKModelFile(const char* path, KModelData& outModel, std::string* outError)
 {
     KES_ZONE_FN(ASSETS);
