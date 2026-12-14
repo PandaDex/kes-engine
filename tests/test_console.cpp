@@ -67,6 +67,12 @@ namespace
             ui.Update();
         }
 
+        void Frames(int count)
+        {
+            for (int i = 0; i < count; ++i)
+                Frame();
+        }
+
         Rml::ElementDocument* Document() { return ui.GetDocument("engine/ui/console.rml"); }
 
         Rml::ElementFormControlInput* Input()
@@ -85,6 +91,58 @@ namespace
         {
             Input()->SetValue(text);
             Input()->DispatchEvent(Rml::EventId::Change, Rml::Dictionary{});
+        }
+    };
+
+    // Rows by position: lines above and below the view are in the DOM too.
+    struct LogView
+    {
+        Rml::Element* log = nullptr;
+        Rml::Element* lines = nullptr;
+
+        template <typename Console>
+        explicit LogView(Console& console)
+        {
+            log = console.Document()->GetElementById("log");
+            lines = console.Document()->GetElementById("log-lines");
+            REQUIRE(log != nullptr);
+            REQUIRE(lines != nullptr);
+        }
+
+        float ViewTop() const { return lines->GetParentNode()->GetAbsoluteTop() + lines->GetParentNode()->GetClientTop(); }
+        float ViewBottom() const { return ViewTop() + lines->GetParentNode()->GetClientHeight(); }
+
+        Rml::Element* Top() const
+        {
+            for (int i = 0; i < lines->GetNumChildren(); ++i)
+            {
+                Rml::Element* line = lines->GetChild(i);
+                if (line->GetAbsoluteTop() + line->GetOffsetHeight() > ViewTop() + 0.5f)
+                    return line;
+            }
+            return nullptr;
+        }
+
+        Rml::Element* Bottom() const
+        {
+            for (int i = lines->GetNumChildren() - 1; i >= 0; --i)
+            {
+                Rml::Element* line = lines->GetChild(i);
+                if (line->GetAbsoluteTop() < ViewBottom() - 0.5f)
+                    return line;
+            }
+            return nullptr;
+        }
+
+        static Rml::String Text(Rml::Element* line) { return line ? line->GetLastChild()->GetInnerRML() : Rml::String(); }
+        Rml::String TopText() const { return Text(Top()); }
+        Rml::String BottomText() const { return Text(Bottom()); }
+
+        void Wheel(float delta) const
+        {
+            Rml::Dictionary parameters;
+            parameters["wheel_delta_y"] = delta;
+            log->DispatchEvent(Rml::EventId::Mousescroll, parameters);
         }
     };
 
@@ -265,35 +323,160 @@ TEST_CASE("fps panel: c_showfps shows its own document, which fills its graph")
     ConsoleUnregister("c_showfps");
 }
 
-TEST_CASE("console: only the visible rows are in the log, and it scrolls back")
+TEST_CASE("console: only the lines around the view are in the log, and it scrolls back")
 {
     OffscreenConsole console;
     ConsoleClear();
     for (int i = 0; i < 500; ++i)
         ConsolePrintf(ConsoleLineType::Info, "row %d", i);
     ConsoleSetOpen(true);
-    console.Frame();
-    console.Frame();
-    Rml::ElementDocument* document = console.Document();
-    REQUIRE(document != nullptr);
-    Rml::Element* lines = document->GetElementById("log-lines");
-    REQUIRE(lines != nullptr);
-    const int rows = lines->GetNumChildren();
+    console.Frames(2);
+    LogView view(console);
+    const int rows = view.lines->GetNumChildren();
     CHECK(rows > 3);
     CHECK(rows < 60);
-    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row 499");
+    CHECK(view.BottomText() == "row 499");
 
     console.Key(Rml::Input::KI_PRIOR);
-    console.Frame();
-    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row " + std::to_string(499 - (rows - 1)));
+    console.Frames(2);
+    const int paged = std::stoi(view.BottomText().substr(4));
+    CHECK(paged < 498);
+    CHECK(paged > 499 - rows);
     ConsolePrint("row 500");
-    console.Frame();
-    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row " + std::to_string(499 - (rows - 1)));
+    SDL_Delay(40);
+    console.Frames(2);
+    CHECK(view.BottomText() == "row " + std::to_string(paged));
 
     console.Key(Rml::Input::KI_NEXT);
     console.Key(Rml::Input::KI_NEXT);
+    console.Frames(2);
+    CHECK(view.BottomText() == "row 500");
+
+    for (int i = 0; i < 10; ++i)
+        view.Wheel(-0.1f);
+    console.Frames(2);
+    CHECK(view.BottomText() == "row 497");
+    view.Wheel(1.0f);
+    console.Frames(2);
+    CHECK(view.BottomText() == "row 500");
+
+    for (int i = 0; i < 100; ++i)
+        console.Key(Rml::Input::KI_PRIOR);
+    console.Frames(2);
+    REQUIRE(view.Top() != nullptr);
+    CHECK(view.TopText() == "row 0");
+    CHECK(view.Top()->GetAbsoluteTop() >= view.ViewTop());
+
+    ConsoleSetOpen(false);
     console.Frame();
-    CHECK(lines->GetLastChild()->GetLastChild()->GetInnerRML() == "row 500");
+}
+
+TEST_CASE("console: an entry taller than the log can be scrolled through")
+{
+    OffscreenConsole console;
+    ConsoleClear();
+    for (int i = 0; i < 5; ++i)
+        ConsolePrintf(ConsoleLineType::Info, "before %d", i);
+    std::string tall;
+    for (int i = 0; i < 80; ++i)
+        tall += (i ? "\n" : "") + std::string("tall ") + std::to_string(i);
+    ConsolePrint(tall);
+    for (int i = 0; i < 5; ++i)
+        ConsolePrintf(ConsoleLineType::Info, "after %d", i);
+    ConsoleSetOpen(true);
+    console.Frames(2);
+    LogView view(console);
+
+    Rml::Element* entry = nullptr;
+    for (int i = 0; i < view.lines->GetNumChildren(); ++i)
+    {
+        if (view.lines->GetChild(i)->GetLastChild()->GetInnerRML().rfind("tall 0", 0) == 0)
+            entry = view.lines->GetChild(i);
+    }
+    REQUIRE(entry != nullptr);
+    REQUIRE(entry->GetOffsetHeight() > view.ViewBottom() - view.ViewTop());
+    CHECK(entry->GetAbsoluteTop() < view.ViewTop());
+
+    int steps = 0;
+    while (steps < 200 && entry->GetAbsoluteTop() < view.ViewTop())
+    {
+        view.Wheel(-1.0f);
+        console.Frames(2);
+        ++steps;
+    }
+    CHECK(steps > 2);
+    CHECK(entry->GetAbsoluteTop() >= view.ViewTop());
+    CHECK(entry->GetAbsoluteTop() < view.ViewBottom());
+
+    for (int i = 0; i < 200 && view.BottomText() != "after 4"; ++i)
+    {
+        view.Wheel(1.0f);
+        console.Frames(2);
+    }
+    CHECK(view.BottomText() == "after 4");
+
+    ConsoleSetOpen(false);
+    console.Frame();
+}
+
+TEST_CASE("console: log text with rml syntax is shown as written")
+{
+    OffscreenConsole console;
+    ConsoleClear();
+    ConsoleSetOpen(true);
+    console.Frame();
+    console.Type("echo }} {{ <b>x</b> &lt");
+    console.Key(Rml::Input::KI_RETURN);
+    console.Frame();
+    Rml::Element* lines = console.Document()->GetElementById("log-lines");
+    REQUIRE(lines != nullptr);
+    REQUIRE(lines->GetNumChildren() >= 1);
+    Rml::Element* text = lines->GetLastChild()->GetLastChild();
+    REQUIRE(text->GetNumChildren() == 1);
+    Rml::ElementText* node = rmlui_dynamic_cast<Rml::ElementText*>(text->GetFirstChild());
+    REQUIRE(node != nullptr);
+    CHECK(node->GetText() == "}} {{ <b>x</b> &lt");
+    CHECK(LastLineIs("}} {{ <b>x</b> &lt"));
+    ConsoleSetOpen(false);
+    console.Frame();
+}
+
+TEST_CASE("console: a view scrolled to the oldest lines stays full while lines expire")
+{
+    OffscreenConsole console;
+    ConsoleClear();
+    for (int i = 0; i < 2000; ++i)
+        ConsolePrintf(ConsoleLineType::Info, "old %d", i);
+    ConsoleSetOpen(true);
+    console.Frames(2);
+    LogView view(console);
+
+    Rml::Element* track = console.Document()->GetElementById("log-scrollbar");
+    Rml::Element* thumb = console.Document()->GetElementById("log-thumb");
+    REQUIRE(track != nullptr);
+    REQUIRE(thumb != nullptr);
+    const float trackHeight = track->GetClientHeight();
+    REQUIRE(trackHeight > 0.0f);
+    CHECK(thumb->GetOffsetHeight() >= 11.0f);
+    CHECK(thumb->GetOffsetTop() + thumb->GetOffsetHeight() <= trackHeight + 0.5f);
+    CHECK(thumb->GetOffsetTop() + thumb->GetOffsetHeight() >= trackHeight - 1.0f);
+
+    for (int i = 0; i < 2000; ++i)
+        console.Key(Rml::Input::KI_PRIOR);
+    console.Frames(2);
+    CHECK(thumb->GetOffsetTop() == 0.0f);
+    CHECK(view.TopText() == "old 0");
+    const int bottomBefore = std::stoi(view.BottomText().substr(4));
+
+    for (int i = 0; i < 40; ++i)
+        ConsolePrintf(ConsoleLineType::Info, "new %d", i);
+    SDL_Delay(40);
+    console.Frames(2);
+    REQUIRE(view.Top() != nullptr);
+    CHECK(view.TopText() == "old 40");
+    CHECK(view.Top()->GetAbsoluteTop() >= view.ViewTop());
+    CHECK(view.Top()->GetAbsoluteTop() < view.ViewTop() + 0.5f);
+    CHECK(std::stoi(view.BottomText().substr(4)) == bottomBefore + 40);
 
     ConsoleSetOpen(false);
     console.Frame();
