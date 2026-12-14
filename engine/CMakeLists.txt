@@ -28,6 +28,8 @@ add_library(engine ${_kes_engine_type}
     "on_screen_debug.cpp"
     "console.h"
     "console.cpp"
+    "fps_panel.h"
+    "fps_panel.cpp"
     "engine_configuration.h"
     "shared.h"
     "window.h"

@@ -17,7 +17,7 @@ model->SetAnimationClipPath("meshes/robot_walk.anim");
 
 ## Animation graphs
 
-For anything more, use an animation graph (`.ag`). Create one with **File > New > Animation Graph** and set it as the entity's `AnimGraph`. The editor previews it on the model the graph names.
+For anything more, use an animation graph (`.ag`). Create one with **File > New > Animation Graph** (or **New Asset > Animation Graph** in the Asset Browser), pick the skeletal model it animates, and set it as the entity's `AnimGraph`. The editor previews it on that model.
 
 A graph is a node network ending in one **Output Pose** node:
 

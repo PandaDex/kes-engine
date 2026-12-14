@@ -5,7 +5,10 @@
     <link type="text/rcss" href="/engine/ui/console.rcss"/>
 </head>
 <body id="kes-console">
-    <div id="log"></div>
+    <div id="log">
+        <div id="log-view"><div id="log-lines"></div></div>
+        <div id="log-scrollbar"><div id="log-thumb"></div></div>
+    </div>
     <div id="input-row">
         <span id="prompt">&gt;</span>
         <input id="input" type="text"/>

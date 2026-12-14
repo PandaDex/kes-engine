@@ -54,6 +54,7 @@ The key under Esc (`` ` ``) opens the console, in builds with debug tools. It sh
 | Enter | run the line (`;` separates commands, quotes group words) |
 | Tab | complete a command or variable name |
 | Up / Down | history |
+| Page Up / Page Down, mouse wheel | scroll the log |
 | Esc | close |
 
 Built in: `help [name]`, `find <text>`, `toggle <variable>`, `echo`, `clear`, `quit`, `map [name]`, `pause`, `ui_debugger`, `r_wireframe`, `r_disableocclusion`. A variable on its own prints its value; followed by a value it sets it.
@@ -69,7 +70,9 @@ ConsoleRegisterVariable("g_god", "God mode", &god, [] { OnGodChanged(); });
 ConsolePrint("Done", ConsoleLineType::Warning);
 ```
 
-The layout is `engine/ui/console.rml` and `console.rcss`. The document needs elements with the ids `log` and `input`; `suggestions` is optional. F7 reloads them.
+The layout is `engine/ui/console.rml` and `console.rcss`. The document needs elements with the ids `log`, `log-lines` and `input`. `log` takes the mouse wheel. `log-lines` holds the lines, and its parent is the view that clips them (`log-view` in the default layout). The code scrolls by setting `log-lines`' `bottom`. `suggestions`, `log-scrollbar` and `log-thumb` are optional. F7 reloads them. Only the lines around the view are in the document, because RmlUi lays out and walks every element of a document each frame; scrolling rebuilds them from the console's buffer. Scrolling is in pixels, so an entry taller than the view can be scrolled through. While lines keep arriving, the log refreshes at most 30 times a second.
+
+The `c_showfps` variable shows or hides the FPS panel in the bottom right corner: `c_showfps 1`, `c_showfps 0`, or `toggle c_showfps`. The panel has its own document, `engine/ui/fps.rml` and `fps.rcss`, so it stays up when the console is closed. It shows the frame rate, the average and worst frame time over the last quarter second, and a graph of the last 120 frame times. Bars are green at 60 FPS or better, amber down to 30 FPS and red below that. The graph is a `<fpsgraph>` element that draws all bars as one mesh. Its `max-ms` attribute sets the top of the scale, 40 by default, and `ok-color`, `slow-color` and `bad-color` set the colours. The 60 and 30 FPS lines in `fps.rcss` are placed for `max-ms="40"`. The ids `fps-value`, `fps-ms` and `fps-graph` are optional.
 
 ## Debug hotkeys
 

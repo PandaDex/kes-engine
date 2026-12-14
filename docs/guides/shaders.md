@@ -118,4 +118,4 @@ The Shader Graph tab in the editor builds these shaders from nodes, with a live 
 
 **Shader > Export Material** writes `materials/<name>.mat` and, when the graph drives the surface, `shaders/<name>.shader` and `shaders/<name>.slang`. The next game build compiles the shader. Save the graph (`.slangnodes`) next to the material to keep the nodes; graph files are left out of packages.
 
-The preview needs `slangc`. The editor looks under `external/slang`, on `PATH` and in `VULKAN_SDK`, or use **File > Locate slangc**.
+The preview needs `slangc`. The editor looks under `external/slang`, on `PATH` and in `VULKAN_SDK`, or use **Shader > Locate slangc**.

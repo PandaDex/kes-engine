@@ -11,6 +11,7 @@
 #include <SDL3/SDL_timer.h>
 #include "build_info.h"
 #include "console.h"
+#include "fps_panel.h"
 #include "command_line.h"
 #include "crash_reporter.h"
 #include "engine_configuration.h"
@@ -199,6 +200,16 @@ namespace
             { app.ui.SetDebuggerVisible(!app.ui.IsDebuggerVisible()); });
         ConsoleRegisterVariable("r_wireframe", "Draw the scene as wireframe", &app.sceneState.wireframe);
         ConsoleRegisterVariable("r_disableocclusion", "Turn occlusion culling off", &app.sceneState.occlusionDisabled);
+        ConsoleRegisterVariable("c_showfps", "Show the FPS panel", ConsoleVariable{
+            [] { return std::string(FpsPanelIsVisible() ? "1" : "0"); },
+            [](const std::string& text)
+            {
+                bool show = false;
+                if (!ConsoleParseBool(text, show))
+                    return false;
+                FpsPanelSetVisible(show);
+                return true;
+            } });
     }
 
     void SyncConsole(EngineApp& app)
@@ -589,6 +600,7 @@ bool EngineTick(EngineApp& app)
     SyncConsole(app);
     ConsoleUpdate(app.ui);
     SyncConsole(app);
+    FpsPanelUpdate(app.ui);
     app.ui.Update();
     ApplyCursor(app);
 
@@ -719,6 +731,7 @@ void EngineShutdown(EngineApp& app)
     // Before the world (documents call game code) and the renderer (RmlUi frees textures through it).
     OnScreenDebugShutdown(app.ui);
     ConsoleShutdown(app.ui);
+    FpsPanelShutdown(app.ui);
     ConsoleUnregisterAll();
     app.ui.Shutdown();
     LocalizationShutdown();

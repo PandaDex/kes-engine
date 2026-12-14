@@ -289,6 +289,10 @@ TEST_CASE("kmodel: round trip keeps the model")
     const std::string path = dir.File("model.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), MakeModel()));
 
+    uint32_t boneCount = 0;
+    CHECK(ReadKModelBoneCount(path.c_str(), boneCount));
+    CHECK(boneCount == 1);
+
     KModelData loaded;
     REQUIRE(LoadKModelFile(path.c_str(), loaded));
 
