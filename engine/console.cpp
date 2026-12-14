@@ -861,7 +861,10 @@ std::vector<std::string> ConsoleGetLines()
 
 void ConsoleSetOpen(bool open)
 {
-    GetState().open = open;
+    State& state = GetState();
+    state.open = open;
+    if (open)
+        state.loadFailed = false; // an explicit request retries a failed load once
 }
 
 bool ConsoleIsOpen()
@@ -878,7 +881,7 @@ bool ConsoleProcessEvent(const SDL_Event& event)
         if (event.key.scancode == SDL_SCANCODE_GRAVE)
         {
             if (!event.key.repeat)
-                state.open = !state.open;
+                ConsoleSetOpen(!state.open);
             state.swallowText = true;
             return true;
         }

@@ -481,3 +481,72 @@ TEST_CASE("console: a view scrolled to the oldest lines stays full while lines e
     ConsoleSetOpen(false);
     console.Frame();
 }
+
+TEST_CASE("fps panel and console: showing again retries a failed document load")
+{
+    OffscreenConsole console;
+    const std::string roots = KES_TEST_CONTENT_DIRS;
+    const std::string contentRoot = roots.substr(roots.find('|') + 1);
+
+    SetAssetRootOverride("missing-ui-root");
+    FpsPanelSetVisible(true);
+    FpsPanelUpdate(console.ui);
+    CHECK(!FpsPanelIsVisible());
+    CHECK(console.ui.GetDocument("engine/ui/fps.rml") == nullptr);
+    ConsoleSetOpen(true);
+    console.Frame();
+    CHECK(!ConsoleIsOpen());
+    CHECK(console.Document() == nullptr);
+
+    SetAssetRootOverride(contentRoot.c_str());
+    FpsPanelUpdate(console.ui);
+    console.Frame();
+    CHECK(console.ui.GetDocument("engine/ui/fps.rml") == nullptr);
+    CHECK(console.Document() == nullptr);
+
+    FpsPanelSetVisible(true);
+    FpsPanelUpdate(console.ui);
+    CHECK(FpsPanelIsVisible());
+    CHECK(console.ui.GetDocument("engine/ui/fps.rml") != nullptr);
+    ConsoleSetOpen(true);
+    console.Frame();
+    CHECK(ConsoleIsOpen());
+    CHECK(console.Document() != nullptr);
+
+    ConsoleSetOpen(false);
+    console.Frame();
+    FpsPanelSetVisible(false);
+    FpsPanelShutdown(console.ui);
+}
+
+TEST_CASE("fps panel: the first readout after showing covers only frames since then")
+{
+    OffscreenConsole console;
+    FpsPanelSetVisible(true);
+    FpsPanelUpdate(console.ui);
+    Rml::ElementDocument* document = console.ui.GetDocument("engine/ui/fps.rml");
+    REQUIRE(document != nullptr);
+    FpsPanelSetVisible(false);
+    for (int i = 0; i < 3; ++i)
+    {
+        SDL_Delay(300);
+        FpsPanelUpdate(console.ui);
+    }
+
+    FpsPanelSetVisible(true);
+    FpsPanelUpdate(console.ui);
+    CHECK(document->GetElementById("fps-value")->GetInnerRML() == "-");
+    const Uint64 start = SDL_GetTicks();
+    while (SDL_GetTicks() - start < 400)
+    {
+        SDL_Delay(5);
+        FpsPanelUpdate(console.ui);
+    }
+    const Rml::String text = document->GetElementById("fps-ms")->GetInnerRML();
+    const size_t max = text.find("max ");
+    REQUIRE(max != Rml::String::npos);
+    CHECK(std::stof(text.substr(max + 4)) < 150.0f);
+
+    FpsPanelSetVisible(false);
+    FpsPanelShutdown(console.ui);
+}

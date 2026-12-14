@@ -174,7 +174,10 @@ namespace
 
 void FpsPanelSetVisible(bool visible)
 {
-    GetState().visible = visible;
+    State& state = GetState();
+    state.visible = visible;
+    if (visible)
+        state.loadFailed = false; // an explicit request retries a failed load once
 }
 
 bool FpsPanelIsVisible()
@@ -210,7 +213,17 @@ void FpsPanelUpdate(UiSystem& ui)
     if (state.visible)
     {
         if (!state.document->IsVisible())
+        {
+            // The text averages from here on; the graph keeps its history.
+            state.textElapsed = 0.0;
+            state.textFrames = 0;
+            state.textPeakMs = 0.0f;
+            if (state.value)
+                state.value->SetInnerRML("-");
+            if (state.ms)
+                state.ms->SetInnerRML("");
             state.document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        }
         Refresh();
     }
     else if (state.document->IsVisible())
