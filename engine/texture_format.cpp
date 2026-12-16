@@ -13,7 +13,8 @@ namespace
 
     std::string Lower(std::string value)
     {
-        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c)
+            { return (char)std::tolower(c); });
         return value;
     }
 
@@ -177,7 +178,7 @@ void ParseTextureGroups(const std::string& text, std::vector<TextureGroup>& grou
 {
     TextureGroupSettings* current = nullptr;
     ForEachLine(text, [&](const std::string& line)
-    {
+        {
         if (line.front() == '[' && line.back() == ']')
         {
             current = nullptr;
@@ -199,8 +200,7 @@ void ParseTextureGroups(const std::string& text, std::vector<TextureGroup>& grou
         }
         const size_t eq = line.find('=');
         if (current && eq != std::string::npos)
-            ApplySettingKey(Trim(line.substr(0, eq)), Trim(line.substr(eq + 1)), *current);
-    });
+            ApplySettingKey(Trim(line.substr(0, eq)), Trim(line.substr(eq + 1)), *current); });
 }
 
 const TextureGroup* FindTextureGroup(const std::vector<TextureGroup>& groups, const std::string& name)
@@ -279,7 +279,7 @@ TextureSettings ParseTextureSettings(const std::string& text)
 {
     TextureSettings settings;
     ForEachLine(text, [&](const std::string& line)
-    {
+        {
         const size_t eq = line.find('=');
         if (eq == std::string::npos)
             return;
@@ -288,29 +288,52 @@ TextureSettings ParseTextureSettings(const std::string& text)
         if (Lower(key) == "group")
             settings.group = value;
         else
-            settings.overrides |= ApplySettingKey(key, value, settings.values);
-    });
+            settings.overrides |= ApplySettingKey(key, value, settings.values); });
     return settings;
 }
 
-const char* TextureCompressionName(TextureCompression value) { return EnumName(value, kCompressionNames); }
-const char* TextureMipGenName(TextureMipGen value) { return EnumName(value, kMipGenNames); }
-const char* TextureFilterName(TextureFilter value) { return EnumName(value, kFilterNames); }
-const char* TextureAddressName(TextureAddress value) { return EnumName(value, kAddressNames); }
-bool ParseTextureCompression(const std::string& name, TextureCompression& out) { return ParseEnum(name, kCompressionNames, out); }
-bool ParseTextureMipGen(const std::string& name, TextureMipGen& out) { return ParseEnum(name, kMipGenNames, out); }
-bool ParseTextureFilter(const std::string& name, TextureFilter& out) { return ParseEnum(name, kFilterNames, out); }
-bool ParseTextureAddress(const std::string& name, TextureAddress& out) { return ParseEnum(name, kAddressNames, out); }
+const char* TextureCompressionName(TextureCompression value)
+{
+    return EnumName(value, kCompressionNames);
+}
+const char* TextureMipGenName(TextureMipGen value)
+{
+    return EnumName(value, kMipGenNames);
+}
+const char* TextureFilterName(TextureFilter value)
+{
+    return EnumName(value, kFilterNames);
+}
+const char* TextureAddressName(TextureAddress value)
+{
+    return EnumName(value, kAddressNames);
+}
+bool ParseTextureCompression(const std::string& name, TextureCompression& out)
+{
+    return ParseEnum(name, kCompressionNames, out);
+}
+bool ParseTextureMipGen(const std::string& name, TextureMipGen& out)
+{
+    return ParseEnum(name, kMipGenNames, out);
+}
+bool ParseTextureFilter(const std::string& name, TextureFilter& out)
+{
+    return ParseEnum(name, kFilterNames, out);
+}
+bool ParseTextureAddress(const std::string& name, TextureAddress& out)
+{
+    return ParseEnum(name, kAddressNames, out);
+}
 
 const char* TexturePixelFormatName(TexturePixelFormat value)
 {
     switch (value)
     {
     case TexturePixelFormat::RGBA8: return "RGBA8";
-    case TexturePixelFormat::BC1: return "BC1";
-    case TexturePixelFormat::BC4: return "BC4";
-    case TexturePixelFormat::BC5: return "BC5";
-    case TexturePixelFormat::BC7: return "BC7";
+    case TexturePixelFormat::BC1:   return "BC1";
+    case TexturePixelFormat::BC4:   return "BC4";
+    case TexturePixelFormat::BC5:   return "BC5";
+    case TexturePixelFormat::BC7:   return "BC7";
     }
     return "?";
 }
@@ -326,9 +349,9 @@ uint32_t TextureBlockBytes(TexturePixelFormat format)
     {
     case TexturePixelFormat::RGBA8: return 4;
     case TexturePixelFormat::BC1:
-    case TexturePixelFormat::BC4: return 8;
+    case TexturePixelFormat::BC4:   return 8;
     case TexturePixelFormat::BC5:
-    case TexturePixelFormat::BC7: return 16;
+    case TexturePixelFormat::BC7:   return 16;
     }
     return 0;
 }

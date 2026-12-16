@@ -370,7 +370,10 @@ namespace render
         std::vector<DecalTileUpload> uploads; // filled by UpdateDecals; the backend copies and clears them
     };
     TexturePixelFormat DecalAtlasFormat(int layer, bool blockCompressed);
-    inline bool DecalAtlasSrgb(int layer) { return layer == DecalAtlas_Base; }
+    inline bool DecalAtlasSrgb(int layer)
+    {
+        return layer == DecalAtlas_Base;
+    }
     void InvalidateDecalAtlas(DecalAtlas& atlas);
     // Copies blocks when format and size already match, else decodes, resamples and re-encodes.
     bool BuildDecalTile(const TextureFileData& texture, int layer, int size, bool blockCompressed, std::vector<MipLevel>& outMips);
@@ -391,7 +394,7 @@ namespace render
     };
     void FillWaterConstants(SceneCBData& cb, const Scene& scene);
     void SetRefractionAvailability(SceneCBData& cb, bool color, bool depth);
-    template <typename DrawItems>
+    template<typename DrawItems>
     bool AnyRefractiveDraw(const DrawItems& items)
     {
         for (const auto& item : items)
@@ -409,7 +412,7 @@ namespace render
     void UpdateDecals(FrameSetup& out, const AssetSystem& assets);
 
     // Skinned objects have no bounds here: a generous sphere at their origin.
-    template <typename DrawItemT, typename CastsShadowsFn>
+    template<typename DrawItemT, typename CastsShadowsFn>
     void GatherShadowCasters(const std::vector<DrawItemT>& items, CastsShadowsFn castsShadows, std::vector<ShadowCaster>& out)
     {
         out.clear();

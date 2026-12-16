@@ -301,7 +301,8 @@ namespace render
 
         if (!blockCompressed)
         {
-            const TextureUsage usage = layer == DecalAtlas_Base ? TextureUsage::Color : layer == DecalAtlas_Normal ? TextureUsage::Normal : TextureUsage::Linear;
+            const TextureUsage usage = layer == DecalAtlas_Base ? TextureUsage::Color : layer == DecalAtlas_Normal ? TextureUsage::Normal
+                                                                                                                   : TextureUsage::Linear;
             GenerateMips(tilePixels, static_cast<uint32_t>(size), static_cast<uint32_t>(size), usage, outMips);
             if (outMips.size() < static_cast<size_t>(kDecalAtlasMips))
                 return false;
@@ -311,7 +312,8 @@ namespace render
 
         TextureGroupSettings settings;
         settings.compression = layer == DecalAtlas_Normal ? TextureCompression::NormalMap
-            : layer == DecalAtlas_Mask ? TextureCompression::Masks : TextureCompression::Default;
+            : layer == DecalAtlas_Mask                    ? TextureCompression::Masks
+                                                          : TextureCompression::Default;
         settings.srgb = srgb;
         settings.mipGen = TextureMipGen::Box;
         TextureFileData cooked;

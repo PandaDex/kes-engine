@@ -39,10 +39,9 @@ namespace
         for (uint32_t t = 0; t < threads; ++t)
         {
             workers.emplace_back([&]
-            {
+                {
                 for (uint32_t i = next++; i < count; i = next++)
-                    fn(i);
-            });
+                    fn(i); });
         }
         for (std::thread& worker : workers)
             worker.join();
@@ -53,11 +52,26 @@ namespace
         float x, y, z;
     };
 
-    Vec3 operator*(const Vec3& v, float s) { return { v.x * s, v.y * s, v.z * s }; }
-    Vec3 operator+(const Vec3& a, const Vec3& b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
-    Vec3 operator-(const Vec3& a, const Vec3& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
-    float Dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-    Vec3 Cross(const Vec3& a, const Vec3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+    Vec3 operator*(const Vec3& v, float s)
+    {
+        return { v.x * s, v.y * s, v.z * s };
+    }
+    Vec3 operator+(const Vec3& a, const Vec3& b)
+    {
+        return { a.x + b.x, a.y + b.y, a.z + b.z };
+    }
+    Vec3 operator-(const Vec3& a, const Vec3& b)
+    {
+        return { a.x - b.x, a.y - b.y, a.z - b.z };
+    }
+    float Dot(const Vec3& a, const Vec3& b)
+    {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
+    Vec3 Cross(const Vec3& a, const Vec3& b)
+    {
+        return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+    }
     Vec3 Normalize(const Vec3& v)
     {
         const float length = std::sqrt(Dot(v, v));
@@ -169,7 +183,7 @@ namespace
         const uint32_t size = cube.size;
         // 2x2 samples per texel: near the poles one texel covers many source pixels.
         ParallelFor(6 * size, [&](uint32_t job)
-        {
+            {
             const int face = static_cast<int>(job / size);
             const uint32_t y = job % size;
             std::vector<float>& texels = cube.faces[face][0];
@@ -189,8 +203,7 @@ namespace
                 dst[0] = sum.x * 0.25f;
                 dst[1] = sum.y * 0.25f;
                 dst[2] = sum.z * 0.25f;
-            }
-        });
+            } });
     }
 
     void BuildCubeMips(Cube& cube)
@@ -268,7 +281,7 @@ namespace
             }
 
         ParallelFor(static_cast<uint32_t>(jobs.size()), [&](uint32_t index)
-        {
+            {
             const Job& job = jobs[index];
             const uint32_t s = cube.MipSize(job.mip);
             const uint32_t blocks = (s + 3) / 4;
@@ -288,8 +301,7 @@ namespace
                     }
                 }
                 CompressBlockBC6(block, 12, dst + bx * 16u, options);
-            }
-        });
+            } });
         DestroyOptionsBC6(options);
         return true;
     }
@@ -322,7 +334,7 @@ namespace
                 jobs.push_back({ face, mip });
 
         ParallelFor(static_cast<uint32_t>(jobs.size()), [&](uint32_t index)
-        {
+            {
             const Job& job = jobs[index];
             const uint32_t s = std::max(kSpecularFaceSize >> job.mip, 1u);
             const float roughness = static_cast<float>(job.mip) / static_cast<float>(kSpecularMipCount - 1);
@@ -377,8 +389,7 @@ namespace
                     texel[2] = EnvironmentFloatToHalf(color.z);
                     texel[3] = 0x3C00u;
                 }
-            }
-        });
+            } });
     }
 
     // Same projection as render::BuildEnvironment: SH9, cosine-convolved, / pi.

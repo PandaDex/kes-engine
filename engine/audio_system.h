@@ -45,9 +45,9 @@ struct AudioStreamDesc
 {
     int sampleRate = 48000;
     int channels = 1;
-    float bufferSeconds = 1.0f;       // ring capacity; the oldest audio is dropped beyond it
+    float bufferSeconds = 1.0f; // ring capacity; the oldest audio is dropped beyond it
     float prebufferSeconds = 0.06f;
-    float maxLatencySeconds = 0.3f;   // more queued than this skips ahead to catch up
+    float maxLatencySeconds = 0.3f; // more queued than this skips ahead to catch up
     float volume = 1.0f;
     AudioBus bus = AudioBus::Voice;
     bool spatial = false;

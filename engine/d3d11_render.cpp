@@ -601,7 +601,6 @@ namespace kes::d3d11
 
     static bool CreateDeviceAndSwapChain(Renderer& r, HWND hwnd)
     {
-
         UINT deviceFlags = 0;
 #ifdef _DEBUG
         deviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -873,7 +872,8 @@ namespace kes::d3d11
 
         auto address = [](bool clamp, bool mirror)
         {
-            return clamp ? D3D11_TEXTURE_ADDRESS_CLAMP : mirror ? D3D11_TEXTURE_ADDRESS_MIRROR : D3D11_TEXTURE_ADDRESS_WRAP;
+            return clamp ? D3D11_TEXTURE_ADDRESS_CLAMP : mirror ? D3D11_TEXTURE_ADDRESS_MIRROR
+                                                                : D3D11_TEXTURE_ADDRESS_WRAP;
         };
         const int anisotropy = std::clamp(r.options.anisotropy, 1, 16);
         D3D11_SAMPLER_DESC samp = {};
@@ -1454,8 +1454,9 @@ namespace kes::d3d11
                 desc.MipLevels = static_cast<UINT>(render::kDecalAtlasMips);
                 desc.ArraySize = 1;
                 desc.Format = pixelFormat == TexturePixelFormat::RGBA8 ? (render::DecalAtlasSrgb(layer) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM)
-                    : layer == render::DecalAtlas_Base ? DXGI_FORMAT_BC7_UNORM_SRGB
-                    : layer == render::DecalAtlas_Normal ? DXGI_FORMAT_BC5_UNORM : DXGI_FORMAT_BC7_UNORM;
+                    : layer == render::DecalAtlas_Base                 ? DXGI_FORMAT_BC7_UNORM_SRGB
+                    : layer == render::DecalAtlas_Normal               ? DXGI_FORMAT_BC5_UNORM
+                                                                       : DXGI_FORMAT_BC7_UNORM;
                 desc.SampleDesc.Count = 1;
                 desc.Usage = D3D11_USAGE_DEFAULT;
                 desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -1541,10 +1542,10 @@ namespace kes::d3d11
             DXGI_FORMAT format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
             switch (file.format)
             {
-            case TexturePixelFormat::BC1: format = srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM; break;
-            case TexturePixelFormat::BC4: format = DXGI_FORMAT_BC4_UNORM; break;
-            case TexturePixelFormat::BC5: format = DXGI_FORMAT_BC5_UNORM; break;
-            case TexturePixelFormat::BC7: format = srgb ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM; break;
+            case TexturePixelFormat::BC1:   format = srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM; break;
+            case TexturePixelFormat::BC4:   format = DXGI_FORMAT_BC4_UNORM; break;
+            case TexturePixelFormat::BC5:   format = DXGI_FORMAT_BC5_UNORM; break;
+            case TexturePixelFormat::BC7:   format = srgb ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM; break;
             case TexturePixelFormat::RGBA8: break;
             }
             CreateTexture2D(r, levels, format, texture, file.format);
@@ -2220,8 +2221,10 @@ namespace kes::d3d11
                                                : (wireframe && !prepass ? (doubleSided ? r.wireNoCullRS : r.wireRS)
                                                                         : (doubleSided ? r.solidNoCullRS : r.solidRS));
         ID3D11InputLayout* layout = r.meshLayout;
-        ID3D11VertexShader* vs = shadowPass ? r.shadowVS : prepass ? r.prepassVS : r.meshVS;
-        ID3D11PixelShader* ps = shadowPass ? r.shadowPS : prepass ? r.prepassPS : r.meshPS;
+        ID3D11VertexShader* vs = shadowPass ? r.shadowVS : prepass ? r.prepassVS
+                                                                   : r.meshVS;
+        ID3D11PixelShader* ps = shadowPass ? r.shadowPS : prepass ? r.prepassPS
+                                                                  : r.meshPS;
         if (!shadowPass && !prepass && item.material && item.material->shader != 0)
         {
             if (GPUShaderProgram* custom = GetOrCompileShaderProgram(r, item.material->shader, assets))
@@ -2761,7 +2764,8 @@ namespace kes::d3d11
 
         if (r.cascadeShadows.srv && r.localShadows.srv)
         {
-            render::GatherShadowCasters(opaqueItems, [](const MaterialData* m) { return CastsShadows(m); }, r.shadowCasters);
+            render::GatherShadowCasters(opaqueItems, [](const MaterialData* m)
+                { return CastsShadows(m); }, r.shadowCasters);
             render::UpdateLocalShadows(r.frame, r.shadowCasters);
         }
         const bool refraction = r.refractionSRV && render::AnyRefractiveDraw(transparentItems);
@@ -3103,7 +3107,7 @@ namespace kes::d3d11
             if (!UploadDynamic(r, r.debugCB, &constants, sizeof(constants)))
                 break;
             r.context->IASetPrimitiveTopology(batch.topology == DebugTopology::Lines ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST
-                                                                                    : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                                                                                     : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             r.context->Draw(std::min(batch.vertexCount, vertexCount - batch.firstVertex), batch.firstVertex);
         }
 

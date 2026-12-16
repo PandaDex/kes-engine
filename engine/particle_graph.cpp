@@ -301,13 +301,39 @@ namespace
     int OpCodeOf(const std::string& type)
     {
         static const std::unordered_map<std::string, int> codes = {
-            { "Add", OpAdd }, { "Subtract", OpSubtract }, { "Multiply", OpMultiply }, { "Divide", OpDivide }, { "Min", OpMin },
-            { "Max", OpMax }, { "Power", OpPower }, { "Lerp", OpLerp }, { "Clamp", OpClamp }, { "Saturate", OpSaturate },
-            { "Abs", OpAbs }, { "Negate", OpNegate }, { "OneMinus", OpOneMinus }, { "Sin", OpSin }, { "Cos", OpCos },
-            { "Frac", OpFrac }, { "Floor", OpFloor }, { "Sqrt", OpSqrt }, { "Step", OpStep }, { "Smoothstep", OpSmoothstep },
-            { "Remap", OpRemap }, { "Length", OpLength }, { "Normalize", OpNormalize }, { "Dot", OpDot }, { "Cross", OpCross },
-            { "Distance", OpDistance }, { "MakeVector", OpMake3 }, { "MakeColor", OpMake4 }, { "Split", OpSplit },
-            { "RandomRange", OpRandom }, { "Curve", OpCurve }, { "Gradient", OpGradient }, { "SineWave", OpSine },
+            { "Add", OpAdd },
+            { "Subtract", OpSubtract },
+            { "Multiply", OpMultiply },
+            { "Divide", OpDivide },
+            { "Min", OpMin },
+            { "Max", OpMax },
+            { "Power", OpPower },
+            { "Lerp", OpLerp },
+            { "Clamp", OpClamp },
+            { "Saturate", OpSaturate },
+            { "Abs", OpAbs },
+            { "Negate", OpNegate },
+            { "OneMinus", OpOneMinus },
+            { "Sin", OpSin },
+            { "Cos", OpCos },
+            { "Frac", OpFrac },
+            { "Floor", OpFloor },
+            { "Sqrt", OpSqrt },
+            { "Step", OpStep },
+            { "Smoothstep", OpSmoothstep },
+            { "Remap", OpRemap },
+            { "Length", OpLength },
+            { "Normalize", OpNormalize },
+            { "Dot", OpDot },
+            { "Cross", OpCross },
+            { "Distance", OpDistance },
+            { "MakeVector", OpMake3 },
+            { "MakeColor", OpMake4 },
+            { "Split", OpSplit },
+            { "RandomRange", OpRandom },
+            { "Curve", OpCurve },
+            { "Gradient", OpGradient },
+            { "SineWave", OpSine },
         };
         auto it = codes.find(type);
         return it == codes.end() ? -1 : it->second;
@@ -389,7 +415,8 @@ float ParticleValueNoise(float x, float y, float z)
         for (int dy = 0; dy < 2; ++dy)
             for (int dx = 0; dx < 2; ++dx)
                 c[dz][dy][dx] = LatticeValue(ix + dx, iy + dy, iz + dz);
-    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+    auto lerp = [](float a, float b, float t)
+    { return a + (b - a) * t; };
     const float y0 = lerp(lerp(c[0][0][0], c[0][0][1], tx), lerp(c[0][1][0], c[0][1][1], tx), ty);
     const float y1 = lerp(lerp(c[1][0][0], c[1][0][1], tx), lerp(c[1][1][0], c[1][1][1], tx), ty);
     return lerp(y0, y1, tz);
@@ -666,7 +693,8 @@ bool ParticleGraphProgram::Compile(const ParticleGraphData& graph, const Particl
                     if (f.size() >= 2)
                         op.curve.push_back({ f[0], f[1] });
                 }
-                std::sort(op.curve.begin(), op.curve.end(), [](const ParticleCurveKey& a, const ParticleCurveKey& b) { return a.time < b.time; });
+                std::sort(op.curve.begin(), op.curve.end(), [](const ParticleCurveKey& a, const ParticleCurveKey& b)
+                    { return a.time < b.time; });
             }
             else if (code == OpGradient)
             {
@@ -682,7 +710,8 @@ bool ParticleGraphProgram::Compile(const ParticleGraphData& graph, const Particl
                     op.gradient.push_back(k);
                 }
                 std::sort(op.gradient.begin(), op.gradient.end(),
-                    [](const ParticleGradientKey& a, const ParticleGradientKey& b) { return a.time < b.time; });
+                    [](const ParticleGradientKey& a, const ParticleGradientKey& b)
+                    { return a.time < b.time; });
             }
         }
     }
@@ -702,9 +731,12 @@ void ParticleGraphProgram::Run(const ParticleEvalContext& ctx, uint32_t begin, u
     thread_local std::vector<float> scratch;
     scratch.resize(static_cast<size_t>(std::max(slotCount, 1)) * kLanes * 4);
     float* slots = scratch.data();
-    auto slotPtr = [&](int slot, int lane) { return slots + (static_cast<size_t>(slot) * kLanes + static_cast<size_t>(lane)) * 4; };
-    auto fetch = [&](const Source& s, int lane) -> const float* { return s.slot >= 0 ? slotPtr(s.slot, lane) : s.value; };
-    auto splat = [](float* o, float v) { o[0] = o[1] = o[2] = o[3] = v; };
+    auto slotPtr = [&](int slot, int lane)
+    { return slots + (static_cast<size_t>(slot) * kLanes + static_cast<size_t>(lane)) * 4; };
+    auto fetch = [&](const Source& s, int lane) -> const float*
+    { return s.slot >= 0 ? slotPtr(s.slot, lane) : s.value; };
+    auto splat = [](float* o, float v)
+    { o[0] = o[1] = o[2] = o[3] = v; };
     auto len = [](const float* v, int dim)
     {
         float sum = 0.0f;
@@ -754,35 +786,92 @@ void ParticleGraphProgram::Run(const ParticleEvalContext& ctx, uint32_t begin, u
                     }
                     break;
                 case OpEmitterTime: splat(o, ctx.emitterTime); break;
-                case OpLoopTime: splat(o, ctx.loopTime); break;
-                case OpDeltaTime: splat(o, ctx.deltaTime); break;
+                case OpLoopTime:    splat(o, ctx.loopTime); break;
+                case OpDeltaTime:   splat(o, ctx.deltaTime); break;
                 case OpEmitterPosition:
                     o[0] = ctx.emitterPosition[0];
                     o[1] = ctx.emitterPosition[1];
                     o[2] = ctx.emitterPosition[2];
                     o[3] = 0.0f;
                     break;
-                case OpUser: splat(o, op.user >= 0 && ctx.userValues ? ctx.userValues[op.user] : 0.0f); break;
+                case OpUser:     splat(o, op.user >= 0 && ctx.userValues ? ctx.userValues[op.user] : 0.0f); break;
                 case OpConstant: std::copy(op.constant, op.constant + 4, o); break;
-                case OpAdd: for (int k = 0; k < 4; ++k) o[k] = a[k] + b[k]; break;
-                case OpSubtract: for (int k = 0; k < 4; ++k) o[k] = a[k] - b[k]; break;
-                case OpMultiply: for (int k = 0; k < 4; ++k) o[k] = a[k] * b[k]; break;
-                case OpDivide: for (int k = 0; k < 4; ++k) o[k] = std::fabs(b[k]) > 1e-12f ? a[k] / b[k] : 0.0f; break;
-                case OpMin: for (int k = 0; k < 4; ++k) o[k] = std::min(a[k], b[k]); break;
-                case OpMax: for (int k = 0; k < 4; ++k) o[k] = std::max(a[k], b[k]); break;
-                case OpPower: for (int k = 0; k < 4; ++k) o[k] = std::pow(std::max(a[k], 0.0f), b[k]); break;
-                case OpLerp: for (int k = 0; k < 4; ++k) o[k] = a[k] + (b[k] - a[k]) * c[k]; break;
-                case OpClamp: for (int k = 0; k < 4; ++k) o[k] = std::min(std::max(a[k], b[k]), c[k]); break;
-                case OpSaturate: for (int k = 0; k < 4; ++k) o[k] = std::min(std::max(a[k], 0.0f), 1.0f); break;
-                case OpAbs: for (int k = 0; k < 4; ++k) o[k] = std::fabs(a[k]); break;
-                case OpNegate: for (int k = 0; k < 4; ++k) o[k] = -a[k]; break;
-                case OpOneMinus: for (int k = 0; k < 4; ++k) o[k] = 1.0f - a[k]; break;
-                case OpSin: for (int k = 0; k < 4; ++k) o[k] = std::sin(a[k]); break;
-                case OpCos: for (int k = 0; k < 4; ++k) o[k] = std::cos(a[k]); break;
-                case OpFrac: for (int k = 0; k < 4; ++k) o[k] = a[k] - std::floor(a[k]); break;
-                case OpFloor: for (int k = 0; k < 4; ++k) o[k] = std::floor(a[k]); break;
-                case OpSqrt: for (int k = 0; k < 4; ++k) o[k] = std::sqrt(std::max(a[k], 0.0f)); break;
-                case OpStep: for (int k = 0; k < 4; ++k) o[k] = b[k] >= a[k] ? 1.0f : 0.0f; break;
+                case OpAdd:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = a[k] + b[k];
+                    break;
+                case OpSubtract:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = a[k] - b[k];
+                    break;
+                case OpMultiply:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = a[k] * b[k];
+                    break;
+                case OpDivide:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::fabs(b[k]) > 1e-12f ? a[k] / b[k] : 0.0f;
+                    break;
+                case OpMin:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::min(a[k], b[k]);
+                    break;
+                case OpMax:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::max(a[k], b[k]);
+                    break;
+                case OpPower:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::pow(std::max(a[k], 0.0f), b[k]);
+                    break;
+                case OpLerp:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = a[k] + (b[k] - a[k]) * c[k];
+                    break;
+                case OpClamp:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::min(std::max(a[k], b[k]), c[k]);
+                    break;
+                case OpSaturate:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::min(std::max(a[k], 0.0f), 1.0f);
+                    break;
+                case OpAbs:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::fabs(a[k]);
+                    break;
+                case OpNegate:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = -a[k];
+                    break;
+                case OpOneMinus:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = 1.0f - a[k];
+                    break;
+                case OpSin:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::sin(a[k]);
+                    break;
+                case OpCos:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::cos(a[k]);
+                    break;
+                case OpFrac:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = a[k] - std::floor(a[k]);
+                    break;
+                case OpFloor:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::floor(a[k]);
+                    break;
+                case OpSqrt:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = std::sqrt(std::max(a[k], 0.0f));
+                    break;
+                case OpStep:
+                    for (int k = 0; k < 4; ++k)
+                        o[k] = b[k] >= a[k] ? 1.0f : 0.0f;
+                    break;
                 case OpSmoothstep:
                     for (int k = 0; k < 4; ++k)
                     {
@@ -883,9 +972,9 @@ void ParticleGraphProgram::Run(const ParticleEvalContext& ctx, uint32_t begin, u
                     ParticleVectorNoise(a[0] * b[0], a[1] * b[0], a[2] * b[0], o);
                     o[3] = 0.0f;
                     break;
-                case OpCurve: splat(o, EvaluateParticleCurve(op.curve, a[0])); break;
+                case OpCurve:    splat(o, EvaluateParticleCurve(op.curve, a[0])); break;
                 case OpGradient: EvaluateParticleGradient(op.gradient, a[0], o); break;
-                default: splat(o, 0.0f); break;
+                default:         splat(o, 0.0f); break;
                 }
             }
         }

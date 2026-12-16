@@ -143,8 +143,7 @@ void BuildParticleSpriteGeometry(const ParticleSpriteSettings& settings, std::ve
             {
                 const float da = (a.position[0] - eye.x) * fwd.x + (a.position[1] - eye.y) * fwd.y + (a.position[2] - eye.z) * fwd.z;
                 const float db = (b.position[0] - eye.x) * fwd.x + (b.position[1] - eye.y) * fwd.y + (b.position[2] - eye.z) * fwd.z;
-                return da > db;
-            });
+                return da > db; });
     }
 
     const int frames = settings.columns * settings.rows;
@@ -563,11 +562,11 @@ void ParticleSystemInstance::Evaluate(size_t emitter, const ParticleValue& value
             float x = 0.0f;
             switch (value.input)
             {
-            case ParticleCurveInput::NormalizedAge: x = perParticle ? s[ParticleAttr::NormalizedAge][p] : loopNorm; break;
-            case ParticleCurveInput::Age: x = perParticle ? s[ParticleAttr::Age][p] : e.time; break;
-            case ParticleCurveInput::Speed: x = perParticle ? Vector3Length(Read3(s, ParticleAttr::Velocity, p)) : 0.0f; break;
-            case ParticleCurveInput::Random: x = perParticle ? s[ParticleAttr::Random][p] : ParticleHash01(frameCounter ^ salt); break;
-            case ParticleCurveInput::EmitterTime: x = e.time; break;
+            case ParticleCurveInput::NormalizedAge:      x = perParticle ? s[ParticleAttr::NormalizedAge][p] : loopNorm; break;
+            case ParticleCurveInput::Age:                x = perParticle ? s[ParticleAttr::Age][p] : e.time; break;
+            case ParticleCurveInput::Speed:              x = perParticle ? Vector3Length(Read3(s, ParticleAttr::Velocity, p)) : 0.0f; break;
+            case ParticleCurveInput::Random:             x = perParticle ? s[ParticleAttr::Random][p] : ParticleHash01(frameCounter ^ salt); break;
+            case ParticleCurveInput::EmitterTime:        x = e.time; break;
             case ParticleCurveInput::NormalizedLoopTime: x = loopNorm; break;
             }
             float* o = out + i * 4;
@@ -858,7 +857,8 @@ void ParticleSystemInstance::UpdateParticles(size_t index, float dt, const IPart
     if (e.count == 0)
         return;
 
-    auto isPostIntegrate = [](const std::string& type) { return type == "Collision" || type == "KillVolume"; };
+    auto isPostIntegrate = [](const std::string& type)
+    { return type == "Collision" || type == "KillVolume"; };
     for (size_t m = 0; m < d.modules.size(); ++m)
     {
         const ParticleModuleData& module = d.modules[m];
@@ -893,9 +893,12 @@ void ParticleSystemInstance::RunModule(size_t emitterIndex, size_t moduleIndex, 
     const std::string& type = module.type;
     const bool spawnStage = module.stage == ParticleStage::ParticleSpawn;
     const uint32_t end = begin + count;
-    auto param = [&](const char* name, int slot) { return EvaluateParam(emitterIndex, module, ms.salt, name, begin, count, true, slot); };
-    auto vec = [](const float* values, uint32_t k) { return Vector3(values[k * 4], values[k * 4 + 1], values[k * 4 + 2]); };
-    auto id = [&](uint32_t i) { return static_cast<uint32_t>(s[ParticleAttr::Id][i]) ^ e.seed; };
+    auto param = [&](const char* name, int slot)
+    { return EvaluateParam(emitterIndex, module, ms.salt, name, begin, count, true, slot); };
+    auto vec = [](const float* values, uint32_t k)
+    { return Vector3(values[k * 4], values[k * 4 + 1], values[k * 4 + 2]); };
+    auto id = [&](uint32_t i)
+    { return static_cast<uint32_t>(s[ParticleAttr::Id][i]) ^ e.seed; };
     const Vector3 center = d.localSpace ? Vector3() : position;
 
     if (type == "InitializeParticle")
@@ -946,9 +949,12 @@ void ParticleSystemInstance::RunModule(size_t emitterIndex, size_t moduleIndex, 
                 {
                     const int axis = static_cast<int>(Rand(pid, ms.salt, 3) * 3.0f) % 3;
                     const float sign = Rand(pid, ms.salt, 4) < 0.5f ? -1.0f : 1.0f;
-                    if (axis == 0) p.x = half.x * sign;
-                    else if (axis == 1) p.y = half.y * sign;
-                    else p.z = half.z * sign;
+                    if (axis == 0)
+                        p.x = half.x * sign;
+                    else if (axis == 1)
+                        p.y = half.y * sign;
+                    else
+                        p.z = half.z * sign;
                 }
             }
             else if (shape == "Cylinder" || shape == "Ring")
@@ -1337,7 +1343,8 @@ void ParticleSystemInstance::ExtractRibbon(size_t emitter, const ParticleRendere
     for (uint32_t i = 0; i < e.count; ++i)
         order[i] = i;
     // Newest particle first: the trail starts at the emitter.
-    std::sort(order.begin(), order.end(), [s](uint32_t a, uint32_t b) { return s[ParticleAttr::Id][a] > s[ParticleAttr::Id][b]; });
+    std::sort(order.begin(), order.end(), [s](uint32_t a, uint32_t b)
+        { return s[ParticleAttr::Id][a] > s[ParticleAttr::Id][b]; });
     out.reserve(out.size() + e.count);
     for (uint32_t i : order)
     {
@@ -1454,8 +1461,10 @@ void ParticleSystemInstance::ExtractLights(size_t emitter, const ParticleRendere
         std::vector<size_t> order(count);
         for (size_t k = 0; k < count; ++k)
             order[k] = k;
-        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return lightOwner[a] < lightOwner[b]; });
-        auto energy = [](const ParticleLightInstance& l) { return l.color[0] + l.color[1] + l.color[2]; };
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b)
+            { return lightOwner[a] < lightOwner[b]; });
+        auto energy = [](const ParticleLightInstance& l)
+        { return l.color[0] + l.color[1] + l.color[2]; };
         float total = 0.0f, kept = 0.0f;
         std::vector<ParticleLightInstance> selected;
         selected.reserve(size_t(maxLights));

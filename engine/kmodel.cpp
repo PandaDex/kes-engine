@@ -432,7 +432,7 @@ namespace
         const int32_t boneCount = (int32_t)model.bones.size();
 
         const auto checkGeometry = [&](const KModelMesh& mesh, const std::vector<uint32_t>& indices,
-            const std::vector<KModelPrimitive>& primitives) -> const char*
+                                       const std::vector<KModelPrimitive>& primitives) -> const char*
         {
             for (uint32_t index : indices)
             {
@@ -957,7 +957,8 @@ size_t CarryOverKModelAttachments(const char* existingPath, KModelData& model)
         model.autoLods = true;
     }
 
-    const auto findSlot = [&](const std::string& name) { return FindKModelMaterialSlot(model, name.c_str()); };
+    const auto findSlot = [&](const std::string& name)
+    { return FindKModelMaterialSlot(model, name.c_str()); };
     for (const KModelMaterial& slot : existing.materials)
     {
         const int32_t index = findSlot(slot.name);
@@ -967,7 +968,8 @@ size_t CarryOverKModelAttachments(const char* existingPath, KModelData& model)
     for (KModelMesh& mesh : model.meshes)
     {
         const auto old = std::find_if(existing.meshes.begin(), existing.meshes.end(),
-            [&](const KModelMesh& candidate) { return candidate.name == mesh.name; });
+            [&](const KModelMesh& candidate)
+            { return candidate.name == mesh.name; });
         if (old == existing.meshes.end() || old->primitives.size() != mesh.primitives.size())
             continue;
         for (size_t index = 0; index < mesh.primitives.size(); ++index)

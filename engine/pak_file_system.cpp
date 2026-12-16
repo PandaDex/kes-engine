@@ -799,9 +799,9 @@ const char* GetPakTierName(PakTier tier)
     switch (tier)
     {
     case PakTier::Engine: return "engine";
-    case PakTier::Base: return "base";
-    case PakTier::Dlc: return "dlc";
-    case PakTier::Patch: return "patch";
+    case PakTier::Base:   return "base";
+    case PakTier::Dlc:    return "dlc";
+    case PakTier::Patch:  return "patch";
     }
     return "unknown";
 }

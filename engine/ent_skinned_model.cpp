@@ -295,7 +295,8 @@ void SkinnedModelEntity::StartRagdoll(const KModelData& model, const AnimRagdoll
         BuildBoneAttachmentMatrix(model, bindWorld, source.boneIndex, source.center, source.rotation, unitScale, attach);
         return MakeModelShape(source, attach, scale);
     };
-    const auto scaled = [&](const Vector3& p) { return Vector3{ p.x * scale.x, p.y * scale.y, p.z * scale.z }; };
+    const auto scaled = [&](const Vector3& p)
+    { return Vector3{ p.x * scale.x, p.y * scale.y, p.z * scale.z }; };
 
     for (size_t node = 0; node < nodeCount; ++node)
     {
@@ -305,7 +306,7 @@ void SkinnedModelEntity::StartRagdoll(const KModelData& model, const AnimRagdoll
         int32_t parentBody = -1;
         size_t guard = 0;
         for (int32_t walk = model.nodes[node].parentIndex; walk >= 0 && walk < (int32_t)nodeCount && guard++ <= nodeCount;
-             walk = model.nodes[(size_t)walk].parentIndex)
+            walk = model.nodes[(size_t)walk].parentIndex)
         {
             if (ragdollNodeBody[(size_t)walk] >= 0)
             {
@@ -552,7 +553,8 @@ bool SkinnedModelEntity::ApplyProperty(const std::string& name, const std::strin
     if (name == "ReceiveDecals")
     {
         const std::string text = entityprops::Trim(value);
-        receiveDecals = text.empty() ? -1 : entityprops::ParseBool(text, true) ? 1 : 0;
+        receiveDecals = text.empty() ? -1 : entityprops::ParseBool(text, true) ? 1
+                                                                               : 0;
         return true;
     }
 
@@ -607,7 +609,8 @@ void SkinnedModelEntity::SetMaterialPath(const std::string& path)
 void SkinnedModelEntity::SetSlotMaterialPath(const std::string& slot, const std::string& path)
 {
     const auto found = std::find_if(slotMaterialPaths.begin(), slotMaterialPaths.end(),
-        [&](const std::pair<std::string, std::string>& entry) { return entry.first == slot; });
+        [&](const std::pair<std::string, std::string>& entry)
+        { return entry.first == slot; });
     if (path.empty())
     {
         if (found != slotMaterialPaths.end())

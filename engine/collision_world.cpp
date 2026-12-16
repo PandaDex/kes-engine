@@ -1022,9 +1022,8 @@ void CollisionWorld::SetMotion(ColliderHandle handle, ColliderMotion motion)
 
     const b3Vec3 linear = b3Body_GetLinearVelocity(entry->body);
     const b3Vec3 angular = b3Body_GetAngularVelocity(entry->body);
-    b3Body_SetType(entry->body, motion == ColliderMotion::Dynamic ? b3_dynamicBody
-            : motion == ColliderMotion::Kinematic                 ? b3_kinematicBody
-                                                                  : b3_staticBody);
+    b3Body_SetType(entry->body, motion == ColliderMotion::Dynamic ? b3_dynamicBody : motion == ColliderMotion::Kinematic ? b3_kinematicBody
+                                                                                                                         : b3_staticBody);
     const bool dynamic = motion == ColliderMotion::Dynamic;
     b3Body_SetLinearVelocity(entry->body, dynamic ? linear : b3Vec3{ 0.0f, 0.0f, 0.0f });
     b3Body_SetAngularVelocity(entry->body, dynamic ? angular : b3Vec3{ 0.0f, 0.0f, 0.0f });
@@ -1557,8 +1556,7 @@ WaterSample CollisionWorld::SampleWater(const Vector3& point) const
     for (const auto& [handle, water] : impl->waters)
     {
         const WaterVolumeDesc& desc = water.desc;
-        if (!water.active || point.x < desc.boundsMin.x || point.x > desc.boundsMax.x || point.z < desc.boundsMin.z
-            || point.z > desc.boundsMax.z || point.y < desc.boundsMin.y)
+        if (!water.active || point.x < desc.boundsMin.x || point.x > desc.boundsMax.x || point.z < desc.boundsMin.z || point.z > desc.boundsMax.z || point.y < desc.boundsMin.y)
             continue;
         const float surface = impl->SurfaceHeight(desc, point.x, point.z);
         if (point.y > surface)

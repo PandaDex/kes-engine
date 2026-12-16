@@ -30,8 +30,8 @@ enum class UiTextFieldKind
 
 enum class UiTextFieldTrigger
 {
-    Focused,    // gamepad navigation moved focus onto the field
-    Activated   // UI_Accept pressed on the focused field
+    Focused, // gamepad navigation moved focus onto the field
+    Activated // UI_Accept pressed on the focused field
 };
 
 // element is only valid during the callback; keep element->GetObserverPtr() to write a result back later

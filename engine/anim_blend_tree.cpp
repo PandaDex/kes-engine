@@ -654,9 +654,8 @@ bool AnimBlendTreeInstance::Build(const AnimBlendTreeData& tree, std::string* ou
         const auto output = stateOutput.find(source.id);
         state.output = output == stateOutput.end() ? -1 : output->second;
         stateSlot[source.id] = { machineIndex, (int32_t)machine.states.size() };
-        const bool firstEntry = source.entry
-            && std::none_of(tree.states.begin(), tree.states.end(), [&](const AnimBlendTreeState& other)
-                { return &other < &source && other.machine == source.machine && other.entry; });
+        const bool firstEntry = source.entry && std::none_of(tree.states.begin(), tree.states.end(), [&](const AnimBlendTreeState& other)
+                                                    { return &other < &source && other.machine == source.machine && other.entry; });
         if (firstEntry)
             machine.entry = (int32_t)machine.states.size();
         machine.states.push_back(std::move(state));

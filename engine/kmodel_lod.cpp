@@ -56,9 +56,7 @@ namespace
                 const float ratio = std::clamp(level.triangleRatio, 0.0f, 1.0f);
                 const size_t target = (size_t)((float)(basePrimitives[p].indexCount / 3) * ratio) * 3;
                 simplified.resize(source.size());
-                size_t count = source.empty() ? 0 : meshopt_simplifyWithAttributes(simplified.data(), source.data(), source.size(),
-                    positions, mesh.vertices.size(), sizeof(KModelVertex), attributes, sizeof(KModelVertex),
-                    kAttributeWeights, kAttributeCount, lock.data(), target, 1.0f, meshopt_SimplifyPrune, nullptr);
+                size_t count = source.empty() ? 0 : meshopt_simplifyWithAttributes(simplified.data(), source.data(), source.size(), positions, mesh.vertices.size(), sizeof(KModelVertex), attributes, sizeof(KModelVertex), kAttributeWeights, kAttributeCount, lock.data(), target, 1.0f, meshopt_SimplifyPrune, nullptr);
                 simplified.resize(count);
                 if (count > 0)
                     meshopt_optimizeVertexCache(simplified.data(), simplified.data(), count, mesh.vertices.size());

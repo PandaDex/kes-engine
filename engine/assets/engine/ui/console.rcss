@@ -29,6 +29,7 @@ body
     left: 10dp;
     right: 18dp;
     overflow: hidden;
+    clip: always;
 }
 /* The code sets bottom to scroll. */
 #log-lines

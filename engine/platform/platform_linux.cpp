@@ -34,8 +34,7 @@ Vector2 platform_linux::get_display_resolution(int displayIndex)
 
     const Vector2 resolution(
         static_cast<float>(displayMode->w),
-        static_cast<float>(displayMode->h)
-    );
+        static_cast<float>(displayMode->h));
 
     SDL_free(displays);
 
@@ -49,8 +48,7 @@ String platform_linux::get_executable_path()
     const ssize_t length = readlink(
         "/proc/self/exe",
         modulePath,
-        sizeof(modulePath) - 1
-    );
+        sizeof(modulePath) - 1);
 
     if (length <= 0)
         return {};

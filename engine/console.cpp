@@ -187,7 +187,8 @@ namespace
             }
         }
         flush();
-        std::erase_if(commands, [](const ConsoleArgs& args) { return args.empty(); });
+        std::erase_if(commands, [](const ConsoleArgs& args)
+            { return args.empty(); });
         return commands;
     }
 
@@ -241,7 +242,7 @@ namespace
     void RegisterBuiltIns()
     {
         ConsoleRegisterCommand("help", "List commands and variables, or describe one", [](const ConsoleArgs& args)
-        {
+            {
             State& state = GetState();
             if (!args.empty())
             {
@@ -251,19 +252,17 @@ namespace
                 return;
             }
             for (const auto& [key, entry] : state.entries)
-                ConsolePrint(Describe(entry));
-        });
+                ConsolePrint(Describe(entry)); });
         ConsoleRegisterCommand("find", "List commands and variables whose name or help contains the text", [](const ConsoleArgs& args)
-        {
+            {
             const std::string needle = Lower(Join(args, 0));
             for (const auto& [key, entry] : GetState().entries)
             {
                 if (key.find(needle) != std::string::npos || Lower(entry.help).find(needle) != std::string::npos)
                     ConsolePrint(Describe(entry));
-            }
-        });
+            } });
         ConsoleRegisterCommand("toggle", "Flip a 0/1 variable", [](const ConsoleArgs& args)
-        {
+            {
             if (args.empty())
                 return ConsolePrint("toggle <variable>", ConsoleLineType::Error);
             State& state = GetState();
@@ -274,10 +273,11 @@ namespace
             const Entry entry = it->second;
             if (!entry.variable.set || !entry.variable.set(value ? "0" : "1"))
                 return ConsolePrintf(ConsoleLineType::Error, "%s can't be changed", entry.name.c_str());
-            ConsolePrint(Describe(entry));
-        });
-        ConsoleRegisterCommand("echo", "Print the text", [](const ConsoleArgs& args) { ConsolePrint(Join(args, 0)); });
-        ConsoleRegisterCommand("clear", "Clear the console", [](const ConsoleArgs&) { ConsoleClear(); });
+            ConsolePrint(Describe(entry)); });
+        ConsoleRegisterCommand("echo", "Print the text", [](const ConsoleArgs& args)
+            { ConsolePrint(Join(args, 0)); });
+        ConsoleRegisterCommand("clear", "Clear the console", [](const ConsoleArgs&)
+            { ConsoleClear(); });
     }
 
     void LogToConsole(const std::string& message, bool fromGame, void*)
@@ -412,13 +412,13 @@ namespace
             SetInputText({});
             break;
         }
-        case Rml::Input::KI_PRIOR: state.pendingScroll += state.pageHeight; break;
-        case Rml::Input::KI_NEXT: state.pendingScroll -= state.pageHeight; break;
-        case Rml::Input::KI_UP: StepHistory(-1); break;
-        case Rml::Input::KI_DOWN: StepHistory(1); break;
-        case Rml::Input::KI_TAB: Complete(); break;
+        case Rml::Input::KI_PRIOR:  state.pendingScroll += state.pageHeight; break;
+        case Rml::Input::KI_NEXT:   state.pendingScroll -= state.pageHeight; break;
+        case Rml::Input::KI_UP:     StepHistory(-1); break;
+        case Rml::Input::KI_DOWN:   StepHistory(1); break;
+        case Rml::Input::KI_TAB:    Complete(); break;
         case Rml::Input::KI_ESCAPE: ConsoleSetOpen(false); break;
-        default: return;
+        default:                    return;
         }
         event.StopPropagation();
     }
@@ -471,7 +471,8 @@ namespace
         const float avail = std::max(viewHeight, 1.0f);
         const float estimate = LogRowHeight();
         state.rows = state.rowHeight > 0.0f && viewHeight > 0.0f
-            ? std::clamp(static_cast<int>(std::ceil(viewHeight / state.rowHeight)) + 1, 1, kMaxRows) : kMaxRows / 4;
+            ? std::clamp(static_cast<int>(std::ceil(viewHeight / state.rowHeight)) + 1, 1, kMaxRows)
+            : kMaxRows / 4;
         state.pageHeight = std::max(avail - estimate, estimate);
 
         // Lines not in the DOM yet count as one row until they are laid out.
@@ -711,24 +712,21 @@ void ConsoleRegisterVariable(const std::string& name, const std::string& help, C
 
 void ConsoleRegisterVariable(const std::string& name, const std::string& help, bool* value, std::function<void()> onChanged)
 {
-    ConsoleRegisterVariable(name, help, ConsoleVariable{
-        [value] { return std::string(*value ? "1" : "0"); },
-        [value, onChanged](const std::string& text)
-        {
+    ConsoleRegisterVariable(name, help, ConsoleVariable{ [value]
+                                            { return std::string(*value ? "1" : "0"); }, [value, onChanged](const std::string& text)
+                                            {
             if (!ConsoleParseBool(text, *value))
                 return false;
             if (onChanged)
                 onChanged();
-            return true;
-        } });
+            return true; } });
 }
 
 void ConsoleRegisterVariable(const std::string& name, const std::string& help, int* value, std::function<void()> onChanged)
 {
-    ConsoleRegisterVariable(name, help, ConsoleVariable{
-        [value] { return std::to_string(*value); },
-        [value, onChanged](const std::string& text)
-        {
+    ConsoleRegisterVariable(name, help, ConsoleVariable{ [value]
+                                            { return std::to_string(*value); }, [value, onChanged](const std::string& text)
+                                            {
             char* end = nullptr;
             const long parsed = std::strtol(text.c_str(), &end, 10);
             if (end == text.c_str() || *end)
@@ -736,43 +734,39 @@ void ConsoleRegisterVariable(const std::string& name, const std::string& help, i
             *value = static_cast<int>(parsed);
             if (onChanged)
                 onChanged();
-            return true;
-        } });
+            return true; } });
 }
 
 void ConsoleRegisterVariable(const std::string& name, const std::string& help, float* value, std::function<void()> onChanged)
 {
-    ConsoleRegisterVariable(name, help, ConsoleVariable{
-        [value]
-        {
-            char buffer[32];
-            std::snprintf(buffer, sizeof(buffer), "%g", *value);
-            return std::string(buffer);
-        },
-        [value, onChanged](const std::string& text)
-        {
-            char* end = nullptr;
-            const float parsed = std::strtof(text.c_str(), &end);
-            if (end == text.c_str() || *end)
-                return false;
-            *value = parsed;
-            if (onChanged)
-                onChanged();
-            return true;
-        } });
+    ConsoleRegisterVariable(name, help, ConsoleVariable{ [value]
+                                            {
+                                                char buffer[32];
+                                                std::snprintf(buffer, sizeof(buffer), "%g", *value);
+                                                return std::string(buffer);
+                                            },
+                                            [value, onChanged](const std::string& text)
+                                            {
+                                                char* end = nullptr;
+                                                const float parsed = std::strtof(text.c_str(), &end);
+                                                if (end == text.c_str() || *end)
+                                                    return false;
+                                                *value = parsed;
+                                                if (onChanged)
+                                                    onChanged();
+                                                return true;
+                                            } });
 }
 
 void ConsoleRegisterVariable(const std::string& name, const std::string& help, std::string* value, std::function<void()> onChanged)
 {
-    ConsoleRegisterVariable(name, help, ConsoleVariable{
-        [value] { return *value; },
-        [value, onChanged](const std::string& text)
-        {
+    ConsoleRegisterVariable(name, help, ConsoleVariable{ [value]
+                                            { return *value; }, [value, onChanged](const std::string& text)
+                                            {
             *value = text;
             if (onChanged)
                 onChanged();
-            return true;
-        } });
+            return true; } });
 }
 
 bool ConsoleParseBool(const std::string& text, bool& out)

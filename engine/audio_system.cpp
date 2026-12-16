@@ -369,7 +369,7 @@ AudioVoiceId AudioSystem::PlayStream(const AudioStreamDesc& desc)
 
     AudioVoice voice = {};
     voice.isStream = true;
-    voice.loop = true;   // never evicted for a louder one-shot
+    voice.loop = true; // never evicted for a louder one-shot
     voice.volume = desc.volume;
     voice.bus = desc.bus;
     voice.spatial = desc.spatial;
@@ -392,8 +392,14 @@ AudioVoiceId AudioSystem::PlayStream(const AudioStreamDesc& desc)
 
 namespace
 {
-    float SampleToFloat(int16_t sample) { return static_cast<float>(sample) * (1.0f / 32768.0f); }
-    float SampleToFloat(float sample) { return sample; }
+    float SampleToFloat(int16_t sample)
+    {
+        return static_cast<float>(sample) * (1.0f / 32768.0f);
+    }
+    float SampleToFloat(float sample)
+    {
+        return sample;
+    }
 }
 
 template<typename T>
@@ -718,7 +724,7 @@ void AudioSystem::RenderStream(AudioVoice& voice, int frameCount, Sink&& sink)
     {
         if (pcm.readFrame + 1.0 >= end)
         {
-            pcm.buffering = true;   // starved: silence until the prebuffer is back
+            pcm.buffering = true; // starved: silence until the prebuffer is back
             break;
         }
         const uint64_t index = static_cast<uint64_t>(pcm.readFrame);
@@ -741,11 +747,10 @@ void AudioSystem::MixStreamVoice(AudioVoice& voice, const float targetGains[2], 
     voice.gainApplied = true;
     const float inverseCount = 1.0f / static_cast<float>(frameCount);
     RenderStream(voice, frameCount, [&](int frame, float left, float right)
-    {
+        {
         const float ramp = static_cast<float>(frame + 1) * inverseCount;
         outSamples[static_cast<size_t>(frame) * 2 + 0] += left * (startLeft + (targetGains[0] - startLeft) * ramp);
-        outSamples[static_cast<size_t>(frame) * 2 + 1] += right * (startRight + (targetGains[1] - startRight) * ramp);
-    });
+        outSamples[static_cast<size_t>(frame) * 2 + 1] += right * (startRight + (targetGains[1] - startRight) * ramp); });
 }
 
 void AudioSystem::AdvanceVoice(AudioVoice& voice, double frames, float seconds)
@@ -808,11 +813,10 @@ void AudioSystem::MixVoice(AudioVoice& voice, const float targetGains[2], float*
     const float startRight = voice.gainApplied ? voice.appliedGain[1] : targetGains[1];
     const float inverseCount = 1.0f / static_cast<float>(frameCount);
     RenderClip(voice, frameCount, [&](int frame, float left, float right)
-    {
+        {
         const float ramp = static_cast<float>(frame + 1) * inverseCount;
         outSamples[static_cast<size_t>(frame) * 2 + 0] += left * (startLeft + (targetGains[0] - startLeft) * ramp);
-        outSamples[static_cast<size_t>(frame) * 2 + 1] += right * (startRight + (targetGains[1] - startRight) * ramp);
-    });
+        outSamples[static_cast<size_t>(frame) * 2 + 1] += right * (startRight + (targetGains[1] - startRight) * ramp); });
     voice.appliedGain[0] = targetGains[0];
     voice.appliedGain[1] = targetGains[1];
     voice.gainApplied = true;
@@ -822,7 +826,8 @@ void AudioSystem::MixSpatialVoice(AudioVoice& voice, const float targetGains[2],
 {
     float* mono = monoScratch.data();
     std::fill(mono, mono + frameCount, 0.0f);
-    auto toMono = [mono](int frame, float left, float right) { mono[frame] = (left + right) * 0.5f; };
+    auto toMono = [mono](int frame, float left, float right)
+    { mono[frame] = (left + right) * 0.5f; };
     if (voice.isStream)
         RenderStream(voice, frameCount, toMono);
     else

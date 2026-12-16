@@ -25,7 +25,7 @@ public:
 
     virtual Vector2 get_display_resolution(int)
     {
-        return Vector2(0,0);
+        return Vector2(0, 0);
     }
 
     virtual String get_display_name(int)

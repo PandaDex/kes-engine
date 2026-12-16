@@ -113,10 +113,9 @@ namespace
         for (uint32_t t = 0; t < threads; ++t)
         {
             workers.emplace_back([&]
-            {
+                {
                 for (uint32_t i = next++; i < count; i = next++)
-                    fn(i);
-            });
+                    fn(i); });
         }
         for (std::thread& worker : workers)
             worker.join();
@@ -142,7 +141,7 @@ namespace
         const uint32_t blocksY = (image.height + 3) / 4;
         const uint32_t blockBytes = TextureBlockBytes(format);
         ParallelFor(blocksY, [&](uint32_t by)
-        {
+            {
             void* options = nullptr;
             switch (format)
             {
@@ -189,8 +188,7 @@ namespace
             case TexturePixelFormat::BC5: DestroyOptionsBC5(options); break;
             case TexturePixelFormat::BC7: DestroyOptionsBC7(options); break;
             default: break;
-            }
-        });
+            } });
     }
 
     bool DecodeMip(const TextureFileData& texture, uint32_t mip, bool raw, std::vector<uint8_t>& outRgba)
@@ -212,7 +210,7 @@ namespace
         const uint32_t blocksY = (height + 3) / 4;
         const uint32_t blockBytes = TextureBlockBytes(texture.format);
         ParallelFor(blocksY, [&](uint32_t by)
-        {
+            {
             uint8_t block[64];
             uint8_t red[16];
             uint8_t green[16];
@@ -258,8 +256,7 @@ namespace
                     const uint32_t count = std::min(4u, width - x0);
                     std::memcpy(&outRgba[(static_cast<size_t>(by * 4 + y) * width + x0) * 4], &block[y * 16], count * 4);
                 }
-            }
-        });
+            } });
         return true;
     }
 }
@@ -269,12 +266,12 @@ TexturePixelFormat CookedTextureFormat(TextureCompression compression)
     switch (compression)
     {
     case TextureCompression::Default:
-    case TextureCompression::Masks: return TexturePixelFormat::BC7;
-    case TextureCompression::DefaultSmall: return TexturePixelFormat::BC1;
-    case TextureCompression::NormalMap: return TexturePixelFormat::BC5;
-    case TextureCompression::Grayscale: return TexturePixelFormat::BC4;
+    case TextureCompression::Masks:         return TexturePixelFormat::BC7;
+    case TextureCompression::DefaultSmall:  return TexturePixelFormat::BC1;
+    case TextureCompression::NormalMap:     return TexturePixelFormat::BC5;
+    case TextureCompression::Grayscale:     return TexturePixelFormat::BC4;
     case TextureCompression::UserInterface:
-    case TextureCompression::Uncompressed: return TexturePixelFormat::RGBA8;
+    case TextureCompression::Uncompressed:  return TexturePixelFormat::RGBA8;
     }
     return TexturePixelFormat::RGBA8;
 }
@@ -290,7 +287,8 @@ bool CookTexture(const uint8_t* rgba, uint32_t width, uint32_t height, const Tex
     }
 
     const bool normalMap = settings.compression == TextureCompression::NormalMap;
-    const MipMode mode = normalMap ? MipMode::Normal : settings.srgb ? MipMode::Srgb : MipMode::Linear;
+    const MipMode mode = normalMap ? MipMode::Normal : settings.srgb ? MipMode::Srgb
+                                                                     : MipMode::Linear;
 
     std::vector<Image> mips(1);
     mips[0].width = width;
@@ -324,10 +322,10 @@ bool CookTexture(const uint8_t* rgba, uint32_t width, uint32_t height, const Tex
     if (settings.addressV == TextureAddress::Mirror) flags |= TextureFileFlag_MirrorV;
     switch (settings.filter)
     {
-    case TextureFilter::Nearest: flags |= TextureFileFlag_PointFiltered | TextureFileFlag_NoAnisotropy; break;
-    case TextureFilter::Bilinear: flags |= TextureFileFlag_NoAnisotropy | TextureFileFlag_NoMipFilter; break;
+    case TextureFilter::Nearest:   flags |= TextureFileFlag_PointFiltered | TextureFileFlag_NoAnisotropy; break;
+    case TextureFilter::Bilinear:  flags |= TextureFileFlag_NoAnisotropy | TextureFileFlag_NoMipFilter; break;
     case TextureFilter::Trilinear: flags |= TextureFileFlag_NoAnisotropy; break;
-    case TextureFilter::Default: break;
+    case TextureFilter::Default:   break;
     }
     texture.flags = flags;
 

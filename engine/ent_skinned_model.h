@@ -12,20 +12,20 @@
 #include "scene.h"
 
 // Material.<slot> wins over the slot's .mdl material, which wins over Material, then the model default.
-K_ENTITY(Point, Name="StaticMeshEntity", Bases="Targetname, Angles, RigidBody, Occlusion", Color="200 120 255",
-         Size="-16 -16 -16, 16 16 16", Description="Model without animation (.mdl).", Exclude="AnimGraph, AnimClip")
-K_ENTITY(Point, Bases="Targetname, Angles, RigidBody, Occlusion", Color="220 100 255", Size="-16 -16 -16, 16 16 16",
-         Description="Animated model (.mdl with bones).")
+K_ENTITY(Point, Name = "StaticMeshEntity", Bases = "Targetname, Angles, RigidBody, Occlusion", Color = "200 120 255",
+    Size = "-16 -16 -16, 16 16 16", Description = "Model without animation (.mdl).", Exclude = "AnimGraph, AnimClip")
+K_ENTITY(Point, Bases = "Targetname, Angles, RigidBody, Occlusion", Color = "220 100 255", Size = "-16 -16 -16, 16 16 16",
+    Description = "Animated model (.mdl with bones).")
 class SkinnedModelEntity : public Entity
 {
-    K_KEY(Model, studio, Label="Model", Help="Mesh asset (.mdl)")
-    K_KEY(Material, material, Label="Material", Help="Material asset (.mat) for parts whose slot has no material")
-    K_KEY(Scale, vector, Label="Scale", Default="1 1 1")
-    K_KEY(AnimGraph, animgraph, Label="Animation Graph", Help="Animation graph asset (.ag)")
-    K_KEY(AnimClip, animation, Label="Animation Clip", Help="Clip to play without a graph (.anim)")
-    K_KEY(Collider, choices, Label="Collider", Default="", Help="Collider fitted to the mesh bounds.", Choices={ "" : "None", "Box" : "Box", "Sphere" : "Sphere" })
-    K_KEY(ReceiveDecals, choices, Label="Receive Decals", Default="", Help="Default: models without bones receive decals, animated ones don't.",
-          Choices={ "" : "Default", "1" : "Yes", "0" : "No" })
+    K_KEY(Model, studio, Label = "Model", Help = "Mesh asset (.mdl)")
+    K_KEY(Material, material, Label = "Material", Help = "Material asset (.mat) for parts whose slot has no material")
+    K_KEY(Scale, vector, Label = "Scale", Default = "1 1 1")
+    K_KEY(AnimGraph, animgraph, Label = "Animation Graph", Help = "Animation graph asset (.ag)")
+    K_KEY(AnimClip, animation, Label = "Animation Clip", Help = "Clip to play without a graph (.anim)")
+    K_KEY(Collider, choices, Label = "Collider", Default = "", Help = "Collider fitted to the mesh bounds.", Choices = { "" : "None", "Box" : "Box", "Sphere" : "Sphere" })
+    K_KEY(ReceiveDecals, choices, Label = "Receive Decals", Default = "", Help = "Default: models without bones receive decals, animated ones don't.",
+        Choices = { "" : "Default", "1" : "Yes", "0" : "No" })
 
 public:
     void Start() override;
