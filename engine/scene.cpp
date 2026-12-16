@@ -90,7 +90,8 @@ uint32_t Scene::CreateDecal(const Decal& decal)
 
 bool Scene::RemoveDecal(uint32_t id)
 {
-    const auto it = std::find_if(decals.begin(), decals.end(), [id](const Decal& d) { return d.id == id; });
+    const auto it = std::find_if(decals.begin(), decals.end(), [id](const Decal& d)
+        { return d.id == id; });
     if (it == decals.end())
         return false;
     decals.erase(it);
@@ -131,7 +132,8 @@ void Scene::UpdateWaterRipples(float dt)
     for (WaterRipple& ripple : waterRipples)
         ripple.age += dt;
     waterRipples.erase(std::remove_if(waterRipples.begin(), waterRipples.end(), [](const WaterRipple& r)
-        { return r.age >= r.lifetime; }), waterRipples.end());
+                           { return r.age >= r.lifetime; }),
+        waterRipples.end());
 }
 
 void Scene::SubmitWaterSurface(const WaterSurfaceWaves& surface)

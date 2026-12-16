@@ -14,7 +14,7 @@ struct Camera
 
     float pitch = 0.0f;
     float yaw = 0.0f;
-    
+
     float fovY = kCameraFovYRadians;
     float nearPlane = kCameraNearPlane;
     float farPlane = kCameraFarPlane;

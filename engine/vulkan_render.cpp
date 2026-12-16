@@ -978,7 +978,12 @@ namespace kes::vk
         return VK_SAMPLE_COUNT_1_BIT;
     }
 
-    enum class ScenePassKind { Whole, Opaque, Resume };
+    enum class ScenePassKind
+    {
+        Whole,
+        Opaque,
+        Resume
+    };
 
     static bool CreateSceneRenderPass(Renderer& r, ScenePassKind kind, VkRenderPass& out)
     {
@@ -994,7 +999,8 @@ namespace kes::vk
         attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         attachments[0].initialLayout = !resume ? VK_IMAGE_LAYOUT_UNDEFINED
-            : msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            : msaa                             ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                               : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         attachments[0].finalLayout = msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         attachments[1].format = r.depthFormat;
@@ -1207,7 +1213,8 @@ namespace kes::vk
 
         auto address = [](bool clamp, bool mirror)
         {
-            return clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            return clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
+                                                                          : VK_SAMPLER_ADDRESS_MODE_REPEAT;
         };
         const bool point = (flags & TextureFileFlag_PointFiltered) != 0;
         const float anisotropy = std::min(static_cast<float>(std::clamp(r.options.anisotropy, 1, 16)),
@@ -1626,7 +1633,8 @@ namespace kes::vk
                 write.dstBinding = 10 + i;
                 write.descriptorCount = 1;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-                write.pImageInfo = i == 0 ? &refractionImages[0] : withSsl ? &refractionImages[1] : &refractionImages[2];
+                write.pImageInfo = i == 0 ? &refractionImages[0] : withSsl ? &refractionImages[1]
+                                                                           : &refractionImages[2];
             }
             for (uint32_t i = 0; i < 5; ++i)
             {
@@ -2480,7 +2488,8 @@ namespace kes::vk
         pipelineInfo.pColorBlendState = &colorBlend;
         pipelineInfo.pDynamicState = &dynamicState;
         pipelineInfo.layout = r.meshPipelineLayout;
-        pipelineInfo.renderPass = shadowPipeline ? r.shadowRenderPass : prepassPipeline ? r.prepassRenderPass : r.sceneRenderPass;
+        pipelineInfo.renderPass = shadowPipeline ? r.shadowRenderPass : prepassPipeline ? r.prepassRenderPass
+                                                                                        : r.sceneRenderPass;
         pipelineInfo.subpass = 0;
 
         VkPipeline pipeline = VK_NULL_HANDLE;
@@ -3545,10 +3554,10 @@ namespace kes::vk
             return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
         switch (file.format)
         {
-        case TexturePixelFormat::BC1: return srgb ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
-        case TexturePixelFormat::BC4: return VK_FORMAT_BC4_UNORM_BLOCK;
-        case TexturePixelFormat::BC5: return VK_FORMAT_BC5_UNORM_BLOCK;
-        case TexturePixelFormat::BC7: return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+        case TexturePixelFormat::BC1:   return srgb ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+        case TexturePixelFormat::BC4:   return VK_FORMAT_BC4_UNORM_BLOCK;
+        case TexturePixelFormat::BC5:   return VK_FORMAT_BC5_UNORM_BLOCK;
+        case TexturePixelFormat::BC7:   return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
         case TexturePixelFormat::RGBA8: break;
         }
         return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
@@ -3675,9 +3684,9 @@ namespace kes::vk
             return render::DecalAtlasSrgb(layer) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
         switch (layer)
         {
-        case render::DecalAtlas_Base: return VK_FORMAT_BC7_SRGB_BLOCK;
+        case render::DecalAtlas_Base:   return VK_FORMAT_BC7_SRGB_BLOCK;
         case render::DecalAtlas_Normal: return VK_FORMAT_BC5_UNORM_BLOCK;
-        default: return VK_FORMAT_BC7_UNORM_BLOCK;
+        default:                        return VK_FORMAT_BC7_UNORM_BLOCK;
         }
     }
 
@@ -5256,7 +5265,8 @@ namespace kes::vk
 
         if (r.cascadeShadows.arrayView && r.localShadows.arrayView)
         {
-            render::GatherShadowCasters(opaqueItems, [](const MaterialData* m) { return CastsShadows(m); }, r.shadowCasters);
+            render::GatherShadowCasters(opaqueItems, [](const MaterialData* m)
+                { return CastsShadows(m); }, r.shadowCasters);
             render::UpdateLocalShadows(r.frame, r.shadowCasters);
         }
         // Before the reservation: refraction can add the prepass view.

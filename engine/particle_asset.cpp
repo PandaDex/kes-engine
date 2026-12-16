@@ -313,7 +313,7 @@ const char* ParticleStageName(ParticleStage stage)
     {
     case ParticleStage::EmitterUpdate: return "EmitterUpdate";
     case ParticleStage::ParticleSpawn: return "ParticleSpawn";
-    default: return "ParticleUpdate";
+    default:                           return "ParticleUpdate";
     }
 }
 
@@ -334,12 +334,12 @@ const char* ParticleCurveInputName(ParticleCurveInput input)
 {
     switch (input)
     {
-    case ParticleCurveInput::Age: return "Age";
-    case ParticleCurveInput::Speed: return "Speed";
-    case ParticleCurveInput::Random: return "Random";
-    case ParticleCurveInput::EmitterTime: return "EmitterTime";
+    case ParticleCurveInput::Age:                return "Age";
+    case ParticleCurveInput::Speed:              return "Speed";
+    case ParticleCurveInput::Random:             return "Random";
+    case ParticleCurveInput::EmitterTime:        return "EmitterTime";
     case ParticleCurveInput::NormalizedLoopTime: return "NormalizedLoopTime";
-    default: return "NormalizedAge";
+    default:                                     return "NormalizedAge";
     }
 }
 
@@ -496,7 +496,8 @@ bool ParseParticleValue(const std::string& text, int dim, ParticleValue& out)
             if (key.size() >= 2 && ParseFloatToken(key[0], k.time) && ParseFloatToken(key[1], k.value))
                 out.curve.push_back(k);
         }
-        std::sort(out.curve.begin(), out.curve.end(), [](const ParticleCurveKey& a, const ParticleCurveKey& b) { return a.time < b.time; });
+        std::sort(out.curve.begin(), out.curve.end(), [](const ParticleCurveKey& a, const ParticleCurveKey& b)
+            { return a.time < b.time; });
         return true;
     }
     if (kind == "gradient")
@@ -515,7 +516,8 @@ bool ParseParticleValue(const std::string& text, int dim, ParticleValue& out)
             out.gradient.push_back(k);
         }
         std::sort(out.gradient.begin(), out.gradient.end(),
-            [](const ParticleGradientKey& a, const ParticleGradientKey& b) { return a.time < b.time; });
+            [](const ParticleGradientKey& a, const ParticleGradientKey& b)
+            { return a.time < b.time; });
         return true;
     }
     if (kind == "graph")
@@ -722,16 +724,26 @@ bool LoadParticleSystemFile(const char* path, ParticleSystemData& out, std::stri
             ParticleEmitterData e;
             for (const TextBlockProperty& p : block.properties)
             {
-                if (p.key == "Name") e.name = textparse::ParseString(p.value);
-                else if (p.key == "Enabled") e.enabled = textparse::ParseBool(p.value, true);
-                else if (p.key == "LocalSpace") e.localSpace = textparse::ParseBool(p.value, false);
-                else if (p.key == "MaxParticles") e.maxParticles = static_cast<uint32_t>(std::max(1, ParseInt(p.value, 1000)));
-                else if (p.key == "Duration") e.duration = std::max(0.0f, textparse::ParseFloat(p.value, 0.0f));
-                else if (p.key == "Loop") e.loop = textparse::ParseBool(p.value, true);
-                else if (p.key == "LoopCount") e.loopCount = static_cast<uint32_t>(std::max(0, ParseInt(p.value, 0)));
-                else if (p.key == "Delay") e.delay = std::max(0.0f, textparse::ParseFloat(p.value, 0.0f));
-                else if (p.key == "Seed") e.seed = static_cast<uint32_t>(std::max(0, ParseInt(p.value, 0)));
-                else if (p.key == "CustomAttributes") e.customAttributes = textparse::SplitList(p.value);
+                if (p.key == "Name")
+                    e.name = textparse::ParseString(p.value);
+                else if (p.key == "Enabled")
+                    e.enabled = textparse::ParseBool(p.value, true);
+                else if (p.key == "LocalSpace")
+                    e.localSpace = textparse::ParseBool(p.value, false);
+                else if (p.key == "MaxParticles")
+                    e.maxParticles = static_cast<uint32_t>(std::max(1, ParseInt(p.value, 1000)));
+                else if (p.key == "Duration")
+                    e.duration = std::max(0.0f, textparse::ParseFloat(p.value, 0.0f));
+                else if (p.key == "Loop")
+                    e.loop = textparse::ParseBool(p.value, true);
+                else if (p.key == "LoopCount")
+                    e.loopCount = static_cast<uint32_t>(std::max(0, ParseInt(p.value, 0)));
+                else if (p.key == "Delay")
+                    e.delay = std::max(0.0f, textparse::ParseFloat(p.value, 0.0f));
+                else if (p.key == "Seed")
+                    e.seed = static_cast<uint32_t>(std::max(0, ParseInt(p.value, 0)));
+                else if (p.key == "CustomAttributes")
+                    e.customAttributes = textparse::SplitList(p.value);
             }
             out.emitters.push_back(std::move(e));
         }
@@ -776,8 +788,10 @@ bool LoadParticleSystemFile(const char* path, ParticleSystemData& out, std::stri
             ParticleGraphNode node;
             for (const TextBlockProperty& p : block.properties)
             {
-                if (p.key == "Id") node.id = ParseInt(p.value, 0);
-                else if (p.key == "Type") node.type = textparse::ParseString(p.value);
+                if (p.key == "Id")
+                    node.id = ParseInt(p.value, 0);
+                else if (p.key == "Type")
+                    node.type = textparse::ParseString(p.value);
                 else if (p.key == "Pos")
                 {
                     const Vector2 pos = textparse::ParseVector2(p.value, {});
@@ -816,7 +830,8 @@ bool LoadParticleSystemFile(const char* path, ParticleSystemData& out, std::stri
     // Stage order, keeping the stack order inside each stage.
     for (ParticleEmitterData& e : out.emitters)
         std::stable_sort(e.modules.begin(), e.modules.end(),
-            [](const ParticleModuleData& a, const ParticleModuleData& b) { return a.stage < b.stage; });
+            [](const ParticleModuleData& a, const ParticleModuleData& b)
+            { return a.stage < b.stage; });
     return true;
 }
 

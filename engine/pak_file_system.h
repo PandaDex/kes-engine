@@ -12,9 +12,9 @@
 enum class PakTier : uint32_t
 {
     Engine = 0, // "engine"
-    Base = 1,   // "base", "base_*"
-    Dlc = 2,    // "dlc_*"
-    Patch = 3,  // "patch_*"
+    Base = 1, // "base", "base_*"
+    Dlc = 2, // "dlc_*"
+    Patch = 3, // "patch_*"
 };
 
 struct PakBuildOptions

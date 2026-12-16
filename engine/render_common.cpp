@@ -812,7 +812,8 @@ namespace render
             cache.entries.clear();
         }
         cache.entries.erase(std::remove_if(cache.entries.begin(), cache.entries.end(),
-                                [](const ShadowAtlasCache::Entry& e) { return e.tileCount == 0; }),
+                                [](const ShadowAtlasCache::Entry& e)
+                                { return e.tileCount == 0; }),
             cache.entries.end());
         if (config.atlasSize < kMinShadowTile || config.cascadeCount == 0)
             return;
@@ -890,7 +891,8 @@ namespace render
         std::vector<size_t> order(wants.size());
         for (size_t i = 0; i < order.size(); ++i)
             order[i] = i;
-        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return wants[a].size > wants[b].size; });
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b)
+            { return wants[a].size > wants[b].size; });
         std::vector<bool> placed(wants.size(), false);
         for (size_t index : order)
         {
@@ -1058,7 +1060,8 @@ namespace render
                 refresh.push_back(&entry);
         }
         std::stable_sort(refresh.begin(), refresh.end(),
-            [](const ShadowAtlasCache::Entry* a, const ShadowAtlasCache::Entry* b) { return a->staleSince < b->staleSince; });
+            [](const ShadowAtlasCache::Entry* a, const ShadowAtlasCache::Entry* b)
+            { return a->staleSince < b->staleSince; });
         int budget = kShadowRefreshBudget;
         for (ShadowAtlasCache::Entry* entry : refresh)
         {

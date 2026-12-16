@@ -187,29 +187,27 @@ namespace
 
     void RegisterEngineConsoleCommands(EngineApp& app)
     {
-        ConsoleRegisterCommand("quit", "Close the game", [&app](const ConsoleArgs&) { app.running = false; });
+        ConsoleRegisterCommand("quit", "Close the game", [&app](const ConsoleArgs&)
+            { app.running = false; });
         ConsoleRegisterCommand("map", "Load a map (maps/<name>.mapc), or print the current one", [&app](const ConsoleArgs& args)
-        {
+            {
             if (args.empty())
                 return ConsolePrint(app.world.GetCurrentMapName());
-            EngineLoadMap(app, args[0]);
-        });
+            EngineLoadMap(app, args[0]); });
         ConsoleRegisterCommand("pause", "Pause or resume the world", [&app](const ConsoleArgs&)
             { EngineSetPaused(app, !EngineIsPaused(app)); });
         ConsoleRegisterCommand("ui_debugger", "Show or hide the RmlUi debugger", [&app](const ConsoleArgs&)
             { app.ui.SetDebuggerVisible(!app.ui.IsDebuggerVisible()); });
         ConsoleRegisterVariable("r_wireframe", "Draw the scene as wireframe", &app.sceneState.wireframe);
         ConsoleRegisterVariable("r_disableocclusion", "Turn occlusion culling off", &app.sceneState.occlusionDisabled);
-        ConsoleRegisterVariable("c_showfps", "Show the FPS panel", ConsoleVariable{
-            [] { return std::string(FpsPanelIsVisible() ? "1" : "0"); },
-            [](const std::string& text)
-            {
+        ConsoleRegisterVariable("c_showfps", "Show the FPS panel", ConsoleVariable{ []
+                                                                       { return std::string(FpsPanelIsVisible() ? "1" : "0"); }, [](const std::string& text)
+                                                                       {
                 bool show = false;
                 if (!ConsoleParseBool(text, show))
                     return false;
                 FpsPanelSetVisible(show);
-                return true;
-            } });
+                return true; } });
     }
 
     void SyncConsole(EngineApp& app)

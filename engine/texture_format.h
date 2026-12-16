@@ -133,8 +133,7 @@ struct TextureFileData
 // 0 = the default material sampler.
 inline uint32_t TextureSamplerFlags(uint32_t flags)
 {
-    return flags & (TextureFileFlag_ClampU | TextureFileFlag_ClampV | TextureFileFlag_MirrorU | TextureFileFlag_MirrorV |
-        TextureFileFlag_PointFiltered | TextureFileFlag_NoAnisotropy | TextureFileFlag_NoMipFilter);
+    return flags & (TextureFileFlag_ClampU | TextureFileFlag_ClampV | TextureFileFlag_MirrorU | TextureFileFlag_MirrorV | TextureFileFlag_PointFiltered | TextureFileFlag_NoAnisotropy | TextureFileFlag_NoMipFilter);
 }
 
 bool IsBlockCompressed(TexturePixelFormat format);

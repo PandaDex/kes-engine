@@ -56,8 +56,7 @@ const char* BuildInfoConfig()
 
 std::string BuildInfoDescription()
 {
-    return std::string(BuildInfoName()) + " " + BuildInfoVersion() + " (" KES_BUILD_COMMIT ", " KES_BUILD_CONFIG
-        ", " KES_BUILD_PLATFORM ")";
+    return std::string(BuildInfoName()) + " " + BuildInfoVersion() + " (" KES_BUILD_COMMIT ", " KES_BUILD_CONFIG ", " KES_BUILD_PLATFORM ")";
 }
 
 std::string BuildInfoReleaseName()

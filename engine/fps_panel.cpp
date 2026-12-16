@@ -28,8 +28,7 @@ namespace
     class FpsGraphElement final : public Rml::Element
     {
     public:
-        RMLUI_RTTI_DeclareWithParent(FpsGraphElement, Rml::Element)
-        explicit FpsGraphElement(const Rml::String& tag) : Rml::Element(tag) {}
+        RMLUI_RTTI_DeclareWithParent(FpsGraphElement, Rml::Element) explicit FpsGraphElement(const Rml::String& tag) : Rml::Element(tag) {}
 
         void SetSamples(const float* ms, int count, int head)
         {
@@ -71,7 +70,8 @@ namespace
                     const float height = std::round(std::clamp(ms / m_maxMs, 0.0f, 1.0f) * size.y);
                     if (height <= 0.0f)
                         continue;
-                    const Rml::ColourbPremultiplied colour = ms > 1000.0f / 29.0f ? m_bad : ms > 1000.0f / 59.0f ? m_slow : m_ok;
+                    const Rml::ColourbPremultiplied colour = ms > 1000.0f / 29.0f ? m_bad : ms > 1000.0f / 59.0f ? m_slow
+                                                                                                                 : m_ok;
                     const float x0 = std::round(i * barWidth), x1 = std::round((i + 1) * barWidth);
                     Rml::MeshUtilities::GenerateQuad(mesh, { x0, size.y - height }, { x1 - x0, height }, colour);
                 }
@@ -95,7 +95,7 @@ namespace
 
     RMLUI_RTTI_Define(FpsGraphElement)
 
-    Rml::ElementInstancerGeneric<FpsGraphElement> g_graphInstancer;
+        Rml::ElementInstancerGeneric<FpsGraphElement> g_graphInstancer;
 
     struct State
     {

@@ -443,7 +443,8 @@ struct SpatialAudio::Impl
         {
             {
                 std::unique_lock<std::mutex> lock(reflectionMutex);
-                reflectionWake.wait(lock, [this] { return reflectionRequested || reflectionQuit; });
+                reflectionWake.wait(lock, [this]
+                    { return reflectionRequested || reflectionQuit; });
                 if (reflectionQuit)
                     return;
                 reflectionRequested = false;
@@ -465,7 +466,8 @@ struct SpatialAudio::Impl
     void WaitForReflections()
     {
         std::unique_lock<std::mutex> lock(reflectionMutex);
-        reflectionDone.wait(lock, [this] { return !reflectionBusy.load(std::memory_order_acquire); });
+        reflectionDone.wait(lock, [this]
+            { return !reflectionBusy.load(std::memory_order_acquire); });
     }
 };
 
@@ -568,7 +570,8 @@ bool SpatialAudio::Init(int sampleRate, int frameSize, const SpatialAudioSetting
     if (impl->reflectionsCreated)
     {
         Impl* running = impl.get();
-        impl->reflectionThread = std::thread([running] { running->ReflectionLoop(); });
+        impl->reflectionThread = std::thread([running]
+            { running->ReflectionLoop(); });
     }
 
     EngineLogf("Steam Audio %d.%d.%d initialized (%d Hz, %d-frame blocks, reflections %s).", STEAMAUDIO_VERSION_MAJOR,
@@ -1076,12 +1079,27 @@ struct SpatialAudio::Impl
 
 SpatialAudio::SpatialAudio() = default;
 SpatialAudio::~SpatialAudio() = default;
-bool SpatialAudio::IsCompiledIn() { return false; }
-bool SpatialAudio::Init(int, int, const SpatialAudioSettings&) { return false; }
+bool SpatialAudio::IsCompiledIn()
+{
+    return false;
+}
+bool SpatialAudio::Init(int, int, const SpatialAudioSettings&)
+{
+    return false;
+}
 void SpatialAudio::Shutdown() {}
-bool SpatialAudio::IsActive() const { return false; }
-bool SpatialAudio::HasReflections() const { return false; }
-int SpatialAudio::GetFrameSize() const { return 0; }
+bool SpatialAudio::IsActive() const
+{
+    return false;
+}
+bool SpatialAudio::HasReflections() const
+{
+    return false;
+}
+int SpatialAudio::GetFrameSize() const
+{
+    return 0;
+}
 void SpatialAudio::SetSettings(const SpatialAudioSettings&) {}
 const SpatialAudioSettings& SpatialAudio::GetSettings() const
 {
@@ -1089,17 +1107,29 @@ const SpatialAudioSettings& SpatialAudio::GetSettings() const
     return defaults;
 }
 void SpatialAudio::SetStaticGeometry(const std::vector<AcousticMesh>&) {}
-AcousticInstanceId SpatialAudio::AddInstance(const std::vector<AcousticMesh>&, const Vector3&, const Vector3&) { return 0; }
+AcousticInstanceId SpatialAudio::AddInstance(const std::vector<AcousticMesh>&, const Vector3&, const Vector3&)
+{
+    return 0;
+}
 void SpatialAudio::SetInstanceTransform(AcousticInstanceId, const Vector3&, const Vector3&) {}
 void SpatialAudio::SetInstanceEnabled(AcousticInstanceId, bool) {}
 void SpatialAudio::RemoveInstance(AcousticInstanceId) {}
 void SpatialAudio::ClearGeometry() {}
-size_t SpatialAudio::GetTriangleCount() const { return 0; }
-SpatialSourceId SpatialAudio::AcquireSource(const SpatialSourceOptions&) { return 0; }
+size_t SpatialAudio::GetTriangleCount() const
+{
+    return 0;
+}
+SpatialSourceId SpatialAudio::AcquireSource(const SpatialSourceOptions&)
+{
+    return 0;
+}
 void SpatialAudio::ReleaseSource(SpatialSourceId) {}
 void SpatialAudio::Simulate(const AudioListener&, const std::vector<SourceUpdate>&, float) {}
 void SpatialAudio::WaitForReflections() {}
-DirectPathState SpatialAudio::GetDirectPath(SpatialSourceId) const { return {}; }
+DirectPathState SpatialAudio::GetDirectPath(SpatialSourceId) const
+{
+    return {};
+}
 void SpatialAudio::Process(SpatialSourceId, const float*, int, const float[2], const float[2], const Vector3&, const AudioListener&, float*) {}
 void SpatialAudio::EndBlock(const AudioListener&, float*, int) {}
 
