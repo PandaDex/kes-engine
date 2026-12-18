@@ -13,13 +13,17 @@ namespace
 {
     void PrintUsage()
     {
-        std::cout << "Usage: dec-gen --out <file.dec> [options] <header or folder>...\n"
+        std::cout << "Usage: dec-gen [--out <file.dec>] [--cpp <file.cpp>] [options] <header or folder>...\n"
                      "  --group <name>       @Group of the file (classes without Group= go there)\n"
                      "  --include <file>     @include line, e.g. base.dec (repeatable)\n"
                      "  --ref <folder>       scan for C++ base classes only, e.g. the engine for a game (repeatable)\n"
                      "  --note <text>        extra header comment line (repeatable)\n"
                      "  --regenerate <text>  how to regenerate, written in the header comment\n"
-                     "Writes the file only when it changes. Without any entity markup it writes nothing.\n";
+                     "  --cpp <file>         C++ registering the K_COMPONENT types and component classes\n"
+                     "  --cpp-function <fn>  name of the function it defines (default RegisterEntityTypesGenerated)\n"
+                     "  --auto-register      have the engine call that function (games)\n"
+                     "Writes files only when they change. Without any entity markup the .dec is not written; the\n"
+                     ".cpp always is.\n";
     }
 
     std::vector<fs::path> Headers(const fs::path& input)
@@ -38,6 +42,27 @@ namespace
         }
         std::sort(out.begin(), out.end());
         return out;
+    }
+
+    int WriteIfChanged(const std::string& path, const std::string& text)
+    {
+        std::string existing;
+        {
+            std::ifstream file(path, std::ios::binary);
+            existing.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        }
+        if (existing == text)
+            return 1;
+        if (fs::path(path).has_parent_path())
+            fs::create_directories(fs::path(path).parent_path());
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << text;
+        if (!file.good())
+        {
+            std::cerr << "dec-gen: can't write " << path << "\n";
+            return -1;
+        }
+        return 0;
     }
 
     bool Scan(const fs::path& input, decgen::ScanResult& result, bool reference)
@@ -60,7 +85,10 @@ namespace
 int main(int argc, char* argv[])
 {
     std::string out;
+    std::string cppOut;
     decgen::WriteOptions options;
+    decgen::CppOptions cppOptions;
+    cppOptions.function = "RegisterEntityTypesGenerated";
     std::vector<std::string> inputs;
     std::vector<std::string> refs;
     for (int i = 1; i < argc; ++i)
@@ -87,6 +115,12 @@ int main(int argc, char* argv[])
             options.notes.push_back(value());
         else if (arg == "--regenerate")
             options.regenerate = value();
+        else if (arg == "--cpp")
+            cppOut = value();
+        else if (arg == "--cpp-function")
+            cppOptions.function = value();
+        else if (arg == "--auto-register")
+            cppOptions.autoRegister = true;
         else if (arg == "--help" || arg == "-h")
         {
             PrintUsage();
@@ -95,7 +129,7 @@ int main(int argc, char* argv[])
         else
             inputs.push_back(arg);
     }
-    if (out.empty() || inputs.empty())
+    if ((out.empty() && cppOut.empty()) || inputs.empty())
     {
         PrintUsage();
         return 1;
@@ -113,7 +147,19 @@ int main(int argc, char* argv[])
     if (!ok || !result.errors.empty())
         return 1;
 
-    const size_t count = std::count_if(result.classes.begin(), result.classes.end(), [](const decgen::Class& c) { return !c.reference; });
+    if (!cppOut.empty())
+    {
+        const int written = WriteIfChanged(cppOut, decgen::WriteCpp(result, cppOptions));
+        if (written < 0)
+            return 1;
+        if (written == 0)
+            std::cout << "dec-gen: wrote " << cppOut << "\n";
+    }
+    if (out.empty())
+        return 0;
+
+    const size_t count = std::count_if(result.classes.begin(), result.classes.end(),
+        [](const decgen::Class& c) { return !c.reference && c.kind != decgen::Kind::Component; });
     if (count == 0)
     {
         std::cout << "dec-gen: no K_ENTITY / K_BASE markup, " << out << " not written\n";
@@ -121,26 +167,12 @@ int main(int argc, char* argv[])
     }
 
     options.fileName = fs::path(out).filename().string();
-    const std::string text = decgen::WriteDec(result, options);
-    std::string existing;
-    {
-        std::ifstream file(out, std::ios::binary);
-        existing.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    }
-    if (existing == text)
-    {
-        std::cout << "dec-gen: " << out << " is up to date (" << count << " classes)\n";
-        return 0;
-    }
-    if (fs::path(out).has_parent_path())
-        fs::create_directories(fs::path(out).parent_path());
-    std::ofstream file(out, std::ios::binary | std::ios::trunc);
-    file << text;
-    if (!file.good())
-    {
-        std::cerr << "dec-gen: can't write " << out << "\n";
+    const int written = WriteIfChanged(out, decgen::WriteDec(result, options));
+    if (written < 0)
         return 1;
-    }
-    std::cout << "dec-gen: wrote " << out << " (" << count << " classes)\n";
+    if (written == 0)
+        std::cout << "dec-gen: wrote " << out << " (" << count << " classes)\n";
+    else
+        std::cout << "dec-gen: " << out << " is up to date (" << count << " classes)\n";
     return 0;
 }

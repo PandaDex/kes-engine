@@ -7,14 +7,12 @@
 #include "collision_world.h"
 #include "audio_system.h"
 #include "game_context.h"
-#include "entity_manager.h"
-#include "entity_factory_registry.h"
+#include "entity_world.h"
 #include "map_file.h"
 #include "map_script.h"
 #include "particle_world.h"
 
 struct InputState;
-class CameraEntity;
 
 class World
 {
@@ -33,7 +31,7 @@ public:
     bool HasPendingMapLoad() const { return !pendingMapLoad.empty(); }
     std::string TakePendingMapLoad();
     uint64_t GetLevelGeneration() const { return levelGeneration; }
-    void RegisterEntityClass(const std::string& className, EntityFactoryFunction factory);
+    void RegisterEntityClass(EntityClass entityClass);
     void SetPlayerClassName(const std::string& className);
     const std::string& GetPlayerClassName() const;
 
@@ -48,20 +46,18 @@ public:
     GameContext& GetGameContext();
     const GameContext& GetGameContext() const;
 
-    EntityManager& GetEntities();
-    const EntityManager& GetEntities() const;
+    EntityWorld& GetEntities() { return entities; }
+    const EntityWorld& GetEntities() const { return entities; }
 
     MapScriptSystem& GetMapScript() { return mapScript; }
+    const EntityClassRegistry& GetEntityClasses() const { return entities.GetClasses(); }
     ParticleWorld& GetParticles() { return particles; }
 
 private:
     void ClearLevelState();
     void InstantiateMap(const CompiledMap& map);
-    void LinkMapScript(const CompiledMap& map, const std::vector<Entity*>& spawned);
-    void RegisterBuiltInEntityClasses();
-    Entity* CreatePlayerEntity();
-    CameraEntity* FindStartupCameraEntity() const;
-    CameraEntity* EnsureDefaultPlayerCamera(const Vector3& position, const Vector3& rotation);
+    void LinkMapScript(const CompiledMap& map, const std::vector<EntityHandle>& spawned);
+    EntityHandle CreatePlayerEntity();
     void SyncContext();
 
 private:
@@ -70,11 +66,9 @@ private:
     CollisionWorld collision;
     AudioSystem audio;
     GameContext gameContext;
-    EntityManager entities;
     MapScriptSystem mapScript;
     ParticleWorld particles;
-    EntityFactoryRegistry entityFactories;
-    std::vector<std::pair<std::string, EntityFactoryFunction>> customEntityFactories;
+    EntityWorld entities;
     std::string pendingMapLoad;
     std::string currentMapName;
     std::string lastMapLoadError;

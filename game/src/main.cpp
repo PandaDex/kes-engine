@@ -9,13 +9,10 @@
 #include "file_paths.h"
 #include "on_screen_debug.h"
 
-// Game entry point. Hook up things like the Steam API or Discord RPC here,
-// not in the engine.
+// Game entry point. Hook up things like the Steam API or Discord RPC here, not in the engine.
 int main(int argc, char* argv[])
 {
     CollectPositionalCommandLineArguments(argc, argv);
-    // Stores the command line for the engine: -renderer=vulkan|d3d11,
-    // -windowed / -fullscreen / -borderless, -ResX= -ResY=, -vsync / -novsync, ...
     EngineSetCommandLine(argc, argv);
 
     EngineApp app = {};
@@ -27,7 +24,7 @@ int main(int argc, char* argv[])
     // app.config.renderer = RendererBackend::D3D11;
 
     // Override the default player class:
-    // EngineRegisterPlayerClass<CLASS_NAME>(app, "CLASS_NAME");
+    // EngineSetPlayerClass(app, "CLASS_NAME");
     if (!EngineStart(app))
         return 1;
 

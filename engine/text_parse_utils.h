@@ -108,6 +108,17 @@ namespace textparse
         return parsed;
     }
 
+    // Through a double, like the float keys before it: "2.0" is 2.
+    inline long long ParseInt(const std::string& value, long long fallback)
+    {
+        const std::string cleaned = ParseString(value);
+        char* end = nullptr;
+        const double parsed = std::strtod(cleaned.c_str(), &end);
+        if (end == cleaned.c_str())
+            return fallback;
+        return static_cast<long long>(parsed);
+    }
+
     inline Vector2 ParseVector2(const std::string& value, const Vector2& fallback)
     {
         const std::vector<std::string> parts = SplitList(value);

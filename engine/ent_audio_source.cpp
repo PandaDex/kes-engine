@@ -1,107 +1,102 @@
 #include "ent_audio_source.h"
-#include "entity_property_utils.h"
+#include "entity_components.h"
 #include "game_context.h"
+#include "text_parse_utils.h"
 
-AudioSourceEntity::AudioSourceEntity(const char* soundFilePath, bool useSpatial)
-    : soundFile(soundFilePath ? soundFilePath : "")
-    , spatial(useSpatial)
-{
-}
-
-void AudioSourceEntity::Start()
+void AudioSourceComponent::OnSpawn(const EntityContext& context)
 {
     if (!soundFile.empty() && (loop || autoPlay))
-        Play();
+        Play(context.game, context.world, context.self);
 }
 
-void AudioSourceEntity::Update(float dt)
+void AudioSourceComponent::OnTeleport(const EntityContext& context)
 {
-    (void)dt;
-    if (!game || !game->audio || voiceId == 0)
-        return;
-
-    if (spatial)
-        game->audio->UpdateVoice3D(voiceId, Position, attenuation);
-    game->audio->SetVoiceVolume(voiceId, volume);
-    game->audio->SetVoicePitch(voiceId, pitch);
+    const TransformComponent* transform = context.Get<TransformComponent>();
+    if (transform && context.game && context.game->audio && voice != 0 && spatial)
+        context.game->audio->UpdateVoice3D(voice, transform->position, attenuation);
 }
 
-void AudioSourceEntity::Teleport(const Vector3& newPosition)
+void AudioSourceComponent::OnKeysChanged(const EntityContext& context)
 {
-    Entity::Teleport(newPosition);
-    if (game && game->audio && voiceId != 0 && spatial)
-        game->audio->UpdateVoice3D(voiceId, Position, attenuation);
+    if (IsPlaying(context.game) && soundFile != playingFile)
+        Play(context.game, context.world, context.self);
+    else
+        OnTeleport(context);
 }
 
-void AudioSourceEntity::Play()
+void AudioSourceComponent::Play(GameContext* game, EcsWorld& world, EntityHandle self)
 {
     if (!game || !game->audio || soundFile.empty())
         return;
-
-    Stop();
-    voiceId = spatial
-        ? game->audio->Play3D(Position, attenuation, soundFile.c_str(), volume, pitch, loop, bus, spatialOptions)
-        : game->audio->Play2D(soundFile.c_str(), volume, pitch, loop, bus);
+    Stop(game);
+    const TransformComponent* transform = world.Get<TransformComponent>(self);
+    const Vector3 position = transform ? transform->position : Vector3{};
+    playingFile = soundFile;
+    voice = spatial ? game->audio->Play3D(position, attenuation, soundFile.c_str(), volume, pitch, loop, bus, spatialOptions)
+                    : game->audio->Play2D(soundFile.c_str(), volume, pitch, loop, bus);
 }
 
-void AudioSourceEntity::Stop()
+void AudioSourceComponent::Stop(GameContext* game)
 {
-    if (game && game->audio && voiceId != 0)
-        game->audio->StopVoice(voiceId);
-    voiceId = 0;
+    if (game && game->audio && voice != 0)
+        game->audio->StopVoice(voice);
+    voice = 0;
 }
 
-bool AudioSourceEntity::IsPlaying() const
+bool AudioSourceComponent::IsPlaying(const GameContext* game) const
 {
-    return game && game->audio && voiceId != 0 && game->audio->IsVoicePlaying(voiceId);
+    return game && game->audio && voice != 0 && game->audio->IsVoicePlaying(voice);
 }
 
-void AudioSourceEntity::OnDestroy()
+void AudioSourceComponent::InputToggle(const EntityInput& input)
 {
-    Stop();
+    if (IsPlaying(input.game))
+        Stop(input.game);
+    else
+        Play(input.game, input.world, input.self);
 }
 
-bool AudioSourceEntity::ApplyProperty(const std::string& name, const std::string& value)
+bool AudioSourceComponent::ApplyKey(std::string_view name, const std::string& value)
 {
     if (name == "Sound")
     {
-        SetSoundFile(entityprops::ParseString(value).c_str());
+        soundFile = textparse::ParseString(value);
         return true;
     }
 
     if (name == "Attenuation")
     {
-        SetAttenuation(entityprops::ParseFloat(value, attenuation));
+        attenuation = textparse::ParseFloat(value, attenuation);
         return true;
     }
 
     if (name == "Volume")
     {
-        SetVolume(entityprops::ParseFloat(value, volume));
+        volume = textparse::ParseFloat(value, volume);
         return true;
     }
 
     if (name == "Pitch")
     {
-        SetPitch(entityprops::ParseFloat(value, pitch));
+        pitch = textparse::ParseFloat(value, pitch);
         return true;
     }
 
     if (name == "Loop")
     {
-        SetLoop(entityprops::ParseBool(value, loop));
+        loop = textparse::ParseBool(value, loop);
         return true;
     }
 
     if (name == "AutoPlay")
     {
-        autoPlay = entityprops::ParseBool(value, autoPlay);
+        autoPlay = textparse::ParseBool(value, autoPlay);
         return true;
     }
 
     if (name == "Bus")
     {
-        const std::string busName = entityprops::ParseString(value);
+        const std::string busName = textparse::ParseString(value);
         for (size_t index = 0; index < static_cast<size_t>(AudioBus::Count); ++index)
         {
             if (busName == AudioBusName(static_cast<AudioBus>(index)))
@@ -112,39 +107,40 @@ bool AudioSourceEntity::ApplyProperty(const std::string& name, const std::string
 
     if (name == "Occlusion")
     {
-        spatialOptions.occlusion = entityprops::ParseBool(value, spatialOptions.occlusion);
+        spatialOptions.occlusion = textparse::ParseBool(value, spatialOptions.occlusion);
         return true;
     }
 
     if (name == "Reflections")
     {
-        spatialOptions.reflections = entityprops::ParseBool(value, spatialOptions.reflections);
+        spatialOptions.reflections = textparse::ParseBool(value, spatialOptions.reflections);
         return true;
     }
 
     if (name == "Spatial")
     {
-        SetSpatial(entityprops::ParseBool(value, spatial));
+        spatial = textparse::ParseBool(value, spatial);
         return true;
     }
 
-    return Entity::ApplyProperty(name, value);
+    return false;
 }
 
-const MapScriptPorts& AudioSourceEntity::GetMapScriptPorts() const
+void RegisterAudioSourceSystems(SystemScheduler& systems)
 {
-    static const MapScriptPorts ports = { { { "Play" }, { "Stop" }, { "Toggle" } }, {} };
-    return ports;
-}
-
-bool AudioSourceEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    (void)call;
-    if (input == "Play" || (input == "Toggle" && !IsPlaying()))
-        Play();
-    else if (input == "Stop" || input == "Toggle")
-        Stop();
-    else
-        return false;
-    return true;
+    systems.Add({ "AudioSources", SystemPhase::AudioSync, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            AudioSystem* audio = context.game ? context.game->audio : nullptr;
+            if (!audio)
+                return;
+            for (auto [entity, transform, source] : ecs.Query<const TransformComponent, const AudioSourceComponent>())
+            {
+                if (source.voice == 0)
+                    continue;
+                if (source.spatial)
+                    audio->UpdateVoice3D(source.voice, transform.position, source.attenuation);
+                audio->SetVoiceVolume(source.voice, source.volume);
+                audio->SetVoicePitch(source.voice, source.pitch);
+            }
+        } });
 }

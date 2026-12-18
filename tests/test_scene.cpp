@@ -1,10 +1,11 @@
 #include "test_framework.h"
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include "camera.h"
 #include "ent_post_process_volume.h"
 #include "ent_trigger.h"
-#include "entity_manager.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "render_common.h"
 #include "scene.h"
@@ -32,31 +33,68 @@ TEST_CASE("scene: objects stay findable after removals")
     CHECK(scene.FindObject(b) == nullptr);
 }
 
+TEST_CASE("scene: lights and decals stay findable after removals and direct edits")
+{
+    Scene scene;
+    const uint32_t a = scene.CreateLight({});
+    const uint32_t b = scene.CreateLight({});
+    const uint32_t c = scene.CreateLight({});
+    CHECK(scene.RemoveLight(a));
+    CHECK(!scene.RemoveLight(a));
+    CHECK(scene.FindLight(a) == nullptr);
+    REQUIRE(scene.FindLight(b) != nullptr);
+    CHECK(scene.FindLight(b)->id == b);
+    CHECK(scene.FindLight(c)->id == c);
+    CHECK(scene.GetLights().front().id == b);
+
+    scene.GetLights().push_back({});
+    std::swap(scene.GetLights()[0], scene.GetLights()[1]);
+    REQUIRE(scene.FindLight(b) != nullptr);
+    CHECK(scene.FindLight(b)->id == b);
+    CHECK(scene.FindLight(c)->id == c);
+    CHECK(scene.FindLight(0) == nullptr);
+    const uint32_t d = scene.CreateLight({});
+    CHECK(scene.FindLight(d)->id == d);
+
+    const uint32_t first = scene.CreateDecal({});
+    const uint32_t second = scene.CreateDecal({});
+    CHECK(scene.RemoveDecal(first));
+    CHECK(scene.FindDecal(first) == nullptr);
+    REQUIRE(scene.FindDecal(second) != nullptr);
+    CHECK(scene.FindDecal(second)->id == second);
+
+    scene.Clear();
+    CHECK(scene.FindLight(b) == nullptr);
+    CHECK(scene.FindDecal(second) == nullptr);
+}
+
 TEST_CASE("trigger: only tagged entities count, unless the filter is empty")
 {
     GameContext context;
-    EntityManager manager;
-    context.entities = &manager;
-    manager.SetGameContext(&context);
+    EntityWorld entities;
+    context.entities = &entities;
+    entities.SetGameContext(&context);
 
-    auto* trigger = manager.CreateEntity<TriggerEntity>();
-    trigger->ApplyProperty("Size", "10 10 10");
+    EntitySpawnDesc desc;
+    desc.className = "TriggerEntity";
+    desc.keys = { { "Size", "10 10 10" } };
+    const EntityHandle trigger = entities.Spawn(desc);
+    const EntityHandle prop = entities.Create();
+    const EntityHandle player = entities.Create({}, {}, kPlayerTag);
+    entities.StartPending();
+    REQUIRE(entities.Get<TriggerComponent>(trigger) != nullptr);
 
-    Entity* prop = manager.CreateEntity<Entity>();
-    Entity* player = manager.CreateEntity<Entity>();
-    player->Tags.push_back(kPlayerTag);
+    entities.RunPhase(SystemPhase::Touch, 0.0f);
+    CHECK(entities.Get<TriggerComponent>(trigger)->GetOverlapCount() == 1);
 
-    manager.Update(0.0f);
-    CHECK(trigger->GetOverlapCount() == 1);
+    entities.Get<TransformComponent>(player)->position = { 100.0f, 0.0f, 0.0f };
+    entities.RunPhase(SystemPhase::Touch, 0.0f);
+    CHECK(entities.Get<TriggerComponent>(trigger)->GetOverlapCount() == 0);
 
-    player->Position = { 100.0f, 0.0f, 0.0f };
-    manager.Update(0.0f);
-    CHECK(trigger->GetOverlapCount() == 0);
-
-    trigger->ApplyProperty("Filter", "\"\"");
-    prop->Position = {};
-    manager.Update(0.0f);
-    CHECK(trigger->GetOverlapCount() == 1);
+    CHECK(entities.GetClasses().ApplyKey(entities.GetEcs(), trigger, "Filter", "\"\""));
+    entities.Get<TransformComponent>(prop)->position = {};
+    entities.RunPhase(SystemPhase::Touch, 0.0f);
+    CHECK(entities.Get<TriggerComponent>(trigger)->GetOverlapCount() == 1);
 }
 
 TEST_CASE("post process: layers blend overridden fields by priority and weight")
@@ -109,19 +147,20 @@ TEST_CASE("post process: layers blend overridden fields by priority and weight")
 TEST_CASE("post process volume: fades in over the blend distance")
 {
     GameContext context;
-    EntityManager manager;
     Scene scene;
     Camera camera;
-    context.entities = &manager;
+    EntityWorld entities;
+    context.entities = &entities;
     context.scene = &scene;
     context.mainCamera = &camera;
-    manager.SetGameContext(&context);
+    entities.SetGameContext(&context);
 
-    auto* volume = manager.CreateEntity<PostProcessVolumeEntity>();
-    volume->ApplyProperty("Size", "2 2 2");
-    volume->ApplyProperty("BlendDistance", "4");
-    volume->ApplyProperty("VignetteIntensity", "0.8");
-    volume->ApplyProperty("BloomIntensity", ""); // empty: not overridden
+    EntitySpawnDesc desc;
+    desc.className = "PostProcessVolumeEntity";
+    desc.keys = { { "Size", "2 2 2" }, { "BlendDistance", "4" }, { "VignetteIntensity", "0.8" },
+        { "BloomIntensity", "" } }; // empty: not overridden
+    const EntityHandle volume = entities.Spawn(desc);
+    entities.StartPending();
 
     auto resolveAt = [&](float x)
     {
@@ -129,7 +168,7 @@ TEST_CASE("post process volume: fades in over the blend distance")
         camera.y = 0.0f;
         camera.z = 0.0f;
         scene.ClearSubmittedPostProcessLayers();
-        manager.Update(0.0f);
+        entities.RunPhase(SystemPhase::RenderSync, 0.0f);
         scene.ResolvePostProcess();
         return scene.GetPostProcess().vignetteIntensity;
     };
@@ -138,18 +177,18 @@ TEST_CASE("post process volume: fades in over the blend distance")
     CHECK_NEAR(resolveAt(10.0f), 0.0f, 1e-5);
     CHECK_NEAR(scene.GetPostProcess().bloomIntensity, PostProcessSettings{}.bloomIntensity, 1e-6); // not set by the map
 
-    volume->ApplyProperty("Unbound", "1");
+    CHECK(entities.GetClasses().ApplyKey(entities.GetEcs(), volume, "Unbound", "1"));
     CHECK_NEAR(resolveAt(100.0f), 0.8f, 1e-5);
 }
 
 TEST_CASE("post process: grading fields blend and the volume parses them")
 {
-    PostProcessVolumeEntity volume;
-    CHECK(volume.ApplyProperty("Saturation", "0.5"));
-    CHECK(volume.ApplyProperty("Gain", "2 1 1"));
-    CHECK(volume.ApplyProperty("Tonemapper", "1"));
-    CHECK(volume.ApplyProperty("Sharpen", ""));
-    const PostProcessLayer& layer = volume.GetLayer();
+    PostProcessVolumeComponent volume;
+    CHECK(volume.ApplyKey("Saturation", "0.5"));
+    CHECK(volume.ApplyKey("Gain", "2 1 1"));
+    CHECK(volume.ApplyKey("Tonemapper", "1"));
+    CHECK(volume.ApplyKey("Sharpen", ""));
+    const PostProcessLayer& layer = volume.layer;
     CHECK(layer.overrides == (PostProcessOverride_Saturation | PostProcessOverride_Gain | PostProcessOverride_Tonemapper));
 
     Scene scene;

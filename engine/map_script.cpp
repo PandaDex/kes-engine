@@ -1,33 +1,9 @@
 #include "map_script.h"
 #include <algorithm>
-#include "entity.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "logger.h"
 #include "profiler.h"
-
-namespace
-{
-    bool HasPort(const std::vector<MapScriptPort>& ports, std::string_view name)
-    {
-        return std::any_of(ports.begin(), ports.end(), [&](const MapScriptPort& port)
-            { return port.name == name; });
-    }
-
-    const char* NameOf(const Entity* entity)
-    {
-        return entity && !entity->Tags.empty() ? entity->Tags.front().c_str() : "<unnamed>";
-    }
-}
-
-bool MapScriptPorts::HasInput(std::string_view name) const
-{
-    return name == "Kill" || HasPort(inputs, name);
-}
-
-bool MapScriptPorts::HasOutput(std::string_view name) const
-{
-    return HasPort(outputs, name);
-}
 
 void MapScriptSystem::Clear()
 {
@@ -60,9 +36,13 @@ const std::vector<MapScriptLink>* MapScriptSystem::GetLinks(const Guid& source) 
     return it == links.end() ? nullptr : &it->second;
 }
 
-void MapScriptSystem::FireOutput(Entity& source, std::string_view output, Entity* activator, std::string_view value)
+void MapScriptSystem::FireOutput(EntityHandle source, std::string_view output, EntityHandle activator, std::string_view value)
 {
-    const auto it = links.find(source.GetGuid());
+    EntityWorld* entities = game ? game->entities : nullptr;
+    if (!entities)
+        return;
+    const Guid sourceGuid = entities->GetGuid(source);
+    const auto it = links.find(sourceGuid);
     if (it == links.end())
         return;
 
@@ -75,8 +55,8 @@ void MapScriptSystem::FireOutput(Entity& source, std::string_view output, Entity
         event.dueTime = time + link.delay;
         event.order = nextOrder++;
         event.target = link.target;
-        event.caller = source.GetGuid();
-        event.activator = activator ? activator->GetGuid() : Guid{};
+        event.caller = sourceGuid;
+        event.activator = entities->GetGuid(activator);
         event.input = link.input;
         event.value = link.parameter.empty() ? std::string(value) : link.parameter;
         pending.push_back(std::move(event));
@@ -86,27 +66,22 @@ void MapScriptSystem::FireOutput(Entity& source, std::string_view output, Entity
         list.end());
 }
 
-bool MapScriptSystem::SendInput(Entity& target, const std::string& input, Entity* caller, Entity* activator, const std::string& value)
+bool MapScriptSystem::SendInput(EntityHandle target, std::string_view input, EntityHandle caller, EntityHandle activator,
+    std::string_view value)
 {
-    if (target.IsPendingDestroy())
+    EntityWorld* entities = game ? game->entities : nullptr;
+    if (!entities || !entities->IsAlive(target))
         return false;
-    IMapScriptable* scriptable = dynamic_cast<IMapScriptable*>(&target);
-    if (!scriptable)
-    {
-        EngineLogf("MapScript: %s (%s) takes no inputs; \"%s\" ignored.",
-            NameOf(&target), target.GetGuid().ToString().c_str(), input.c_str());
-        return false;
-    }
     if (input == "Kill")
     {
-        target.Destroy();
+        entities->Destroy(target);
         return true;
     }
-    const MapScriptCall call = { caller, activator, value };
-    if (scriptable->AcceptInput(input, call))
+    const EntityInput call = { entities->GetEcs(), game, target, caller, activator, value };
+    if (entities->GetClasses().SendInput(input, call) > 0)
         return true;
-    EngineLogf("MapScript: %s (%s) does not handle input \"%s\".",
-        NameOf(&target), target.GetGuid().ToString().c_str(), input.c_str());
+    EngineLogf("MapScript: %s (%s) does not handle input \"%.*s\".", entities->GetName(target),
+        entities->GetGuid(target).ToString().c_str(), static_cast<int>(input.size()), input.data());
     return false;
 }
 
@@ -117,7 +92,6 @@ void MapScriptSystem::Update(float dt)
     if (pending.empty())
         return;
 
-    // Due events are taken out first: inputs may fire outputs, which append to `pending`.
     std::vector<Event> due;
     auto split = std::stable_partition(pending.begin(), pending.end(), [&](const Event& e)
         { return e.dueTime > time; });
@@ -131,18 +105,18 @@ void MapScriptSystem::Update(float dt)
     for (const Event& event : due)
     {
         if (generation != startGeneration)
-            break; // the level was cleared by an input
-        Entity* target = Find(event.target);
-        if (!target)
-            continue; // killed, or never spawned (unregistered class)
-        SendInput(*target, event.input, Find(event.caller), Find(event.activator), event.value);
+            break;
+        const EntityHandle target = Find(event.target);
+        if (!target.IsValid())
+            continue;
+        SendInput(target, event.input, Find(event.caller), Find(event.activator), event.value);
     }
     dispatching = false;
 }
 
-Entity* MapScriptSystem::Find(const Guid& guid) const
+EntityHandle MapScriptSystem::Find(const Guid& guid) const
 {
     if (!guid.IsValid() || !game || !game->entities)
-        return nullptr;
-    return game->entities->GetEntityByGuid(guid);
+        return {};
+    return game->entities->FindByGuid(guid);
 }

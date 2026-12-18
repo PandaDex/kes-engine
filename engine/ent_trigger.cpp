@@ -1,104 +1,115 @@
 #include "ent_trigger.h"
-#include "entity_property_utils.h"
-#include "game_context.h"
+#include <algorithm>
 #include <cmath>
+#include <vector>
+#include "entity_world.h"
+#include "game_context.h"
+#include "profiler.h"
+#include "text_parse_utils.h"
 
-void TriggerEntity::Update(float dt)
+bool TriggerComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    (void)dt;
-    if (!game || !game->entities || !enabled)
-        return;
+    if (key == "OnEntityEnter")
+        onEntityEnter = textparse::ParseString(value);
+    else if (key == "OnEntityExit")
+        onEntityExit = textparse::ParseString(value);
+    else if (key == "StartDisabled")
+        enabled = !textparse::ParseBool(value, !enabled);
+    else if (key == "Filter")
+        filterTag = textparse::ParseString(value);
+    else if (key == "Size")
+        size = textparse::ParseVector3(value, size);
+    else
+        return false;
+    return true;
+}
 
-    currentOverlaps.clear();
-    enteredEntities.clear();
-    game->entities->ForEachActive([&](Entity& entity)
-        {
-        if (&entity == this || !IsInside(entity.Position) || (!filterTag.empty() && !entity.HasTag(filterTag)))
-            return;
+void TriggerComponent::SetEnabled(bool value)
+{
+    enabled = value;
+    if (!enabled)
+        inside.clear();
+}
 
-        currentOverlaps.insert(entity.GetEntityId());
-        if (overlappingEntities.find(entity.GetEntityId()) == overlappingEntities.end())
-            enteredEntities.push_back(&entity); });
-
-    for (Entity* entity : enteredEntities)
+namespace
+{
+    bool IsInside(const Vector3& center, const Vector3& size, const Vector3& point)
     {
-        game->ExecuteCommand(onEntityEnter, this, entity);
-        FireOutput("OnStartTouch", entity);
+        const Vector3 delta = point - center;
+        return std::fabs(delta.x) <= std::fabs(size.x) * 0.5f && std::fabs(delta.y) <= std::fabs(size.y) * 0.5f &&
+            std::fabs(delta.z) <= std::fabs(size.z) * 0.5f;
     }
 
-    for (uint64_t id : overlappingEntities)
+    void RunTriggers(EcsWorld& ecs, const SystemContext& context)
     {
-        if (currentOverlaps.find(id) == currentOverlaps.end())
+        GameContext* game = context.game;
+        EntityWorld* entities = game ? game->entities : nullptr;
+        if (!entities)
+            return;
+        std::vector<ColliderHandle> colliders;
+        std::unordered_set<EntityHandle> now;
+        std::vector<EntityHandle> entered;
+        std::vector<EntityHandle> left;
+        for (auto [trigger, transform, volume] : ecs.Query<const TransformComponent, TriggerComponent>())
         {
-            Entity* left = game->entities->GetEntityById(id);
-            game->ExecuteCommand(onEntityExit, this, left);
-            FireOutput("OnEndTouch", left);
+            if (!volume.enabled)
+                continue;
+            now.clear();
+            auto counts = [&](EntityHandle other)
+            {
+                return other != trigger && (volume.filterTag.empty() || entities->HasTag(other, volume.filterTag));
+            };
+            for (auto [other, otherTransform] : ecs.Query<const TransformComponent>())
+            {
+                if (counts(other) && IsInside(transform.position, volume.size, otherTransform.position))
+                    now.insert(other);
+            }
+            if (game->collision)
+            {
+                colliders.clear();
+                const Vector3 half = { std::fabs(volume.size.x) * 0.5f, std::fabs(volume.size.y) * 0.5f, std::fabs(volume.size.z) * 0.5f };
+                game->collision->OverlapBox(transform.position, half, colliders);
+                for (const ColliderHandle collider : colliders)
+                {
+                    const EntityHandle owner = entities->FindColliderOwner(collider);
+                    if (owner.IsValid() && counts(owner))
+                        now.insert(owner);
+                }
+            }
+
+            entered.clear();
+            left.clear();
+            for (const EntityHandle other : now)
+            {
+                if (!volume.inside.count(other))
+                    entered.push_back(other);
+            }
+            for (const EntityHandle other : volume.inside)
+            {
+                if (!now.count(other))
+                    left.push_back(other);
+            }
+            const auto byIndex = [](EntityHandle a, EntityHandle b)
+            { return a.index < b.index; };
+            std::sort(entered.begin(), entered.end(), byIndex);
+            std::sort(left.begin(), left.end(), byIndex);
+            volume.inside.swap(now);
+            // Commands and outputs may spawn or destroy entities; the copies above keep the loop safe.
+            for (const EntityHandle other : entered)
+            {
+                game->ExecuteCommand(volume.onEntityEnter, trigger, other);
+                entities->FireOutput(trigger, "OnStartTouch", other);
+            }
+            for (const EntityHandle other : left)
+            {
+                game->ExecuteCommand(volume.onEntityExit, trigger, other);
+                entities->FireOutput(trigger, "OnEndTouch", other);
+            }
         }
     }
-
-    overlappingEntities.swap(currentOverlaps);
 }
 
-bool TriggerEntity::ApplyProperty(const std::string& name, const std::string& value)
+void RegisterTriggerSystems(SystemScheduler& systems)
 {
-    if (name == "OnEntityEnter")
-    {
-        onEntityEnter = entityprops::ParseString(value);
-        return true;
-    }
-
-    if (name == "OnEntityExit")
-    {
-        onEntityExit = entityprops::ParseString(value);
-        return true;
-    }
-
-    if (name == "StartDisabled")
-    {
-        enabled = !entityprops::ParseBool(value, !enabled);
-        return true;
-    }
-
-    if (name == "Filter")
-    {
-        filterTag = entityprops::ParseString(value);
-        return true;
-    }
-
-    if (name == "Size" || name == "Scale")
-    {
-        size = entityprops::ParseVector3(value, size);
-        return true;
-    }
-
-    return Entity::ApplyProperty(name, value);
-}
-
-bool TriggerEntity::IsInside(const Vector3& point) const
-{
-    const Vector3 half = { size.x * 0.5f, size.y * 0.5f, size.z * 0.5f };
-    const Vector3 delta = point - Position;
-    return std::fabs(delta.x) <= half.x &&
-        std::fabs(delta.y) <= half.y &&
-        std::fabs(delta.z) <= half.z;
-}
-
-const MapScriptPorts& TriggerEntity::GetMapScriptPorts() const
-{
-    static const MapScriptPorts ports = {
-        { { "Enable" }, { "Disable" }, { "Toggle" } },
-        { { "OnStartTouch" }, { "OnEndTouch" } },
-    };
-    return ports;
-}
-
-bool TriggerEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    (void)call;
-    if (input != "Enable" && input != "Disable" && input != "Toggle")
-        return false;
-    enabled = input == "Enable" || (input == "Toggle" && !enabled);
-    if (!enabled)
-        overlappingEntities.clear(); // re-enabling fires OnStartTouch for whoever is inside
-    return true;
+    systems.Add({ "Triggers", SystemPhase::Touch, RunTriggers });
 }

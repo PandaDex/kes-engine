@@ -18,7 +18,7 @@ sidebar:
 | `GetScene()` | [Scene](scene.md) |
 | `GetAssets()` | [AssetSystem](asset-system.md) |
 | `GetAudio()` | [AudioSystem](audio-system.md) |
-| `GetEntities()` | [EntityManager](entity.md#entitymanager) |
+| `GetEntities()` | [EntityWorld](entity.md#entityworld) |
 | `GetGameContext()` | [GameContext](game-context.md) |
 | `GetMapScript()` | [MapScriptSystem](map-script.md) |
 | `GetParticles()` | [ParticleWorld](particle-world.md) |
@@ -47,12 +47,12 @@ void SetPaused(bool paused);
 bool IsPaused() const;
 ```
 
-Stops entity updates and physics and pauses audio. `EngineSetPaused` calls this.
+Stops entity systems and physics and pauses audio. `EngineSetPaused` calls this.
 
 ## Entity classes
 
 ```cpp
-void RegisterEntityClass(const std::string& className, EntityFactoryFunction factory);
+void RegisterEntityClass(EntityClass entityClass);
 void SetPlayerClassName(const std::string& className);
 const std::string& GetPlayerClassName() const;
 ```
@@ -68,4 +68,4 @@ void Update(float dt);
 void FixedUpdate(float fixedDt);
 ```
 
-Called by the engine. `FixedUpdate` runs entity `FixedUpdate` and then steps physics. `Update` runs entity `Update`, delivers MapScript events, ticks particles and resolves post processing.
+Called by the engine. `FixedUpdate` runs the fixed-step system phases with the physics step between `PrePhysics` and `PostPhysics`. `Update` runs the frame phases, delivers MapScript events after `Animation`, frees destroyed entities, ticks particles and resolves post processing.

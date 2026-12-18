@@ -3,6 +3,7 @@
 #include <cmath>
 #include "ent_camera.h"
 #include "engine_configuration.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "game_settings.h"
 #include "logger.h"
@@ -61,26 +62,32 @@ namespace
     }
 }
 
-EnginePlayerEntity::EnginePlayerEntity(InputState& inputRef)
-    : input(inputRef)
+InputState* PlayerComponent::Input() const
 {
+    return game ? game->input : nullptr;
 }
 
-void EnginePlayerEntity::Start()
+void PlayerComponent::OnSpawn(const EntityContext& context)
 {
-    SyncEntityFromActiveCamera();
-    previousPosition = Position;
-    spawnPosition = Position;
+    game = context.game;
+    world = &context.world;
+    self = context.self;
+    // The player keeps its spawn point; a player-controlled camera moves to its eyes.
+    SyncRuntimeCameraFromEntity(GetEyePosition());
+    previousPosition = Pos();
+    spawnPosition = Pos();
 
     if (game && game->collision)
     {
-        collider = game->collision->AddCapsule(Position, colliderRadius, colliderHalfHeight, false, {}, ColliderMotion::Kinematic);
+        collider = game->collision->AddCapsule(Pos(), colliderRadius, colliderHalfHeight, false, {}, ColliderMotion::Kinematic);
         if (movementMode == PlayerMovementMode::Noclip)
             game->collision->SetActive(collider, false);
+        if (game->entities)
+            game->entities->SetColliderOwner(collider, self);
     }
 }
 
-void EnginePlayerEntity::SetMovementMode(PlayerMovementMode mode)
+void PlayerComponent::SetMovementMode(PlayerMovementMode mode)
 {
     if (mode == movementMode)
         return;
@@ -89,133 +96,135 @@ void EnginePlayerEntity::SetMovementMode(PlayerMovementMode mode)
     grounded = false;
     jumpBuffer = 0.0f;
     coyoteTime = 0.0f;
-    previousPosition = Position;
+    if (world)
+        previousPosition = Pos();
     if (game && game->collision && collider != 0)
         game->collision->SetActive(collider, mode != PlayerMovementMode::Noclip);
 }
 
-Vector3 EnginePlayerEntity::GetEyePosition() const
+Vector3 PlayerComponent::GetEyePosition() const
 {
-    return Position + Vector3{ 0.0f, eyeOffset, 0.0f };
-}
-
-Vector3 EnginePlayerEntity::GetForward() const
-{
-    const float cp = std::cos(Rotation.x);
-    const float sp = std::sin(Rotation.x);
-    const float cy = std::cos(Rotation.y);
-    const float sy = std::sin(Rotation.y);
-    return Vector3Normalize({ sy * cp, -sp, cy * cp });
+    return Pos() + Vector3{ 0.0f, eyeOffset, 0.0f };
 }
 
 // Clamped instead of normalized: half-tilted sticks move at half speed, keyboard diagonals aren't faster.
-Vector3 EnginePlayerEntity::GetWishDirection(bool includeVertical) const
+Vector3 PlayerComponent::GetWishDirection(bool includeVertical) const
 {
-    const float cy = std::cos(Rotation.y);
-    const float sy = std::sin(Rotation.y);
-    const Vector3 moveInput = InputActionValue3D(input, "InputAction_Move");
+    const float cy = std::cos(Rot().y);
+    const float sy = std::sin(Rot().y);
+    const InputState* input = Input();
+    if (!input)
+        return {};
+    const Vector3 moveInput = InputActionValue3D(*input, "InputAction_Move");
     Vector3 wish = {};
     wish.x = cy * moveInput.x + sy * moveInput.y;
     wish.z = -sy * moveInput.x + cy * moveInput.y;
     if (includeVertical)
     {
         wish.y = moveInput.z;
-        if (InputActionDown(input, "InputAction_MoveUp"))
+        if (InputActionDown(*input, "InputAction_MoveUp"))
             wish.y += 1.0f;
-        if (InputActionDown(input, "InputAction_MoveDown"))
+        if (InputActionDown(*input, "InputAction_MoveDown"))
             wish.y -= 1.0f;
     }
     const float length = Vector3Length(wish);
     return length > 1.0f ? wish / length : wish;
 }
 
-void EnginePlayerEntity::UpdateLook(float dt)
+void PlayerComponent::UpdateLook(float dt)
 {
     const GameSettings* settings = GetGameSettings();
     const float mouseScale = mouseLookScale * (settings ? settings->GetMouseSensitivity() : 1.0f);
     const float stickScale = stickLookSpeed * (settings ? settings->GetGamepadLookSensitivity() : 1.0f);
     const float invert = settings && settings->IsLookYInverted() ? -1.0f : 1.0f;
 
+    const InputState* input = Input();
+    if (!input)
+        return;
     // Squaring the stick (keeping its sign) gives fine aim near the center.
-    const Vector2 mouse = InputActionValue2D(input, "InputAction_Look");
-    const Vector2 stick = InputActionValue2D(input, "InputAction_LookStick");
+    const Vector2 mouse = InputActionValue2D(*input, "InputAction_Look");
+    const Vector2 stick = InputActionValue2D(*input, "InputAction_LookStick");
     const float stickX = stick.x * std::fabs(stick.x);
     const float stickY = stick.y * std::fabs(stick.y);
 
-    Rotation.y = WrapAngle(Rotation.y + mouse.x * mouseScale + stickX * stickScale * dt);
-    Rotation.x += (mouse.y * mouseScale + stickY * stickScale * dt) * invert;
-    Rotation.x = ClampFloat(Rotation.x, -kMaxPitch, kMaxPitch);
+    Rot().y = WrapAngle(Rot().y + mouse.x * mouseScale + stickX * stickScale * dt);
+    Rot().x += (mouse.y * mouseScale + stickY * stickScale * dt) * invert;
+    Rot().x = ClampFloat(Rot().x, -kMaxPitch, kMaxPitch);
 }
 
-void EnginePlayerEntity::Update(float dt)
+void PlayerComponent::Update(float dt)
 {
+    if (!world)
+        return;
     KES_ZONE(ENTITIES, "Player update");
-    const CameraEntity* activeCamera = game ? game->GetActiveCameraEntity() : nullptr;
-    const uint64_t activeCameraEntityId = activeCamera && activeCamera->IsPlayerControlled() ? activeCamera->GetEntityId() : 0;
-    if (activeCameraEntityId != 0 && activeCameraEntityId != lastBoundCameraEntityId)
+    const EntityHandle activeCamera = game ? game->GetActiveCamera() : EntityHandle{};
+    const CameraComponent* camera = activeCamera.IsValid() ? world->Get<CameraComponent>(activeCamera) : nullptr;
+    const EntityHandle boundCamera = camera && camera->playerControlled ? activeCamera : EntityHandle{};
+    if (boundCamera.IsValid() && boundCamera != lastBoundCamera)
     {
         SyncEntityFromActiveCamera();
-        previousPosition = Position;
+        previousPosition = Pos();
     }
-    lastBoundCameraEntityId = activeCameraEntityId;
+    lastBoundCamera = boundCamera;
 
 #if ENGINE_ALLOW_DEBUG_MODE
-    if (InputKeyPressed(input, SDL_SCANCODE_F3))
+    if (Input() && InputKeyPressed(*Input(), SDL_SCANCODE_F3))
     {
         SetMovementMode(static_cast<PlayerMovementMode>((static_cast<int>(movementMode) + 1) % 3));
         EngineLogf("Player movement: %s.", MovementModeName(movementMode));
-        AddOnScreenDebugMessagef(reinterpret_cast<intptr_t>(this), 2.0f, DebugMessageType::Info, "Player movement: %s (F3)",
+        AddOnScreenDebugMessagef(static_cast<intptr_t>(self.ToId()), 2.0f, DebugMessageType::Info, "Player movement: %s (F3)",
             MovementModeName(movementMode));
     }
 #endif
 
     UpdateLook(dt);
 
-    Vector3 cameraPosition = Position;
+    Vector3 cameraPosition = Pos();
     if (movementMode == PlayerMovementMode::Walking)
     {
-        if (InputActionPressed(input, "InputAction_Jump"))
+        if (Input() && InputActionPressed(*Input(), "InputAction_Jump"))
             jumpBuffer = kJumpBufferTime;
 
-        if (Position.y < spawnPosition.y - fallRespawnDepth)
+        if (Pos().y < spawnPosition.y - fallRespawnDepth)
         {
             EngineLog("Player fell out of the map; back to the spawn point.");
-            Teleport(spawnPosition);
+            if (game && game->entities)
+                game->entities->Teleport(self, spawnPosition);
             velocity = {};
         }
 
         const float alpha = game ? ClampFloat(game->fixedStepAlpha, 0.0f, 1.0f) : 1.0f;
-        cameraPosition = previousPosition + (Position - previousPosition) * alpha;
+        cameraPosition = previousPosition + (Pos() - previousPosition) * alpha;
     }
     else
     {
         UpdateFlying(dt);
-        previousPosition = Position;
-        cameraPosition = Position;
+        previousPosition = Pos();
+        cameraPosition = Pos();
     }
 
     SyncRuntimeCameraFromEntity(cameraPosition + Vector3{ 0.0f, eyeOffset, 0.0f });
 }
 
-void EnginePlayerEntity::UpdateFlying(float dt)
+void PlayerComponent::UpdateFlying(float dt)
 {
     const Vector3 wish = GetWishDirection(true);
     if (Vector3LengthSq(wish) > 0.0000001f && dt > 0.0f)
         MoveWithCollision(wish * (flySpeed * dt));
 }
 
-void EnginePlayerEntity::MoveWithCollision(const Vector3& delta)
+void PlayerComponent::MoveWithCollision(const Vector3& delta)
 {
     if (movementMode == PlayerMovementMode::Noclip || !game || !game->collision)
     {
-        Position += delta;
+        Pos() += delta;
         return;
     }
 
-    Position = game->collision->MoveCapsule(Position, delta, colliderRadius, colliderHalfHeight, collider);
+    Pos() = game->collision->MoveCapsule(Pos(), delta, colliderRadius, colliderHalfHeight, collider);
 }
 
-bool EnginePlayerEntity::ProbeGround(const Vector3& center, float distance, float& outDrop) const
+bool PlayerComponent::ProbeGround(const Vector3& center, float distance, float& outDrop) const
 {
     if (!game || !game->collision)
         return false;
@@ -253,7 +262,7 @@ bool EnginePlayerEntity::ProbeGround(const Vector3& center, float distance, floa
     return true;
 }
 
-void EnginePlayerEntity::StepWalking(float dt)
+void PlayerComponent::StepWalking(float dt)
 {
     if (!game || !game->collision || dt <= 0.0f)
         return;
@@ -261,7 +270,7 @@ void EnginePlayerEntity::StepWalking(float dt)
 
     const Vector3 wish = GetWishDirection(false);
     const bool hasInput = Vector3LengthSq(wish) > 0.0000001f;
-    const float targetSpeed = InputActionDown(input, "InputAction_Sprint") ? sprintSpeed : moveSpeed;
+    const float targetSpeed = Input() && InputActionDown(*Input(), "InputAction_Sprint") ? sprintSpeed : moveSpeed;
 
     Vector3 horizontal = { velocity.x, 0.0f, velocity.z };
     if (grounded)
@@ -292,7 +301,7 @@ void EnginePlayerEntity::StepWalking(float dt)
     else
         velocity.y = std::max(velocity.y - gravity * dt, -kTerminalVelocity);
 
-    const Vector3 start = Position;
+    const Vector3 start = Pos();
     const Vector3 delta = velocity * dt;
     Vector3 moved = collision.MoveCapsule(start, delta, colliderRadius, colliderHalfHeight, collider);
 
@@ -323,18 +332,18 @@ void EnginePlayerEntity::StepWalking(float dt)
     if (delta.y > 0.0f && moved.y - start.y < delta.y * 0.5f)
         velocity.y = 0.0f;
 
-    Position = moved;
+    Pos() = moved;
 
     // While walking it reaches a step down, keeping the player on stairs and slopes.
     const bool wasGrounded = grounded;
     float drop = 0.0f;
     const float probeDistance = wasGrounded && !jumped ? stepHeight : 0.05f;
-    if (velocity.y <= 0.0f && ProbeGround(Position, probeDistance, drop))
+    if (velocity.y <= 0.0f && ProbeGround(Pos(), probeDistance, drop))
     {
         grounded = true;
         velocity.y = 0.0f;
         if (drop > 0.01f)
-            Position = collision.MoveCapsule(Position, { 0.0f, -drop, 0.0f }, colliderRadius, colliderHalfHeight, collider);
+            Pos() = collision.MoveCapsule(Pos(), { 0.0f, -drop, 0.0f }, colliderRadius, colliderHalfHeight, collider);
     }
     else
     {
@@ -344,7 +353,7 @@ void EnginePlayerEntity::StepWalking(float dt)
         coyoteTime = kCoyoteTime;
 
     // Walls take the speed away instead of letting it build up against them.
-    const Vector3 actual = (Position - start) / dt;
+    const Vector3 actual = (Pos() - start) / dt;
     if (!grounded && velocity.y < 0.0f && actual.y > velocity.y)
         velocity.y = (std::min)(actual.y, 0.0f);
     if (HorizontalLength(actual) < HorizontalLength(velocity))
@@ -354,76 +363,107 @@ void EnginePlayerEntity::StepWalking(float dt)
     }
 }
 
-void EnginePlayerEntity::FixedUpdate(float fixedDt)
+void PlayerComponent::StepMovement(float fixedDt)
 {
-    if (movementMode == PlayerMovementMode::Walking)
+    if (world && movementMode == PlayerMovementMode::Walking)
     {
-        previousPosition = Position;
+        previousPosition = Pos();
         StepWalking(fixedDt);
     }
-
-    // Follows at a velocity, which is what lets the capsule push dynamic bodies.
-    if (game && game->collision && collider != 0)
-        game->collision->SetTargetPosition(collider, Position, fixedDt);
 }
 
-void EnginePlayerEntity::Teleport(const Vector3& newPosition)
+void PlayerComponent::PushCollider(float fixedDt)
 {
-    Entity::Teleport(newPosition);
-    previousPosition = Position;
+    if (world && game && game->collision && collider != 0)
+        game->collision->SetTargetPosition(collider, Pos(), fixedDt);
+}
+
+void PlayerComponent::OnTeleport(const EntityContext&)
+{
+    if (!world)
+        return;
+    previousPosition = Pos();
     velocity = {};
     grounded = false;
     SyncRuntimeCameraFromEntity(GetEyePosition());
     if (game && game->collision && collider != 0)
-        game->collision->SetPosition(collider, Position);
+        game->collision->SetPosition(collider, Pos());
 }
 
-void EnginePlayerEntity::SyncRuntimeCameraFromEntity(const Vector3& eye) const
+void PlayerComponent::SyncRuntimeCameraFromEntity(const Vector3& eye) const
 {
-    CameraEntity* activeCamera = game ? game->GetActiveCameraEntity() : nullptr;
-    if (activeCamera && activeCamera->IsPlayerControlled())
+    if (!game)
+        return;
+    const EntityHandle activeCamera = game->GetActiveCamera();
+    const CameraComponent* camera = activeCamera.IsValid() ? world->Get<CameraComponent>(activeCamera) : nullptr;
+    if (camera)
     {
-        activeCamera->SetWorldPose(eye, Rotation);
-        if (game->mainCamera)
-            activeCamera->ApplyToCamera(*game->mainCamera);
+        if (!camera->playerControlled)
+            return;
+        if (TransformComponent* transform = world->Get<TransformComponent>(activeCamera))
+        {
+            transform->position = eye;
+            transform->rotation = Rot();
+        }
+        if (game->mainCamera && game->entities)
+            ApplyCameraEntity(*game->entities, activeCamera, *game->mainCamera);
         return;
     }
-
-    if (!activeCamera && game && game->mainCamera)
-        ApplyTransformToCamera(*game->mainCamera, eye, Rotation);
+    if (game->mainCamera)
+        ApplyTransformToCamera(*game->mainCamera, eye, Rot());
 }
 
-bool EnginePlayerEntity::SyncEntityFromActiveCamera()
+bool PlayerComponent::SyncEntityFromActiveCamera()
 {
+    if (!game)
+        return false;
     const Vector3 eyeToCenter = { 0.0f, -eyeOffset, 0.0f };
-    const CameraEntity* activeCamera = game ? game->GetActiveCameraEntity() : nullptr;
-    if (activeCamera && activeCamera->IsPlayerControlled())
+    const EntityHandle activeCamera = game->GetActiveCamera();
+    const CameraComponent* camera = activeCamera.IsValid() ? world->Get<CameraComponent>(activeCamera) : nullptr;
+    if (camera)
     {
-        Position = activeCamera->Position + eyeToCenter;
-        Rotation = activeCamera->Rotation;
+        const TransformComponent* transform = world->Get<TransformComponent>(activeCamera);
+        if (!camera->playerControlled || !transform)
+            return false;
+        Pos() = transform->position + eyeToCenter;
+        Rot() = transform->rotation;
         return true;
     }
-
-    if (!activeCamera && game && game->mainCamera)
+    if (game->mainCamera)
     {
-        Position = Vector3{ game->mainCamera->x, game->mainCamera->y, game->mainCamera->z } + eyeToCenter;
-        Rotation = { game->mainCamera->pitch, game->mainCamera->yaw, 0.0f };
+        Pos() = Vector3{ game->mainCamera->x, game->mainCamera->y, game->mainCamera->z } + eyeToCenter;
+        Rot() = { game->mainCamera->pitch, game->mainCamera->yaw, 0.0f };
         return true;
     }
-
     return false;
 }
 
-bool EnginePlayerEntity::OwnsCollider(ColliderHandle handle) const
-{
-    return handle == collider;
-}
-
-void EnginePlayerEntity::OnDestroy()
+void PlayerComponent::OnDestroy(const EntityContext&)
 {
     if (game && game->collision && collider != 0)
     {
+        if (game->entities)
+            game->entities->ClearColliderOwner(collider);
         game->collision->Remove(collider);
         collider = 0;
     }
+}
+
+void RegisterPlayerSystems(SystemScheduler& systems)
+{
+    systems.Add({ "PlayerMovement", SystemPhase::Movement, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            for (auto [entity, player] : ecs.Query<PlayerComponent>())
+                player.StepMovement(context.dt);
+        } });
+    systems.Add({ "PlayerCollider", SystemPhase::PrePhysics, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            for (auto [entity, player] : ecs.Query<PlayerComponent>())
+                player.PushCollider(context.dt);
+        } });
+    systems.Add({ "Player", SystemPhase::Update, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            for (auto [entity, player] : ecs.Query<PlayerComponent>())
+                player.Update(context.dt);
+        } });
 }

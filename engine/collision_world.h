@@ -63,7 +63,7 @@ struct RigidBodyDesc
 {
     ColliderMotion motion = ColliderMotion::Dynamic;
     Vector3 position = {};
-    Vector3 rotation = {}; // radians, same convention as Entity::Rotation
+    Vector3 rotation = {};
     float density = 500.0f;
     float friction = 0.6f;
     float restitution = 0.0f;
@@ -221,6 +221,7 @@ public:
     bool CheckBox(const Vector3& position, const Vector3& halfExtents, ColliderHandle ignore = 0) const;
     bool CheckSphere(const Vector3& position, float radius, ColliderHandle ignore = 0) const;
     bool CheckCapsule(const Vector3& position, float radius, float halfHeight, ColliderHandle ignore = 0) const;
+    size_t OverlapBox(const Vector3& position, const Vector3& halfExtents, std::vector<ColliderHandle>& outColliders) const;
 
     CollisionHit SweepCapsule(const Vector3& from, const Vector3& to, float radius, float halfHeight, ColliderHandle ignore = 0) const;
     // Rays starting inside a shape hit it at distance 0.

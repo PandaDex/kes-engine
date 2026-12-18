@@ -39,73 +39,90 @@ const SceneObject* Scene::FindObject(uint32_t id) const
     return found != objectIndices.end() ? &objects[found->second] : nullptr;
 }
 
+namespace
+{
+    template<typename T, typename Index>
+    void Reindex(const std::vector<T>& items, Index& index, size_t from)
+    {
+        for (size_t i = from; i < items.size(); ++i)
+            index.positions[items[i].id] = i;
+        index.itemCount = items.size();
+    }
+
+    template<typename T, typename Index>
+    T* FindById(std::vector<T>& items, Index& index, uint32_t id)
+    {
+        if (id == 0)
+            return nullptr;
+        auto found = index.positions.find(id);
+        if (found != index.positions.end() && found->second < items.size() && items[found->second].id == id)
+            return &items[found->second];
+        if (found == index.positions.end() && index.itemCount == items.size())
+            return nullptr;
+        index.positions.clear();
+        Reindex(items, index, 0);
+        found = index.positions.find(id);
+        return found != index.positions.end() && items[found->second].id == id ? &items[found->second] : nullptr;
+    }
+
+    template<typename T, typename Index>
+    uint32_t AddWithId(std::vector<T>& items, Index& index, T item, uint32_t& nextId)
+    {
+        item.id = nextId++;
+        items.push_back(item);
+        index.positions[item.id] = items.size() - 1;
+        if (index.itemCount + 1 == items.size())
+            index.itemCount = items.size();
+        return item.id;
+    }
+
+    template<typename T, typename Index>
+    bool RemoveById(std::vector<T>& items, Index& index, uint32_t id)
+    {
+        const T* item = FindById(items, index, id);
+        if (!item)
+            return false;
+        const size_t at = static_cast<size_t>(item - items.data());
+        items.erase(items.begin() + static_cast<std::ptrdiff_t>(at));
+        index.positions.erase(id);
+        Reindex(items, index, at);
+        return true;
+    }
+}
+
 uint32_t Scene::CreateLight(const Light& light)
 {
-    Light copy = light;
-    copy.id = nextLightId++;
-    lights.push_back(copy);
-    return copy.id;
+    return AddWithId(lights, lightIndex, light, nextLightId);
 }
 
 bool Scene::RemoveLight(uint32_t id)
 {
-    for (size_t i = 0; i < lights.size(); ++i)
-    {
-        if (lights[i].id == id)
-        {
-            lights.erase(lights.begin() + (long long)i);
-            return true;
-        }
-    }
-    return false;
+    return RemoveById(lights, lightIndex, id);
 }
 
 Light* Scene::FindLight(uint32_t id)
 {
-    for (Light& light : lights)
-    {
-        if (light.id == id)
-            return &light;
-    }
-    return nullptr;
+    return FindById(lights, lightIndex, id);
 }
 
 const Light* Scene::FindLight(uint32_t id) const
 {
-    for (const Light& light : lights)
-    {
-        if (light.id == id)
-            return &light;
-    }
-    return nullptr;
+    return const_cast<Scene*>(this)->FindLight(id);
 }
 
 uint32_t Scene::CreateDecal(const Decal& decal)
 {
-    Decal copy = decal;
-    copy.id = nextDecalId++;
-    decals.push_back(copy);
-    return copy.id;
+    return AddWithId(decals, decalIndex, decal, nextDecalId);
 }
 
 bool Scene::RemoveDecal(uint32_t id)
 {
-    const auto it = std::find_if(decals.begin(), decals.end(), [id](const Decal& d)
-        { return d.id == id; });
-    if (it == decals.end())
-        return false;
-    decals.erase(it);
-    return true;
+    return RemoveById(decals, decalIndex, id);
 }
 
 Decal* Scene::FindDecal(uint32_t id)
 {
-    for (Decal& decal : decals)
-    {
-        if (decal.id == id)
-            return &decal;
-    }
-    return nullptr;
+    return FindById(decals, decalIndex, id);
 }
 
 const Decal* Scene::FindDecal(uint32_t id) const
@@ -148,6 +165,8 @@ void Scene::Clear()
     objectIndices.clear();
     lights.clear();
     decals.clear();
+    lightIndex = {};
+    decalIndex = {};
     sky = {};
     fog = {};
     submittedPostProcessLayers.clear();

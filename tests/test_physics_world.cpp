@@ -6,6 +6,7 @@
 #include "ent_player.h"
 #include "ent_skinned_model.h"
 #include "ent_water_volume.h"
+#include "entity_world.h"
 #include "file_paths.h"
 #include "input.h"
 #include "anim_blend_tree.h"
@@ -53,7 +54,25 @@ namespace
         }
 
         CollisionWorld& Collision() { return *world.GetGameContext().collision; }
-        Entity& Player() { return *world.GetEntities().GetEntityOfClass<EnginePlayerEntity>(); }
+        EntityWorld& Entities() { return world.GetEntities(); }
+        EntityHandle PlayerEntity() { return Entities().FindFirst<PlayerComponent>(); }
+        EntityHandle Spawn(const char* className, const MapEntityGeometry* geometry = nullptr)
+        {
+            EntitySpawnDesc desc;
+            desc.className = className;
+            desc.geometry = geometry;
+            const EntityHandle entity = Entities().Spawn(desc);
+            REQUIRE(entity.IsValid());
+            return entity;
+        }
+        void Set(EntityHandle entity, const std::string& key, const std::string& value)
+        {
+            CHECK(Entities().GetClasses().ApplyKey(Entities().GetEcs(), entity, key, value));
+        }
+        void Teleport(EntityHandle entity, const Vector3& position) { Entities().Teleport(entity, position); }
+        Vector3 Pos(EntityHandle entity) { return Entities().GetPosition(entity); }
+        ModelComponent& Model(EntityHandle entity) { return *Entities().Get<ModelComponent>(entity); }
+        bool Owns(EntityHandle entity, ColliderHandle collider) { return collider != 0 && Entities().FindColliderOwner(collider) == entity; }
 
         // Like the engine loop: fixed steps from an accumulator, then a frame update.
         void RunFrames(int frames, float frameDt)
@@ -85,7 +104,7 @@ namespace
         // height of that surface.
         float FindDropPoint(Vector3& outPoint)
         {
-            const Vector3 player = Player().Position;
+            const Vector3 player = Pos(PlayerEntity());
             for (float side : { 2.0f, -2.0f, 4.0f, -4.0f })
             {
                 outPoint = { player.x + side, player.y + 3.0f, player.z };
@@ -157,26 +176,26 @@ namespace
         Vector3 start;
         REQUIRE(loaded.FindDropPoint(start) > -1e8f);
 
-        SkinnedModelEntity* balls[3] = {};
+        EntityHandle balls[3] = {};
         for (int i = 0; i < 3; ++i)
         {
-            balls[i] = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-            balls[i]->ApplyProperty("Model", "meshes/ball.mdl");
-            balls[i]->ApplyProperty("Collider", "Sphere");
-            balls[i]->ApplyProperty("Dynamic", "true");
-            balls[i]->ApplyProperty("Restitution", "0.5");
-            balls[i]->ApplyProperty("Scale", "0.25 0.25 0.25");
-            balls[i]->Teleport(start + Vector3{ i * 0.3f, i * 1.0f, 0.0f });
+            balls[i] = loaded.Spawn("SkinnedModelEntity");
+            loaded.Set(balls[i], "Model", "meshes/ball.mdl");
+            loaded.Set(balls[i], "Collider", "Sphere");
+            loaded.Set(balls[i], "Dynamic", "true");
+            loaded.Set(balls[i], "Restitution", "0.5");
+            loaded.Set(balls[i], "Scale", "0.25 0.25 0.25");
+            loaded.Teleport(balls[i], start + Vector3{ i * 0.3f, i * 1.0f, 0.0f });
         }
         loaded.Run(400);
-        return balls[1]->Position + balls[2]->Position * 3.0f;
+        return loaded.Pos(balls[1]) + loaded.Pos(balls[2]) * 3.0f;
     }
 }
 
 TEST_CASE("world: the mover can't pass a surface of the startup map")
 {
     LoadedWorld loaded;
-    REQUIRE(loaded.world.GetEntities().GetEntityOfClass<EnginePlayerEntity>() != nullptr);
+    REQUIRE(loaded.PlayerEntity().IsValid());
 
     Vector3 position;
     const float surface = loaded.FindDropPoint(position);
@@ -195,16 +214,16 @@ TEST_CASE("world: a dynamic model falls onto the map and stays there")
     const float surface = loaded.FindDropPoint(start);
     REQUIRE(surface > -1e8f);
 
-    auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    ball->ApplyProperty("Model", "meshes/ball.mdl");
-    ball->ApplyProperty("Collider", "Sphere");
-    ball->ApplyProperty("Dynamic", "true");
-    ball->ApplyProperty("Scale", "0.25 0.25 0.25");
-    ball->Teleport(start);
+    const EntityHandle ball = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(ball, "Model", "meshes/ball.mdl");
+    loaded.Set(ball, "Collider", "Sphere");
+    loaded.Set(ball, "Dynamic", "true");
+    loaded.Set(ball, "Scale", "0.25 0.25 0.25");
+    loaded.Teleport(ball, start);
 
     loaded.Run(300);
-    CHECK(ball->Position.y < start.y - 0.5f);
-    CHECK(ball->Position.y > surface);
+    CHECK(loaded.Pos(ball).y < start.y - 0.5f);
+    CHECK(loaded.Pos(ball).y > surface);
 }
 
 TEST_CASE("world: a model's own colliders make it a dynamic body")
@@ -224,14 +243,14 @@ TEST_CASE("world: a model's own colliders make it a dynamic body")
     const std::string path = dir.File("ball_with_collider.mdl");
     REQUIRE(SaveKModelFile(path.c_str(), model));
 
-    auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    ball->ApplyProperty("Model", path);
-    ball->ApplyProperty("Dynamic", "true");
-    ball->Teleport(start);
+    const EntityHandle ball = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(ball, "Model", path);
+    loaded.Set(ball, "Dynamic", "true");
+    loaded.Teleport(ball, start);
 
     loaded.Run(300);
-    CHECK(ball->Position.y < start.y - 0.5f);
-    CHECK_NEAR(ball->Position.y, surface + 0.3, 0.05);
+    CHECK(loaded.Pos(ball).y < start.y - 0.5f);
+    CHECK_NEAR(loaded.Pos(ball).y, surface + 0.3, 0.05);
 }
 
 TEST_CASE("world: colliders on bones follow the animation")
@@ -248,17 +267,17 @@ TEST_CASE("world: colliders on bones follow the animation")
     REQUIRE(SaveAnimationClipFile(clipPath.c_str(), clip));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
-    auto* bender = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    bender->ApplyProperty("Model", modelPath);
-    bender->ApplyProperty("AnimClip", clipPath);
-    bender->Teleport(origin);
+    const EntityHandle bender = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(bender, "Model", modelPath);
+    loaded.Set(bender, "AnimClip", clipPath);
+    loaded.Teleport(bender, origin);
     loaded.Run(1);
 
     const auto hitAt = [&](float x, float y)
     {
         RaycastHit hit;
         const bool found = loaded.Collision().Raycast({ { origin.x + x, origin.y + y + 3.0f, origin.z }, { 0.0f, -1.0f, 0.0f } }, hit);
-        return found && bender->OwnsCollider(hit.other) ? origin.y + y + 3.0f - hit.distance : -1e9f;
+        return found && loaded.Owns(bender, hit.other) ? origin.y + y + 3.0f - hit.distance : -1e9f;
     };
     CHECK_NEAR(hitAt(0.0f, 2.0f), origin.y + 2.2f, 0.05);
 
@@ -277,16 +296,16 @@ TEST_CASE("world: bone colliders settle on the pose when frames run several phys
     REQUIRE(SaveAnimationClipFile(clipPath.c_str(), MakeBendClip()));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
-    auto* bender = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    bender->ApplyProperty("Model", modelPath);
-    bender->ApplyProperty("AnimClip", clipPath);
-    bender->Teleport(origin);
+    const EntityHandle bender = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(bender, "Model", modelPath);
+    loaded.Set(bender, "AnimClip", clipPath);
+    loaded.Teleport(bender, origin);
 
     const auto tipHeight = [&]
     {
         RaycastHit hit;
         const bool found = loaded.Collision().Raycast({ { origin.x - 1.0f, origin.y + 4.0f, origin.z }, { 0.0f, -1.0f, 0.0f } }, hit);
-        return found && bender->OwnsCollider(hit.other) ? origin.y + 4.0f - hit.distance : -1e9f;
+        return found && loaded.Owns(bender, hit.other) ? origin.y + 4.0f - hit.distance : -1e9f;
     };
     loaded.RunFrames(40, 0.05f);
     CHECK_NEAR(tipHeight(), origin.y + 1.2f, 0.05);
@@ -328,10 +347,10 @@ TEST_CASE("world: child models follow their bone and keep their own material")
     REQUIRE(SaveAnimationClipFile(clipPath.c_str(), MakeBendClip()));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
-    auto* entity = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    entity->ApplyProperty("Model", handsPath);
-    entity->ApplyProperty("AnimClip", clipPath);
-    entity->Teleport(origin);
+    const EntityHandle entity = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(entity, "Model", handsPath);
+    loaded.Set(entity, "AnimClip", clipPath);
+    loaded.Teleport(entity, origin);
     loaded.Run(1);
 
     AssetSystem& assets = loaded.world.GetAssets();
@@ -344,7 +363,7 @@ TEST_CASE("world: child models follow their bone and keep their own material")
         parent = attached = nullptr;
         for (const SceneObject& object : loaded.world.GetScene().GetObjects())
         {
-            if (object.model == entity->GetModelHandle())
+            if (object.model == loaded.Model(entity).GetModelHandle())
                 parent = &object;
             else if (object.useWorldMatrix)
                 attached = &object;
@@ -362,7 +381,7 @@ TEST_CASE("world: child models follow their bone and keep their own material")
     CHECK_NEAR(attached->worldMatrix[13], origin.y + 2.0f, 0.05);
 
     loaded.Run(75);
-    entity->ApplyProperty("Material", "materials/floor.mat");
+    loaded.Set(entity, "Material", "materials/floor.mat");
     loaded.Run(1);
     findObjects(parent, attached);
     CHECK_NEAR(attached->worldMatrix[12], origin.x - 1.0f, 0.02);
@@ -371,7 +390,7 @@ TEST_CASE("world: child models follow their bone and keep their own material")
     CHECK(attached->material == trim);
 
     const size_t objectsBefore = loaded.world.GetScene().GetObjects().size();
-    entity->Destroy();
+    loaded.Entities().Destroy(entity);
     loaded.Run(1);
     CHECK(loaded.world.GetScene().GetObjects().size() == objectsBefore - 2);
 }
@@ -408,9 +427,9 @@ TEST_CASE("world: material slots resolve per section, entity Material.<slot> win
     const std::string holderPath = dir.File("holder.mdl");
     REQUIRE(SaveKModelFile(holderPath.c_str(), holder));
 
-    auto* entity = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    entity->ApplyProperty("Model", holderPath);
-    entity->Teleport({ 500.0f, 500.0f, 500.0f });
+    const EntityHandle entity = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(entity, "Model", holderPath);
+    loaded.Teleport(entity, { 500.0f, 500.0f, 500.0f });
     loaded.Run(1);
 
     AssetSystem& assets = loaded.world.GetAssets();
@@ -421,7 +440,7 @@ TEST_CASE("world: material slots resolve per section, entity Material.<slot> win
     {
         for (const SceneObject& object : loaded.world.GetScene().GetObjects())
         {
-            if (attached ? object.useWorldMatrix : object.model == entity->GetModelHandle())
+            if (attached ? object.useWorldMatrix : object.model == loaded.Model(entity).GetModelHandle())
                 return object;
         }
         REQUIRE(false);
@@ -436,18 +455,18 @@ TEST_CASE("world: material slots resolve per section, entity Material.<slot> win
     CHECK(render::SectionMaterial(find(true), 0) == trim);
     CHECK(render::SectionMaterial(find(true), 1) == floor); // the child's own Material
 
-    entity->ApplyProperty("Material", "materials/floor.mat");
-    entity->ApplyProperty("Material.body", "materials/brick.mat");
+    loaded.Set(entity, "Material", "materials/floor.mat");
+    loaded.Set(entity, "Material.body", "materials/brick.mat");
     loaded.Run(1);
     CHECK(render::SectionMaterial(find(false), 0) == brick);
     CHECK(render::SectionMaterial(find(false), 1) == floor);
     CHECK(render::SectionMaterial(find(true), 0) == trim); // overrides stay on the parent
-    CHECK(entity->GetSlotMaterialPath("body") == "materials/brick.mat");
+    CHECK(loaded.Model(entity).GetSlotMaterialPath("body") == "materials/brick.mat");
 
-    entity->SetSlotMaterialPath("body", "");
+    loaded.Model(entity).SetSlotMaterialPath("body", "");
     loaded.Run(1);
     CHECK(render::SectionMaterial(find(false), 0) == trim);
-    CHECK(entity->GetSlotMaterialPath("body").empty());
+    CHECK(loaded.Model(entity).GetSlotMaterialPath("body").empty());
 }
 
 TEST_CASE("world: a child model plays its own animation and carries its children")
@@ -493,9 +512,9 @@ TEST_CASE("world: a child model plays its own animation and carries its children
     REQUIRE(SaveKModelFile(holderPath.c_str(), holder));
 
     const Vector3 origin = { 500.0f, 500.0f, 500.0f };
-    auto* entity = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    entity->ApplyProperty("Model", holderPath);
-    entity->Teleport(origin);
+    const EntityHandle entity = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(entity, "Model", holderPath);
+    loaded.Teleport(entity, origin);
     loaded.Run(76);
 
     const auto attached = [&](uint32_t& skinned) -> std::vector<const SceneObject*>
@@ -526,8 +545,8 @@ TEST_CASE("world: a child model plays its own animation and carries its children
     };
     CHECK(tipAt(origin.x + 3.0f - 1.0f, origin.y + 1.0f));
 
-    CHECK(!entity->SetChildAnimation("missing", clipPath));
-    CHECK(entity->SetChildAnimation("arm", ""));
+    CHECK(!loaded.Model(entity).SetChildAnimation("missing", clipPath));
+    CHECK(loaded.Model(entity).SetChildAnimation("arm", ""));
     loaded.Run(1);
     objects = attached(skinned);
     CHECK(skinned == 0);
@@ -553,22 +572,21 @@ TEST_CASE("world: a dynamic brush falls and its scene object follows")
     geometry.hulls.push_back(hull);
     geometry.meshes.push_back({ loaded.world.GetAssets().CreateCubeMesh(), 0 });
 
-    auto* brush = loaded.world.GetEntities().CreateEntity<BrushEntity>();
-    brush->ApplyProperty("Dynamic", "1");
-    brush->ApplyMapGeometry(geometry);
-    brush->Teleport(start);
+    const EntityHandle brush = loaded.Spawn("BrushEntity", &geometry);
+    loaded.Set(brush, "Dynamic", "1");
+    loaded.Teleport(brush, start);
 
     const size_t objectsBefore = loaded.world.GetScene().GetObjects().size();
     loaded.Run(150);
     CHECK(loaded.world.GetScene().GetObjects().size() == objectsBefore + 1);
-    CHECK_NEAR(brush->Position.y, surface + 0.25, 0.03);
+    CHECK_NEAR(loaded.Pos(brush).y, surface + 0.25, 0.03);
 
     bool followed = false;
     for (const SceneObject& object : loaded.world.GetScene().GetObjects())
-        followed = followed || (object.transform.position.y == brush->Position.y && object.transform.position.x == brush->Position.x);
+        followed = followed || (object.transform.position.y == loaded.Pos(brush).y && object.transform.position.x == loaded.Pos(brush).x);
     CHECK(followed);
 
-    brush->Destroy();
+    loaded.Entities().Destroy(brush);
     loaded.Run(1);
     CHECK(loaded.world.GetScene().GetObjects().size() == objectsBefore);
 }
@@ -581,16 +599,16 @@ TEST_CASE("world: a water volume floats a dynamic model at its surface")
     REQUIRE(surface > -1e8f);
 
     SetAssetRootOverride(EngineAssetDirectory().c_str());
-    auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
-    water->ApplyProperty("Size", "6 2 6");
-    water->Teleport(start);
-    auto* ball = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    ball->ApplyProperty("Model", GameContentDirectory() + "/meshes/ball.mdl");
-    ball->ApplyProperty("Collider", "Sphere");
-    ball->ApplyProperty("Dynamic", "true");
-    ball->ApplyProperty("Density", "500");
-    ball->ApplyProperty("Scale", "0.25 0.25 0.25");
-    ball->Teleport({ start.x, start.y + 2.0f, start.z });
+    const EntityHandle water = loaded.Spawn("WaterVolumeEntity");
+    loaded.Set(water, "Size", "6 2 6");
+    loaded.Teleport(water, start);
+    const EntityHandle ball = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(ball, "Model", GameContentDirectory() + "/meshes/ball.mdl");
+    loaded.Set(ball, "Collider", "Sphere");
+    loaded.Set(ball, "Dynamic", "true");
+    loaded.Set(ball, "Density", "500");
+    loaded.Set(ball, "Scale", "0.25 0.25 0.25");
+    loaded.Teleport(ball, { start.x, start.y + 2.0f, start.z });
 
     bool rippled = false, spawned = false;
     for (int step = 0; step < 60; ++step)
@@ -599,11 +617,11 @@ TEST_CASE("world: a water volume floats a dynamic model at its surface")
         rippled = rippled || !loaded.world.GetScene().GetWaterRipples().empty();
         spawned = spawned || loaded.world.GetParticles().GetSystemCount() > 0;
     }
-    CHECK(water->GetSplashCount() == 1);
+    CHECK(loaded.Entities().Get<WaterVolumeComponent>(water)->splashCount == 1);
     CHECK(rippled);
     CHECK(spawned);
-    REQUIRE(water->GetSurfaceObject() != 0);
-    const SceneObject* surfaceObject = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
+    REQUIRE(loaded.Entities().Get<WaterVolumeComponent>(water)->surfaceObject != 0);
+    const SceneObject* surfaceObject = loaded.world.GetScene().FindObject(loaded.Entities().Get<WaterVolumeComponent>(water)->surfaceObject);
     REQUIRE(surfaceObject != nullptr);
     CHECK(surfaceObject->active);
     const MaterialData* surfaceMaterial = loaded.world.GetAssets().GetMaterial(surfaceObject->material);
@@ -611,14 +629,58 @@ TEST_CASE("world: a water volume floats a dynamic model at its surface")
     CHECK((surfaceMaterial->flags & MaterialFlag_Refraction) != 0);
 
     loaded.Run(440);
-    CHECK_NEAR(ball->Position.y, start.y + 1.0f, 0.05);
+    CHECK_NEAR(loaded.Pos(ball).y, start.y + 1.0f, 0.05);
     const WaterSample sample = loaded.Collision().SampleWater({ start.x, start.y, start.z });
     CHECK(sample.inside);
     CHECK_NEAR(sample.depth, 1.0, 1e-3);
 
-    water->AcceptInput("Disable", {});
+    CHECK(loaded.world.GetMapScript().SendInput(water, "Disable"));
     loaded.Run(200);
-    CHECK(ball->Position.y < start.y);
+    CHECK(loaded.Pos(ball).y < start.y);
+}
+
+TEST_CASE("world: keys set on live water, brushes and models apply at once")
+{
+    LoadedWorld loaded;
+    Vector3 start;
+    REQUIRE(loaded.FindDropPoint(start) > -1e8f);
+    SetAssetRootOverride(EngineAssetDirectory().c_str());
+
+    const EntityHandle water = loaded.Spawn("WaterVolumeEntity");
+    loaded.Set(water, "Size", "6 2 6");
+    loaded.Teleport(water, start);
+    MapEntityGeometry geometry;
+    geometry.meshes.push_back({ loaded.world.GetAssets().CreateCubeMesh(), 0 });
+    const EntityHandle brush = loaded.Spawn("BrushEntity", &geometry);
+    const EntityHandle model = loaded.Spawn("StaticMeshEntity");
+    loaded.Set(model, "Model", GameContentDirectory() + "/meshes/ball.mdl");
+    loaded.Teleport(model, { start.x + 10.0f, start.y, start.z });
+    loaded.Run(1);
+
+    const Vector3 high = { start.x, start.y + 1.5f, start.z };
+    CHECK(!loaded.Collision().SampleWater(high).inside);
+    CHECK(loaded.Entities().ApplyKey(water, "Size", "6 4 6"));
+    CHECK(loaded.Collision().SampleWater(high).inside);
+    CHECK_NEAR(loaded.Entities().Get<WaterVolumeComponent>(water)->surfaceSize.y, 4.0, 1e-6);
+
+    const BrushComponent& brushComponent = *loaded.Entities().Get<BrushComponent>(brush);
+    REQUIRE(brushComponent.objects.size() == 1);
+    const SceneObject* brushObject = loaded.world.GetScene().FindObject(brushComponent.objects.front());
+    REQUIRE(brushObject != nullptr);
+    CHECK(brushObject->occluder == OccluderMode::Auto);
+    CHECK(loaded.Entities().ApplyKeys(brush, { { "Occluder", "Never" }, { "Visible", "0" } }));
+    CHECK(brushObject->occluder == OccluderMode::Never);
+    CHECK(!brushObject->active);
+
+    const ColliderHandle meshCollider = loaded.Model(model).collider;
+    CHECK(loaded.Entities().ApplyKey(model, "Collider", "Sphere"));
+    CHECK(loaded.Model(model).collider != meshCollider);
+    CHECK(loaded.Owns(model, loaded.Model(model).collider));
+    CHECK(!loaded.Owns(model, meshCollider));
+    CHECK(loaded.Entities().ApplyKey(model, "Occluder", "Always"));
+    const SceneObject* modelObject = loaded.world.GetScene().FindObject(loaded.Model(model).objectId);
+    REQUIRE(modelObject != nullptr);
+    CHECK(modelObject->occluder == OccluderMode::Always);
 }
 
 TEST_CASE("world: a water brush without a water material still gets a water surface")
@@ -640,15 +702,14 @@ TEST_CASE("world: a water brush without a water material still gets a water surf
 
     const auto surfaceOf = [&](MaterialHandle brushMaterial)
     {
-        auto* water = loaded.world.GetEntities().CreateEntity<WaterVolumeEntity>();
         MapEntityGeometry geometry;
         geometry.boundsMin = { -1.0f, -1.0f, -1.0f };
         geometry.boundsMax = { 1.0f, 1.0f, 1.0f };
         geometry.meshes.push_back({ mesh, brushMaterial });
-        water->ApplyMapGeometry(geometry);
-        water->Teleport({ 300.0f, 300.0f, 300.0f });
+        const EntityHandle water = loaded.Spawn("WaterVolumeEntity", &geometry);
+        loaded.Teleport(water, { 300.0f, 300.0f, 300.0f });
         loaded.Run(1);
-        const SceneObject* surface = loaded.world.GetScene().FindObject(water->GetSurfaceObject());
+        const SceneObject* surface = loaded.world.GetScene().FindObject(loaded.Entities().Get<WaterVolumeComponent>(water)->surfaceObject);
         return surface ? surface->material : MaterialHandle(0);
     };
 
@@ -670,11 +731,11 @@ TEST_CASE("world: the shipped water assets load")
     CHECK(data->shader != 0);
     CHECK((data->flags & MaterialFlag_Transparent) != 0);
 
-    const MeshData mesh = WaterVolumeEntity::BuildSurfaceMesh({ 4.0f, 2.0f, 1.0f }, 0.5f);
+    const MeshData mesh = BuildWaterSurfaceMesh({ 4.0f, 2.0f, 1.0f }, 0.5f);
     CHECK(mesh.vertices.size() == 9u * 3u);
     CHECK(mesh.indices.size() == 8u * 2u * 6u);
     CHECK(mesh.vertices.front().py == 1.0f);
-    CHECK(WaterVolumeEntity::BuildSurfaceMesh({ 1000.0f, 1.0f, 1000.0f }, 0.1f).vertices.size() == 257u * 257u);
+    CHECK(BuildWaterSurfaceMesh({ 1000.0f, 1.0f, 1000.0f }, 0.1f).vertices.size() == 257u * 257u);
 }
 
 TEST_CASE("world: the same scene simulates identically twice")
@@ -708,7 +769,8 @@ namespace
     {
         LoadedWorld loaded;
         Vector3 origin = { 1000.0f, 1000.0f, 1000.0f };
-        EnginePlayerEntity* player = nullptr;
+        EntityHandle playerEntity;
+        PlayerComponent* player = nullptr;
 
         WalkingCourse()
         {
@@ -716,11 +778,12 @@ namespace
             collision.AddBox(origin + Vector3{ 0.0f, -0.5f, 0.0f }, { 20.0f, 0.5f, 20.0f });
             collision.AddBox(origin + Vector3{ 0.0f, 0.15f, 5.0f }, { 2.0f, 0.15f, 0.5f });
             collision.AddBox(origin + Vector3{ 0.0f, 2.0f, 12.0f }, { 5.0f, 2.0f, 0.5f });
-            player = loaded.world.GetEntities().GetEntityOfClass<EnginePlayerEntity>();
+            playerEntity = loaded.PlayerEntity();
+            player = loaded.Entities().Get<PlayerComponent>(playerEntity);
             REQUIRE(player != nullptr);
             REQUIRE(player->GetMovementMode() == PlayerMovementMode::Walking);
-            player->Rotation = {};
-            player->Teleport(origin + Vector3{ 0.0f, 2.0f, 0.0f });
+            loaded.Entities().Get<TransformComponent>(playerEntity)->rotation = {};
+            loaded.Teleport(playerEntity, origin + Vector3{ 0.0f, 2.0f, 0.0f });
         }
 
         float StandingHeight() const { return origin.y + 0.35f + 0.55f; }
@@ -733,13 +796,13 @@ TEST_CASE("player: walking mode falls and stands on the floor")
     WalkingCourse course;
     course.loaded.Run(100);
     CHECK(course.player->IsGrounded());
-    CHECK_NEAR(course.player->Position.y, course.StandingHeight(), 0.05);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).y, course.StandingHeight(), 0.05);
 
     // Standing still stays put.
-    const Vector3 rest = course.player->Position;
+    const Vector3 rest = course.loaded.Pos(course.playerEntity);
     course.loaded.Run(50);
-    CHECK_NEAR(course.player->Position.y, rest.y, 0.001);
-    CHECK_NEAR(course.player->Position.x, rest.x, 0.001);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).y, rest.y, 0.001);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).x, rest.x, 0.001);
 }
 
 TEST_CASE("player: a jump reaches the jump height and lands")
@@ -752,15 +815,15 @@ TEST_CASE("player: a jump reaches the jump height and lands")
     course.loaded.Run(1);
     course.Action("InputAction_Jump").pressed = false;
 
-    float highest = course.player->Position.y;
+    float highest = course.loaded.Pos(course.playerEntity).y;
     for (int step = 0; step < 100; ++step)
     {
         course.loaded.Run(1);
-        highest = (std::max)(highest, course.player->Position.y);
+        highest = (std::max)(highest, course.loaded.Pos(course.playerEntity).y);
     }
     CHECK_NEAR(highest, course.StandingHeight() + 1.1, 0.1);
     CHECK(course.player->IsGrounded());
-    CHECK_NEAR(course.player->Position.y, course.StandingHeight(), 0.05);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).y, course.StandingHeight(), 0.05);
 }
 
 TEST_CASE("player: walks up a step, down again and stops at a wall")
@@ -770,17 +833,17 @@ TEST_CASE("player: walks up a step, down again and stops at a wall")
     REQUIRE(course.player->IsGrounded());
 
     course.Action("InputAction_Move").value3 = { 0.0f, 1.0f, 0.0f };
-    float highest = course.player->Position.y;
+    float highest = course.loaded.Pos(course.playerEntity).y;
     for (int step = 0; step < 300; ++step)
     {
         course.loaded.Run(1);
-        highest = (std::max)(highest, course.player->Position.y);
+        highest = (std::max)(highest, course.loaded.Pos(course.playerEntity).y);
     }
     CHECK_NEAR(highest, course.StandingHeight() + 0.3, 0.05);
     CHECK(course.player->IsGrounded());
-    CHECK_NEAR(course.player->Position.y, course.StandingHeight(), 0.05);
-    CHECK_NEAR(course.player->Position.z, course.origin.z + 11.5 - 0.35, 0.05);
-    CHECK_NEAR(course.player->Position.x, course.origin.x, 0.01);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).y, course.StandingHeight(), 0.05);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).z, course.origin.z + 11.5 - 0.35, 0.05);
+    CHECK_NEAR(course.loaded.Pos(course.playerEntity).x, course.origin.x, 0.01);
 }
 
 TEST_CASE("world: deferred map loads wait for their owner")
@@ -861,24 +924,24 @@ TEST_CASE("world: a ragdoll node simulates the bone colliders and lets go when u
     REQUIRE(SaveAnimBlendTreeFile(graphPath.c_str(), tree));
 
     loaded.world.GetGameContext().animationDebugEnabled = true;
-    auto* doll = loaded.world.GetEntities().CreateEntity<SkinnedModelEntity>();
-    doll->ApplyProperty("Model", modelPath);
-    doll->ApplyProperty("AnimGraph", graphPath);
-    const float tilt = start.x > loaded.Player().Position.x ? -0.3f : 0.3f;
-    doll->Rotation = { 0.0f, 0.0f, tilt };
-    doll->Teleport({ start.x, surface + 0.05f, start.z });
+    const EntityHandle doll = loaded.Spawn("SkinnedModelEntity");
+    loaded.Set(doll, "Model", modelPath);
+    loaded.Set(doll, "AnimGraph", graphPath);
+    const float tilt = start.x > loaded.Pos(loaded.PlayerEntity()).x ? -0.3f : 0.3f;
+    loaded.Entities().Get<TransformComponent>(doll)->rotation = { 0.0f, 0.0f, tilt };
+    loaded.Teleport(doll, { start.x, surface + 0.05f, start.z });
     const auto upperHeight = [&]
     {
-        const std::vector<float>& bones = doll->GetDebugBoneWorldMatrices();
+        const std::vector<float>& bones = loaded.Model(doll).GetDebugBoneWorldMatrices();
         return bones.size() >= 3 * 16 ? bones[2 * 16 + 13] : -1e9f;
     };
 
     loaded.RunFrames(60, 1.0f / 240.0f);
-    CHECK(!doll->IsRagdollActive());
+    CHECK(!loaded.Model(doll).IsRagdollActive());
 
-    doll->SetAnimBool("Dead", true);
+    loaded.Model(doll).SetAnimBool("Dead", true);
     loaded.RunFrames(1, 1.0f / 240.0f);
-    CHECK(doll->IsRagdollActive());
+    CHECK(loaded.Model(doll).IsRagdollActive());
     float highest = upperHeight();
     for (int frame = 0; frame < 960; ++frame)
     {
@@ -887,39 +950,39 @@ TEST_CASE("world: a ragdoll node simulates the bone colliders and lets go when u
     }
     CHECK(highest < 1.1f);
     CHECK(upperHeight() < 0.6f);
-    CHECK(doll->Position.y == surface + 0.05f);
+    CHECK(loaded.Pos(doll).y == surface + 0.05f);
 
-    doll->SetAnimBool("Dead", false);
+    loaded.Model(doll).SetAnimBool("Dead", false);
     loaded.Run(2);
-    CHECK(!doll->IsRagdollActive());
+    CHECK(!loaded.Model(doll).IsRagdollActive());
     CHECK_NEAR(upperHeight(), 1.0, 1e-3);
     RaycastHit hit;
-    REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
-    CHECK(doll->OwnsCollider(hit.other));
+    REQUIRE(loaded.Collision().Raycast({ loaded.Pos(doll) + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
+    CHECK(loaded.Owns(doll, hit.other));
 
-    doll->SetAnimBool("Dead", true);
+    loaded.Model(doll).SetAnimBool("Dead", true);
     loaded.Run(60);
-    REQUIRE(doll->IsRagdollActive());
-    doll->SetAnimationGraphPath("");
+    REQUIRE(loaded.Model(doll).IsRagdollActive());
+    loaded.Model(doll).SetAnimationGraphPath("");
     loaded.Run(2);
-    CHECK(!doll->IsRagdollActive());
+    CHECK(!loaded.Model(doll).IsRagdollActive());
     CHECK_NEAR(upperHeight(), 1.0, 1e-3);
-    REQUIRE(loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
-    CHECK(doll->OwnsCollider(hit.other));
+    REQUIRE(loaded.Collision().Raycast({ loaded.Pos(doll) + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit));
+    CHECK(loaded.Owns(doll, hit.other));
 
-    doll->SetAnimationGraphPath(graphPath);
+    loaded.Model(doll).SetAnimationGraphPath(graphPath);
     loaded.Run(1);
-    doll->SetAnimBool("Dead", true);
+    loaded.Model(doll).SetAnimBool("Dead", true);
     loaded.Run(60);
-    REQUIRE(doll->IsRagdollActive());
+    REQUIRE(loaded.Model(doll).IsRagdollActive());
     model.colliders.clear();
     const std::string bareModelPath = dir.File("ragdoll_bare.mdl");
     REQUIRE(SaveKModelFile(bareModelPath.c_str(), model));
-    doll->SetModelPath(bareModelPath);
+    loaded.Model(doll).SetModelPath(bareModelPath);
     loaded.Run(10);
-    CHECK(!doll->IsRagdollActive());
-    const bool hitOld = loaded.Collision().Raycast({ doll->Position + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit) &&
-        doll->OwnsCollider(hit.other);
+    CHECK(!loaded.Model(doll).IsRagdollActive());
+    const bool hitOld = loaded.Collision().Raycast({ loaded.Pos(doll) + Vector3{ 0.0f, 0.3f, 0.6f }, { 0.0f, 0.0f, -1.0f } }, hit) &&
+        loaded.Owns(doll, hit.other);
     CHECK(!hitOld);
 }
 

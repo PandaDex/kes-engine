@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <set>
 #include <sstream>
 
@@ -434,7 +435,45 @@ namespace decgen
         bool IsMarkup(const std::string& s)
         {
             return s == "K_ENTITY" || s == "K_BASE" || s == "K_PROPERTY" || s == "K_KEY" || s == "K_INPUT" ||
-                s == "K_OUTPUT" || s == "K_ENUM" || s == "K_VALUE" || s == "K_STRUCT";
+                s == "K_OUTPUT" || s == "K_ENUM" || s == "K_VALUE" || s == "K_STRUCT" || s == "K_COMPONENT";
+        }
+
+        std::vector<std::string> SplitList(const std::string& s)
+        {
+            std::vector<std::string> out;
+            std::stringstream in(s);
+            std::string item;
+            while (std::getline(in, item, ','))
+                if (!Trim(item).empty())
+                    out.push_back(Trim(item));
+            return out;
+        }
+
+        Class ClassFromMacro(const Macro& m, const std::string& file, bool reference, const std::string& fallbackName,
+            const std::function<void(int, const std::string&)>& error)
+        {
+            Class c;
+            c.file = file;
+            c.line = m.line;
+            c.reference = reference;
+            const std::vector<std::string> pos = m.Positional();
+            if (m.name == "K_BASE")
+                c.kind = Kind::Base;
+            else if (!pos.empty() && pos[0] == "Solid")
+                c.kind = Kind::Solid;
+            else if (!pos.empty() && pos[0] != "Point")
+                error(m.line, "K_ENTITY kind must be Point or Solid, not " + pos[0]);
+            c.name = m.Get("Name", fallbackName);
+            c.description = m.Get("Description", m.comment);
+            c.group = m.Get("Group");
+            c.color = m.Get("Color");
+            c.size = m.Get("Size");
+            c.bases = SplitList(m.Get("Bases"));
+            c.exclude = SplitList(m.Get("Exclude"));
+            c.components = SplitList(m.Get("Components"));
+            if (const Arg* defaults = m.Named("Defaults"))
+                c.defaults = defaults->list;
+            return c;
         }
 
         Key KeyFromMacro(const Macro& m)
@@ -447,6 +486,10 @@ namespace decgen
             k.help = m.Get("Help", m.comment);
             if (const Arg* c = m.Named("Choices"))
                 k.choices = c->list;
+            k.minValue = m.Get("Min");
+            k.maxValue = m.Get("Max");
+            k.aliases = SplitList(m.Get("Aliases"));
+            k.hidden = m.Get("Hidden") == "1";
             return k;
         }
     }
@@ -476,8 +519,37 @@ namespace decgen
             if (tok.kind == Tok::Ident && IsMarkup(tok.text) && i + 1 < t.size() && t[i + 1].text == "(")
             {
                 Macro m = ReadMacro(lexed, i);
-                if (m.name == "K_ENTITY" || m.name == "K_BASE")
+                if (m.name == "K_ENTITY" && m.Named("Components"))
+                {
+                    Class c = ClassFromMacro(m, file, reference, std::string(), error);
+                    if (c.name.empty())
+                        error(m.line, "K_ENTITY with Components= needs a Name=");
+                    else
+                        result.classes.push_back(c);
+                }
+                else if (m.name == "K_ENTITY" || m.name == "K_BASE")
                     pendingClass.push_back(m);
+                else if (m.name == "K_COMPONENT")
+                {
+                    const std::vector<std::string> pos = m.Positional();
+                    if (scopes.empty() || scopes.back().depth != depth || !scopes.back().classes.empty())
+                        error(m.line, "K_COMPONENT must be the first markup in a struct body");
+                    else if (pos.empty())
+                        error(m.line, "K_COMPONENT needs a name");
+                    else
+                    {
+                        Class c;
+                        c.kind = Kind::Component;
+                        c.name = pos[0];
+                        c.cppClass = scopes.back().cppName;
+                        c.description = m.comment;
+                        c.file = file;
+                        c.line = m.line;
+                        c.reference = reference;
+                        scopes.back().classes.push_back(result.classes.size());
+                        result.classes.push_back(c);
+                    }
+                }
                 else if (m.name == "K_ENUM")
                     pendingEnum = true;
                 else if (m.name == "K_PROPERTY")
@@ -490,7 +562,7 @@ namespace decgen
                     const std::vector<size_t>* classes = currentClasses();
                     if (!classes || classes->empty())
                     {
-                        error(m.line, m.name + " outside a K_ENTITY / K_BASE class body");
+                        error(m.line, m.name + " outside a K_ENTITY / K_BASE / K_COMPONENT body");
                         continue;
                     }
                     const std::vector<std::string> pos = m.Positional();
@@ -516,6 +588,7 @@ namespace decgen
                         p.name = m.Get("Name", pos.empty() ? std::string() : pos[0]);
                         p.type = m.Get("Type", pos.size() > 1 ? pos[1] : std::string("void"));
                         p.help = m.Get("Help", m.comment);
+                        p.hidden = m.Get("Hidden") == "1";
                         if (p.name.empty())
                         {
                             error(m.line, m.name + " needs a name");
@@ -561,6 +634,7 @@ namespace decgen
                         c.value = haveValue ? valueMacro.Get("Value", t[k].text) : t[k].text;
                         c.label = haveValue ? valueMacro.Get("Label", t[k].text) : t[k].text;
                         e.values.push_back(c);
+                        e.enumerators.push_back(t[k].text);
                         haveValue = false;
                         result.enumeratorValues[name + "::" + t[k].text] = c.value;
                         while (k < t.size() && t[k].text != "," && t[k].text != "}")
@@ -627,36 +701,11 @@ namespace decgen
                 scope.cppName = name;
                 for (const Macro& m : pendingClass)
                 {
-                    Class c;
+                    Class c = ClassFromMacro(m, file, reference, name, error);
                     c.cppClass = name;
                     c.cppBases = bases;
-                    c.file = file;
-                    c.line = m.line;
-                    c.reference = reference;
-                    const std::vector<std::string> pos = m.Positional();
-                    if (m.name == "K_BASE")
-                        c.kind = Kind::Base;
-                    else if (!pos.empty() && pos[0] == "Solid")
-                        c.kind = Kind::Solid;
-                    else if (!pos.empty() && pos[0] != "Point")
-                        error(m.line, "K_ENTITY kind must be Point or Solid, not " + pos[0]);
-                    c.name = m.Get("Name", name);
-                    c.description = m.Get("Description", m.comment);
-                    c.group = m.Get("Group");
-                    c.color = m.Get("Color");
-                    c.size = m.Get("Size");
-                    auto splitList = [](const std::string& s)
-                    {
-                        std::vector<std::string> out;
-                        std::stringstream in(s);
-                        std::string item;
-                        while (std::getline(in, item, ','))
-                            if (!Trim(item).empty())
-                                out.push_back(Trim(item));
-                        return out;
-                    };
-                    c.bases = splitList(m.Get("Bases"));
-                    c.exclude = splitList(m.Get("Exclude"));
+                    if (!c.components.empty())
+                        error(m.line, "Components= is for a K_ENTITY that stands alone, not one on a class");
                     scope.classes.push_back(result.classes.size());
                     result.classes.push_back(c);
                 }
@@ -736,6 +785,8 @@ namespace decgen
                 if (k.key.empty())
                     k.key = KeyFromMember(member);
                 const std::string cppType = TypeFromCpp(typeTokens);
+                k.member = member;
+                k.cppType = cppType;
                 if (k.type.empty())
                     k.type = cppType;
                 if (k.defaultValue.empty() && init < end)
@@ -810,6 +861,62 @@ namespace decgen
             }
         }
 
+        for (const Class& c : result.classes)
+        {
+            if (c.kind != Kind::Component || c.reference)
+                continue;
+            for (const Key& k : c.keys)
+            {
+                if (k.member.empty())
+                    continue;
+                if (k.cppType.rfind("enum:", 0) == 0)
+                {
+                    auto it = result.enums.find(k.cppType.substr(5));
+                    if (it == result.enums.end() || it->second.values.empty())
+                        result.errors.push_back(Location(c.file, c.line) + c.name + "." + k.key + ": component members must be "
+                            "float/int/bool/std::string/Vector3 or a K_ENUM enum");
+                }
+                if ((!k.minValue.empty() || !k.maxValue.empty()) && k.cppType != "float" && k.cppType != "integer")
+                    result.errors.push_back(Location(c.file, c.line) + c.name + "." + k.key + ": Min/Max are for numbers");
+            }
+        }
+
+        // Component classes list keys and ports inline, like a hand-written .dec.
+        for (Class& c : result.classes)
+        {
+            if (c.components.empty())
+                continue;
+            for (const std::string& name : c.components)
+            {
+                const Class* component = nullptr;
+                for (const Class& other : result.classes)
+                {
+                    if (other.kind == Kind::Component && other.name == name)
+                        component = &other;
+                }
+                if (!component)
+                {
+                    result.errors.push_back(Location(c.file, c.line) + c.name + ": no K_COMPONENT(" + name + ")");
+                    continue;
+                }
+                c.keys.insert(c.keys.end(), component->keys.begin(), component->keys.end());
+                // Inputs with the same name go to every component that has one: list it once.
+                for (const Port& port : component->ports)
+                {
+                    if (std::none_of(c.ports.begin(), c.ports.end(), [&](const Port& p) { return p.input == port.input && p.name == port.name; }))
+                        c.ports.push_back(port);
+                }
+            }
+            for (const Choice& value : c.defaults)
+            {
+                auto key = std::find_if(c.keys.begin(), c.keys.end(), [&](const Key& k) { return k.key == value.value; });
+                if (key == c.keys.end())
+                    result.errors.push_back(Location(c.file, c.line) + c.name + ": Defaults names " + value.value + ", which none of its components has");
+                else
+                    key->defaultValue = value.label;
+            }
+        }
+
         // C++ class with several .dec names is inherited under its own name.
         for (Class& c : result.classes)
         {
@@ -843,14 +950,22 @@ namespace decgen
         {
             if (c.reference)
                 continue;
-            auto [it, inserted] = names.emplace(c.name, &c);
+            const bool component = c.kind == Kind::Component;
+            auto [it, inserted] = names.emplace((component ? "component " : "class ") + c.name, &c);
             if (!inserted)
-                result.errors.push_back(Location(c.file, c.line) + "class " + c.name + " is also defined at " + it->second->file +
+                result.errors.push_back(Location(c.file, c.line) + it->first + " is also defined at " + it->second->file +
                     ":" + std::to_string(it->second->line));
             std::set<std::string> keys;
             for (const Key& k : c.keys)
+            {
                 if (!keys.insert(k.key).second)
                     result.errors.push_back(Location(c.file, c.line) + c.name + ": key " + k.key + " declared twice");
+                for (const std::string& alias : k.aliases)
+                {
+                    if (!keys.insert(alias).second)
+                        result.errors.push_back(Location(c.file, c.line) + c.name + ": key " + alias + " declared twice");
+                }
+            }
         }
     }
 
@@ -899,6 +1014,8 @@ namespace decgen
             o << "\n[\n";
             for (const Key& k : c.keys)
             {
+                if (k.hidden)
+                    continue;
                 o << "\t" << k.key << "(" << k.type << ") : " << Quote(k.label.empty() ? k.key : k.label);
                 // Empty default before help: "" for number/vector/choice keys, omitted for text keys.
                 if (!k.defaultValue.empty() || !k.help.empty() || k.type == "choices")
@@ -920,10 +1037,14 @@ namespace decgen
                 }
                 o << "\n";
             }
-            if (!c.keys.empty() && !c.ports.empty())
+            const bool anyKey = std::any_of(c.keys.begin(), c.keys.end(), [](const Key& k) { return !k.hidden; });
+            const bool anyPort = std::any_of(c.ports.begin(), c.ports.end(), [](const Port& p) { return !p.hidden; });
+            if (anyKey && anyPort)
                 o << "\n";
             for (const Port& p : c.ports)
             {
+                if (p.hidden)
+                    continue;
                 o << "\t" << (p.input ? "input " : "output ") << p.name << "(" << p.type << ")";
                 if (!p.help.empty())
                     o << " : " << Quote(p.help);
@@ -965,6 +1086,138 @@ namespace decgen
                 o << "\n";
                 WriteClass(o, c, options.group);
             }
+        }
+        return o.str();
+    }
+
+    namespace
+    {
+        std::string CppString(const std::string& s)
+        {
+            std::string out = "\"";
+            for (char ch : s)
+            {
+                if (ch == '"' || ch == '\\')
+                    out += '\\';
+                if (ch == '\n')
+                    out += "\\n";
+                else if (ch != '\r')
+                    out += ch;
+            }
+            return out + "\"";
+        }
+
+        std::string CppNumber(const std::string& s, const char* fallback)
+        {
+            return IsNumberText(s) ? "double(" + s + ")" : std::string(fallback);
+        }
+
+        std::string KeySetter(const Class& c, const Key& k, const ScanResult& result)
+        {
+            const std::string self = "static_cast<" + c.cppClass + "*>(p)";
+            std::string body;
+            if (k.member.empty())
+                body = "return " + self + "->ApplyKey(" + CppString(k.key) + ", v);";
+            else if (k.cppType == "float" || k.cppType == "integer")
+            {
+                body = std::string("return entitykeys::") + (k.cppType == "float" ? "ApplyFloat" : "ApplyInt") + "(" + self + "->" +
+                    k.member + ", v, " + CppNumber(k.minValue, "entitykeys::kNoMin") + ", " + CppNumber(k.maxValue, "entitykeys::kNoMax") + ");";
+            }
+            else if (k.cppType == "boolean")
+                body = "return entitykeys::ApplyBool(" + self + "->" + k.member + ", v);";
+            else if (k.cppType == "string")
+                body = "return entitykeys::ApplyString(" + self + "->" + k.member + ", v);";
+            else if (k.cppType == "vector")
+                body = "return entitykeys::ApplyVector(" + self + "->" + k.member + ", v);";
+            else
+            {
+                const Enum& e = result.enums.at(k.cppType.substr(5));
+                const std::string type = "std::remove_cvref_t<decltype(" + c.cppClass + "::" + k.member + ")>";
+                body = "using E = " + type + "; return entitykeys::ApplyEnum<E>(" + self + "->" + k.member + ", v, { ";
+                for (size_t i = 0; i < e.values.size(); ++i)
+                    body += std::string(i ? ", " : "") + "{ " + CppString(e.values[i].value) + ", E::" + e.enumerators[i] + " }";
+                body += " });";
+            }
+            return "[](void* p, const std::string& v) { " + body + " }";
+        }
+
+        void WriteComponent(std::ostringstream& o, const Class& c, const ScanResult& result)
+        {
+            o << "    {\n";
+            o << "        ComponentType& type = registry.AddComponent<" << c.cppClass << ">();\n";
+            o << "        type.keys = {\n";
+            for (const Key& k : c.keys)
+            {
+                const std::string setter = KeySetter(c, k, result);
+                o << "            { " << CppString(k.key) << ", " << setter << " },\n";
+                for (const std::string& alias : k.aliases)
+                    o << "            { " << CppString(alias) << ", " << setter << " },\n";
+            }
+            o << "        };\n";
+            o << "        type.inputs = {\n";
+            for (const Port& port : c.ports)
+            {
+                if (port.input)
+                    o << "            { " << CppString(port.name) << ", " << CppString(port.type) << ", [](void* p, const EntityInput& in) { static_cast<"
+                      << c.cppClass << "*>(p)->Input" << port.name << "(in); } },\n";
+            }
+            o << "        };\n";
+            o << "        type.outputs = {\n";
+            for (const Port& port : c.ports)
+            {
+                if (!port.input)
+                    o << "            { " << CppString(port.name) << ", " << CppString(port.type) << " },\n";
+            }
+            o << "        };\n";
+            o << "    }\n";
+        }
+    }
+
+    bool HasRuntimeMarkup(const ScanResult& result)
+    {
+        return std::any_of(result.classes.begin(), result.classes.end(),
+            [](const Class& c) { return !c.reference && (c.kind == Kind::Component || !c.components.empty()); });
+    }
+
+    std::string WriteCpp(const ScanResult& result, const CppOptions& options)
+    {
+        std::ostringstream o;
+        o << "// Generated by dec-gen from the K_COMPONENT / K_ENTITY markup. Don't edit.\n";
+        o << "#include <string>\n";
+        o << "#include <type_traits>\n";
+        o << "#include \"ecs_reflection.h\"\n";
+        std::set<std::string> included;
+        for (const Class& c : result.classes)
+        {
+            if (!c.reference && c.kind == Kind::Component && included.insert(c.file).second)
+                o << "#include " << CppString(c.file) << "\n";
+        }
+        o << "\nvoid " << options.function << "(EntityClassRegistry& registry)\n{\n";
+        if (!HasRuntimeMarkup(result))
+            o << "    (void)registry;\n";
+        for (const Class& c : result.classes)
+        {
+            if (!c.reference && c.kind == Kind::Component)
+                WriteComponent(o, c, result);
+        }
+        for (const Class& c : result.classes)
+        {
+            if (c.reference || c.components.empty())
+                continue;
+            o << "    registry.AddClass({ " << CppString(c.name) << ", " << (c.kind == Kind::Solid ? "true" : "false") << ", { ";
+            for (size_t i = 0; i < c.components.size(); ++i)
+                o << (i ? ", " : "") << CppString(c.components[i]);
+            o << " }, { ";
+            for (size_t i = 0; i < c.defaults.size(); ++i)
+                o << (i ? ", " : "") << "{ " << CppString(c.defaults[i].value) << ", " << CppString(c.defaults[i].label) << " }";
+            o << " } });\n";
+        }
+        o << "}\n";
+        if (options.autoRegister)
+        {
+            o << "\nnamespace\n{\n";
+            o << "    [[maybe_unused]] const bool registered = (AddEntityTypeRegistration(&" << options.function << "), true);\n";
+            o << "}\n";
         }
         return o.str();
     }

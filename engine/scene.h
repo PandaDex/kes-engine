@@ -5,7 +5,6 @@
 #include <utility>
 #include <vector>
 #include "engine_types.h"
-#include "entity_manager.h"
 #include "mesh.h"
 #include "kmodel.h"
 #include "material.h"
@@ -20,8 +19,8 @@ enum class LightType : uint32_t
 
 enum class OccluderMode : uint8_t
 {
-    Auto, // opaque static meshes large on screen
-    Always, // even when small or not opaque
+    Auto,
+    Always,
     Never,
 };
 
@@ -43,11 +42,9 @@ struct SceneObject
     MeshHandle mesh = 0;
     ModelHandle model = 0;
     MaterialHandle material = 0;
-    // Per material slot of the mesh sections; a missing or 0 entry draws with `material`.
     std::vector<MaterialHandle> slotMaterials;
     uint32_t skinMatrixCount = 0;
     std::vector<float> skinMatrices;
-    // Used instead of transform when set. transform.position is still used for sorting, so keep it in sync.
     bool useWorldMatrix = false;
     float worldMatrix[16] = {};
     bool active = true;
@@ -64,10 +61,9 @@ struct Light
     float color[3] = { 1.0f, 1.0f, 1.0f };
     float intensity = 1.0f;
     float range = 10.0f;
-    float spotAngle = 45.0f; // full cone angle, degrees
+    float spotAngle = 45.0f;
     Transform transform;
     bool active = true;
-    // The first shadowed directional light gets the sun cascades; local lights get atlas tiles.
     bool castShadows = false;
 };
 
@@ -80,7 +76,6 @@ enum DecalChannels : uint32_t
     DecalChannel_All = 0xFu,
 };
 
-// transform.scale is the box size (x width, y height, z depth); projects along the rotation like a spot light.
 struct Decal
 {
     uint32_t id = 0;
@@ -90,8 +85,8 @@ struct Decal
     float normalStrength = 1.0f;
     float angleFadeStart = 60.0f;
     float angleFadeEnd = 80.0f;
-    float depthFade = 0.25f; // share of the box depth faded out at its front and back
-    float fadeDistance = 0.0f; // camera distance where it has faded out, 0 = never
+    float depthFade = 0.25f;
+    float fadeDistance = 0.0f;
     int32_t sortOrder = 0;
     uint32_t channels = DecalChannel_All;
     bool active = true;
@@ -108,7 +103,7 @@ struct SkySettings
     float sunIntensity = 1.15f;
     float horizonExponent = 1.6f;
     float ambientIntensity = 1.0f;
-    uint32_t environment = 0; // EnvironmentHandle of a .env; 0 = the gradient
+    uint32_t environment = 0;
     float environmentRotation = 0.0f;
     float skyIntensity = 1.0f;
     bool active = false;
@@ -137,7 +132,6 @@ enum class Tonemapper : int32_t
     Count
 };
 
-// Exposure values are in EV (stops).
 struct PostProcessSettings
 {
     float exposureCompensation = 0.0f;
@@ -169,16 +163,16 @@ struct PostProcessSettings
 
     float sharpen = 0.0f;
 
-    float ambientOcclusionIntensity = 1.0f; // 0 = off; exponent on the AO term
+    float ambientOcclusionIntensity = 1.0f;
     float ambientOcclusionRadius = 0.5f;
-    float contactShadowLength = 0.3f; // meters, 0 = off; the sun (or first directional light) only
+    float contactShadowLength = 0.3f;
     float reflectionIntensity = 1.0f;
     float reflectionMaxRoughness = 0.5f;
     float reflectionMaxDistance = 30.0f;
 
     float depthOfFieldFocusDistance = 10.0f;
     float depthOfFieldFocusRange = 10.0f;
-    float depthOfFieldMaxBlur = 0.0f; // blur radius in percent of the screen height, 0 = off
+    float depthOfFieldMaxBlur = 0.0f;
 
     float motionBlurIntensity = 0.0f;
 };
@@ -219,7 +213,6 @@ enum PostProcessOverride : uint32_t
     PostProcessOverride_All = (1u << 31) - 1u,
 };
 
-// Applied in ascending priority, blending overridden fields by weight; booleans switch past 0.5.
 struct PostProcessLayer
 {
     PostProcessSettings settings;
@@ -230,7 +223,6 @@ struct PostProcessLayer
 
 using PostProcessLayerId = uint32_t;
 
-// color is linear radiance before the pi scale regular lights get.
 using ScenePointLight = ParticleLightInstance;
 
 struct SceneParticleSprites
@@ -298,8 +290,6 @@ constexpr size_t kMaxWaterSurfaces = 4;
 class Scene
 {
 public:
-    void SetEntityManager(EntityManager* manager) { entityManager = manager; }
-
     uint32_t CreateObject(const SceneObject& object);
     bool RemoveObject(uint32_t id);
     SceneObject* FindObject(uint32_t id);
@@ -316,7 +306,6 @@ public:
     const Decal* FindDecal(uint32_t id) const;
     const std::vector<Decal>& GetDecals() const { return decals; }
 
-    // Order isn't stable: removing an object moves the last one into its place.
     std::vector<SceneObject>& GetObjects() { return objects; }
     const std::vector<SceneObject>& GetObjects() const { return objects; }
 
@@ -329,7 +318,6 @@ public:
     FogSettings& GetFog() { return fog; }
     const FogSettings& GetFog() const { return fog; }
 
-    // Code layers persist across map loads; volumes submit a layer every frame.
     PostProcessSettings& GetPostProcessDefaults() { return postProcessDefaults; }
     const PostProcessSettings& GetPostProcessDefaults() const { return postProcessDefaults; }
     PostProcessLayerId AddPostProcessLayer(const PostProcessLayer& layer);
@@ -345,7 +333,6 @@ public:
     SceneParticles& GetParticles() { return particles; }
     const SceneParticles& GetParticles() const { return particles; }
 
-    // This frame only: cleared at the start of every World::Update.
     void SubmitPointLight(const ScenePointLight& light) { submittedPointLights.push_back(light); }
     void ClearSubmittedPointLights() { submittedPointLights.clear(); }
     const std::vector<ScenePointLight>& GetSubmittedPointLights() const { return submittedPointLights; }
@@ -359,35 +346,18 @@ public:
 
     void Clear();
 
-    template<typename T>
-    T* GetEntityOfClass()
-    {
-        return entityManager ? entityManager->GetEntityOfClass<T>() : nullptr;
-    }
-
-    template<typename T>
-    const T* GetEntityOfClass() const
-    {
-        return entityManager ? entityManager->GetEntityOfClass<T>() : nullptr;
-    }
-
-    template<typename T>
-    T* GetEntityOfClassWithTag(const std::string& tag)
-    {
-        return entityManager ? entityManager->GetEntityOfClassWithTag<T>(tag) : nullptr;
-    }
-
-    template<typename T>
-    const T* GetEntityOfClassWithTag(const std::string& tag) const
-    {
-        return entityManager ? entityManager->GetEntityOfClassWithTag<T>(tag) : nullptr;
-    }
-
 private:
     std::vector<SceneObject> objects;
     std::unordered_map<uint32_t, size_t> objectIndices;
     std::vector<Light> lights;
     std::vector<Decal> decals;
+    struct IdIndex
+    {
+        std::unordered_map<uint32_t, size_t> positions;
+        size_t itemCount = 0;
+    };
+    mutable IdIndex lightIndex;
+    mutable IdIndex decalIndex;
     SkySettings sky;
     FogSettings fog;
     PostProcessSettings postProcessDefaults;
@@ -400,7 +370,6 @@ private:
     std::vector<WaterSurfaceWaves> waterSurfaces;
     PostProcessLayerId nextPostProcessLayerId = 1;
     uint32_t exposureResetSerial = 0;
-    EntityManager* entityManager = nullptr;
     uint32_t nextObjectId = 1;
     uint32_t nextLightId = 1;
     uint32_t nextDecalId = 1;

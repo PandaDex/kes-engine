@@ -1,19 +1,34 @@
 ---
 title: Built-in entities
-description: C++ API of the engine's entity classes. Map keys are listed in the reference.
+description: Components of the engine's entity classes. Map keys are listed in the reference.
 sidebar:
   order: 5
 ---
 
-Map keys, inputs and outputs of these classes are in [Built-in entities](../reference/entities.md). This page covers what game code can call. Each class is in `engine/ent_<name>.h`.
+Map keys, inputs and outputs of these classes are in [Built-in entities](../reference/entities.md). This page covers the components game code can read and change. Each is in `engine/ent_<name>.h`; get one with `game->entities->Get<T>(entity)`.
 
-## EnginePlayerEntity
+| Class | Components |
+| --- | --- |
+| `EnginePlayerEntity` | `Player` |
+| `PlayerStartEntity` | `PlayerStart` |
+| `CameraEntity` | `Camera` |
+| `LightEntity` | `Light` |
+| `StaticMeshEntity`, `SkinnedModelEntity` | `Model`, `RigidBody`, `Occlusion` |
+| `BrushEntity` | `Brush`, `RigidBody`, `Occlusion` |
+| `TriggerEntity` | `Trigger` |
+| `WaterVolumeEntity` | `WaterVolume` |
+| `FogVolumeEntity` | `FogVolume` |
+| `PostProcessVolumeEntity` | `PostProcessVolume` |
+| `SkyboxEntity` | `Skybox` |
+| `DecalEntity` | `Decal` |
+| `AudioSourceEntity` | `AudioSource` |
+| `ParticleSystemEntity` | `ParticleSystem` |
+| `LogicRelayEntity` | `LogicRelay` |
+| `LogicAutoEntity` | `LogicAuto` |
 
-`ent_player.h`. The default first-person player. Derive from it or replace it.
+## PlayerComponent
 
-```cpp
-explicit EnginePlayerEntity(InputState& input);
-```
+`ent_player.h`. The default first-person player. The transform's position is the center of the capsule.
 
 | Function | |
 | --- | --- |
@@ -21,31 +36,27 @@ explicit EnginePlayerEntity(InputState& input);
 | `bool IsGrounded() const` | |
 | `const Vector3& GetVelocity() const` | |
 | `Vector3 GetEyePosition() const` | |
-| `SetMoveSpeed(float)`, `GetMoveSpeed()` | m/s, default 4 |
-| `SetSprintSpeed(float)` | default 7 |
-| `SetFlySpeed(float)` | default 6 |
-| `SetJumpHeight(float)` | meters, default 1.1 |
-| `SetGravity(float)` | m/s², default 20 |
-| `SetMouseLookScale(float)` | radians per mouse count, default 0.0035. Player sensitivity multiplies it. |
-| `SetStickLookSpeed(float)` | radians per second at full tilt, default 3 |
+| `ColliderHandle GetCollider() const` | |
 
-Protected, for subclasses:
+Tuning fields:
 
-| Member | |
+| Field | Default |
 | --- | --- |
-| `InputState& input` | |
-| `void StepWalking(float dt)`, `void UpdateFlying(float dt)`, `void UpdateLook(float dt)` | the movement steps |
-| `void MoveWithCollision(const Vector3& delta)` | slide-move the capsule |
-| `Vector3 GetForward() const`, `Vector3 GetWishDirection(bool includeVertical) const` | |
-| `groundAcceleration` (50), `airAcceleration` (8), `groundDeceleration` (40) | m/s² |
-| `stepHeight` (0.4), `maxSlopeCos` (0.7, about 45°), `eyeOffset` (0.7) | |
-| `colliderRadius` (0.35), `colliderHalfHeight` (0.55) | a 1.8 m capsule |
-| `fallRespawnDepth` (200) | meters below spawn that count as falling out of the map |
-| `ColliderHandle collider` | |
+| `moveSpeed`, `sprintSpeed`, `flySpeed` | 4, 7, 6 m/s |
+| `jumpHeight` | 1.1 m |
+| `gravity` | 20 m/s² |
+| `groundAcceleration`, `airAcceleration`, `groundDeceleration` | 50, 8, 40 m/s² |
+| `stepHeight` | 0.4 m |
+| `maxSlopeCos` | 0.7, about 45° |
+| `eyeOffset` | 0.7 m above the center |
+| `colliderRadius`, `colliderHalfHeight` | 0.35, 0.55: a 1.8 m capsule |
+| `mouseLookScale` | 0.0035 radians per mouse count. Player sensitivity multiplies it. |
+| `stickLookSpeed` | 3 radians per second at full tilt |
+| `fallRespawnDepth` | 200 m below spawn counts as falling out of the map |
 
-`Position` is the center of the capsule.
+Systems: `PlayerMovement` (Movement), `PlayerCollider` (PrePhysics), `Player` (Update: look, flying, camera).
 
-## SkinnedModelEntity
+## ModelComponent
 
 `ent_skinned_model.h`. Models, animated or static.
 
@@ -59,6 +70,7 @@ Protected, for subclasses:
 | `SetAnimationGraphPath(path)` | |
 | `SetAnimFloat(name, value)`, `SetAnimBool`, `SetAnimInt` | graph parameters |
 | `SetAnimTrigger(name)` | stays set until a transition using it fires |
+| `bool IsRagdollActive() const` | |
 | `bool GetSocketModelMatrix(name, float out[16]) const` | socket in model space, current pose |
 | `SetChildAnimation(child, path)` | clip or graph on an attached child model; empty = bind pose |
 | `SetChildAnimFloat`, `SetChildAnimBool`, `SetChildAnimInt`, `SetChildAnimTrigger` | `(child, name, value)` |
@@ -67,47 +79,30 @@ Protected, for subclasses:
 
 The child functions apply to every child with that name, nested ones included, and return false when there is none.
 
-## LightEntity
+## LightEntity: LightComponent
 
-`ent_light.h`.
+`ent_light.h`. `Light data` is copied to the scene light every frame (`Lights`, RenderSync): change `data.color`, `data.intensity`, `data.range`, `data.spotAngle`, `data.active`.
 
-```cpp
-LightEntity(LightType type = LightType::Point);
-```
+## CameraEntity: CameraComponent
 
-`SetPosition(x, y, z)`, `SetRotation(pitch, yaw, roll)`, `SetColor(r, g, b)`, `SetIntensity(float)`, `SetRange(float)`, `SetSpotAngle(float)`, `SetActive(bool)`.
+`ent_camera.h`. `activateOnStart`, `playerControlled`. Switch the view with `game->SetActiveCamera(entity)` or `game->SetActiveCameraByTag(tag)`; `ApplyCameraEntity(entities, entity, camera)` copies an entity's pose to a `Camera`.
 
-## CameraEntity
+## AudioSourceComponent
 
-`ent_camera.h`.
+`ent_audio_source.h`. `soundFile`, `volume`, `pitch`, `attenuation`, `loop`, `spatial`; `Play(game, ecs, entity)`, `Stop(game)`, `IsPlaying(game)`.
 
-| Function | |
-| --- | --- |
-| `SetActive(bool)`, `IsActive()` | make it the view |
-| `SetPlayerControlled(bool)`, `IsPlayerControlled()` | |
-| `ApplyToCamera(Camera&) const`, `SetFromCamera(const Camera&)` | copy to / from a `Camera` |
-| `SetWorldPose(position, rotation)` | |
+## BrushComponent
 
-`game->SetActiveCameraByTag(tag)` switches by name.
+`ent_brush.h`. `SetVisible(context, bool)`, `SetSolid(context, bool)`, where `context` is `{ ecs, game, entity }`.
 
-## AudioSourceEntity
+## ParticleSystemComponent
 
-`ent_audio_source.h`.
+`ent_particle_system.h`. `Activate(context, bool reset)`, `SetUserFloat(game, name, value)`, `GetInstance(game)` for the [ParticleSystemInstance](particle-world.md#particlesysteminstance).
 
-```cpp
-AudioSourceEntity(const char* soundFile = nullptr, bool spatial = true);
-```
+## DecalComponent
 
-`SetSoundFile`, `SetVolume`, `SetPitch`, `SetAttenuation`, `SetLoop`, `SetSpatial`, `SetPosition`, `Play()`, `Stop()`, `IsPlaying()`.
+`ent_decal.h`. `Decal data` is copied to the scene every frame. `SetMaterialPath(game, path)`.
 
-## BrushEntity
+## TriggerComponent, WaterVolumeComponent
 
-`ent_brush.h`. `SetVisible(bool)`, `SetSolid(bool)`.
-
-## ParticleSystemEntity
-
-`ent_particle_system.h`. `Activate(bool reset = true)`, `Deactivate()`, `SetUserFloat(name, value)`, `GetInstance()` for the [ParticleSystemInstance](particle-world.md#particlesysteminstance).
-
-## DecalEntity
-
-`ent_decal.h`. `SetMaterialPath(path)`.
+`GetOverlapCount()` and `SetEnabled(bool)` on triggers; `SetEnabled(context, bool)` and `splashCount` on water. `BuildWaterSurfaceMesh(size, spacing)` builds a water surface grid.

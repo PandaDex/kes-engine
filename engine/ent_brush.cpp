@@ -1,23 +1,31 @@
 #include "ent_brush.h"
-#include <algorithm>
 #include "asset_system.h"
 #include "audio_system.h"
 #include "collision_world.h"
-#include "entity_property_utils.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "scene.h"
+#include "text_parse_utils.h"
 
-void BrushEntity::ApplyMapGeometry(const MapEntityGeometry& mapGeometry)
+bool BrushComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    geometry = mapGeometry;
+    if (key == "Solid")
+        solid = textparse::ParseBool(value, solid);
+    else if (key == "Visible")
+        visible = textparse::ParseBool(value, visible);
+    else
+        return false;
+    return true;
 }
 
-void BrushEntity::Start()
+void BrushComponent::OnSpawn(const EntityContext& context)
 {
-    started = true;
-    if (!game)
+    GameContext* game = context.game;
+    TransformComponent* transform = context.Get<TransformComponent>();
+    const MapGeometryComponent* map = context.Get<MapGeometryComponent>();
+    if (!game || !transform || !map)
         return;
-
+    const MapEntityGeometry& geometry = map->geometry;
     if (game->scene)
     {
         for (const MapEntityGeometry::Mesh& mesh : geometry.meshes)
@@ -25,33 +33,47 @@ void BrushEntity::Start()
             SceneObject object = {};
             object.mesh = mesh.mesh;
             object.material = mesh.material;
-            object.transform.position = Position;
+            object.transform.position = transform->position;
             object.transform.scale = { 1.0f, 1.0f, 1.0f };
             object.active = visible;
-            object.occluder = occluder;
-            object.occlusionCulled = occlusionCulled;
-            objectIds.push_back(game->scene->CreateObject(object));
+            objects.push_back(game->scene->CreateObject(object));
         }
+        ApplyOcclusion(context);
     }
 
     if (game->audio && game->assets && game->audio->IsSpatialAudioActive())
     {
-        std::vector<AcousticMesh> acoustic;
+        std::vector<AcousticMesh> meshes;
         for (const MapEntityGeometry::Mesh& mesh : geometry.meshes)
         {
             if (const MeshData* data = game->assets->GetMesh(mesh.mesh))
-                acoustic.push_back(MakeAcousticMesh(*data, game->assets->GetMaterialPhysics(mesh.material)));
+                meshes.push_back(MakeAcousticMesh(*data, game->assets->GetMaterialPhysics(mesh.material)));
         }
-        acousticInstance = game->audio->AddAcousticInstance(acoustic, Position, {});
-        game->audio->SetAcousticInstanceEnabled(acousticInstance, visible && solid);
+        acoustic = game->audio->AddAcousticInstance(meshes, transform->position, {});
+        game->audio->SetAcousticInstanceEnabled(acoustic, visible && solid);
     }
+    CreateColliders(context);
+}
 
-    if (game->collision && IsDynamic() && !geometry.hulls.empty())
+void BrushComponent::CreateColliders(const EntityContext& context)
+{
+    GameContext* game = context.game;
+    TransformComponent* transform = context.Get<TransformComponent>();
+    const MapGeometryComponent* map = context.Get<MapGeometryComponent>();
+    if (!game || !transform || !map)
+        return;
+    const MapEntityGeometry& geometry = map->geometry;
+    const RigidBodyComponent* body = context.Get<RigidBodyComponent>();
+    dynamic = body && body->IsDynamic();
+    bodyRevision = body ? body->revision : 0;
+
+    if (game->collision && dynamic && !geometry.hulls.empty())
     {
         // Brush geometry already includes the rotation from the editor.
-        Rotation = {};
-        body.position = Position;
-        const ColliderHandle handle = game->collision->AddRigidHulls(geometry.hulls, body);
+        transform->rotation = {};
+        RigidBodyDesc desc = body->desc;
+        desc.position = transform->position;
+        const ColliderHandle handle = game->collision->AddRigidHulls(geometry.hulls, desc);
         game->collision->SetActive(handle, solid);
         colliders.push_back(handle);
     }
@@ -59,182 +81,171 @@ void BrushEntity::Start()
     {
         for (const MapEntityGeometry::Hull& hull : geometry.hulls)
         {
-            const ColliderHandle handle = game->collision->AddConvex(Position, hull.planes, hull.boundsMin, hull.boundsMax);
+            const ColliderHandle handle = game->collision->AddConvex(transform->position, hull.planes, hull.boundsMin, hull.boundsMax);
             game->collision->SetActive(handle, solid);
             colliders.push_back(handle);
         }
     }
-}
-
-void BrushEntity::Update(float dt)
-{
-    (void)dt;
-    if (!IsDynamic() || colliders.empty() || !game || !game->collision || !game->scene)
-        return;
-
-    if (game->collision->GetBodyPose(colliders.front(), game->fixedStepAlpha, Position, Rotation))
+    if (game->entities)
     {
-        for (uint32_t id : objectIds)
-        {
-            if (SceneObject* object = game->scene->FindObject(id))
-            {
-                object->transform.position = Position;
-                object->transform.rotation = Rotation;
-            }
-        }
-        SyncAcoustics();
+        for (const ColliderHandle handle : colliders)
+            game->entities->SetColliderOwner(handle, context.self);
     }
 }
 
-void BrushEntity::SyncAcoustics()
+void BrushComponent::DestroyColliders(const EntityContext& context)
 {
-    if (!started || !game || !game->audio || acousticInstance == 0)
+    GameContext* game = context.game;
+    for (const ColliderHandle handle : colliders)
+    {
+        if (game && game->collision)
+            game->collision->Remove(handle);
+        if (game && game->entities)
+            game->entities->ClearColliderOwner(handle);
+    }
+    colliders.clear();
+}
+
+void BrushComponent::ApplyOcclusion(const EntityContext& context)
+{
+    const OcclusionComponent* occlusion = context.Get<OcclusionComponent>();
+    if (!occlusion || !context.game || !context.game->scene)
+        return;
+    for (const uint32_t id : objects)
+    {
+        if (SceneObject* object = context.game->scene->FindObject(id))
+        {
+            object->occluder = occlusion->occluder;
+            object->occlusionCulled = occlusion->culled;
+        }
+    }
+}
+
+void BrushComponent::OnKeysChanged(const EntityContext& context)
+{
+    const RigidBodyComponent* body = context.Get<RigidBodyComponent>();
+    if (body && body->revision != bodyRevision)
+    {
+        DestroyColliders(context);
+        CreateColliders(context);
+        OnTeleport(context);
+    }
+    ApplyOcclusion(context);
+    SetVisible(context, visible);
+    SetSolid(context, solid);
+}
+
+void BrushComponent::SyncAcoustics(const EntityContext& context) const
+{
+    const TransformComponent* transform = context.Get<TransformComponent>();
+    if (!context.game || !context.game->audio || acoustic == 0 || !transform)
         return;
     // Static brushes keep their editor rotation in the geometry, like the scene objects.
-    game->audio->SetAcousticInstanceTransform(acousticInstance, Position, IsDynamic() ? Rotation : Vector3{});
-    game->audio->SetAcousticInstanceEnabled(acousticInstance, visible && solid);
+    context.game->audio->SetAcousticInstanceTransform(acoustic, transform->position, dynamic ? transform->rotation : Vector3{});
+    context.game->audio->SetAcousticInstanceEnabled(acoustic, visible && solid);
 }
 
-bool BrushEntity::OwnsCollider(ColliderHandle handle) const
+void BrushComponent::OnTeleport(const EntityContext& context)
 {
-    return std::find(colliders.begin(), colliders.end(), handle) != colliders.end();
-}
-
-void BrushEntity::Teleport(const Vector3& newPosition)
-{
-    Entity::Teleport(newPosition);
-    SyncTransforms();
-}
-
-bool BrushEntity::ApplyProperty(const std::string& name, const std::string& value)
-{
-    if (name == "Solid")
+    const TransformComponent* transform = context.Get<TransformComponent>();
+    if (!context.game || !transform)
+        return;
+    if (context.game->scene)
     {
-        SetSolid(entityprops::ParseBool(value, solid));
-        return true;
-    }
-    if (name == "Visible")
-    {
-        SetVisible(entityprops::ParseBool(value, visible));
-        return true;
-    }
-    if (name == "Occluder" || name == "OcclusionCulled")
-    {
-        if (name == "Occluder")
-            occluder = ParseOccluderMode(entityprops::ParseString(value));
-        else
-            occlusionCulled = entityprops::ParseBool(value, occlusionCulled);
-        if (started && game && game->scene)
+        for (const uint32_t id : objects)
         {
-            for (uint32_t id : objectIds)
-            {
-                if (SceneObject* object = game->scene->FindObject(id))
-                {
-                    object->occluder = occluder;
-                    object->occlusionCulled = occlusionCulled;
-                }
-            }
-        }
-        return true;
-    }
-    if (ApplyRigidBodyProperty(body, name, value))
-        return true;
-    return Entity::ApplyProperty(name, value);
-}
-
-void BrushEntity::SetVisible(bool value)
-{
-    visible = value;
-    if (!started || !game || !game->scene)
-        return;
-    for (uint32_t id : objectIds)
-    {
-        if (SceneObject* object = game->scene->FindObject(id))
-            object->active = visible;
-    }
-    SyncAcoustics();
-}
-
-void BrushEntity::SetSolid(bool value)
-{
-    solid = value;
-    if (!started || !game || !game->collision)
-        return;
-    for (ColliderHandle handle : colliders)
-        game->collision->SetActive(handle, solid);
-    SyncAcoustics();
-}
-
-void BrushEntity::SyncTransforms()
-{
-    if (!started || !game)
-        return;
-    if (game->scene)
-    {
-        for (uint32_t id : objectIds)
-        {
-            if (SceneObject* object = game->scene->FindObject(id))
-                object->transform.position = Position;
+            if (SceneObject* object = context.game->scene->FindObject(id))
+                object->transform.position = transform->position;
         }
     }
-    if (game->collision)
+    if (context.game->collision)
     {
-        for (ColliderHandle handle : colliders)
-            game->collision->SetPosition(handle, Position);
+        for (const ColliderHandle handle : colliders)
+            context.game->collision->SetPosition(handle, transform->position);
     }
-    SyncAcoustics();
+    SyncAcoustics(context);
 }
 
-void BrushEntity::OnDestroy()
+void BrushComponent::OnDestroy(const EntityContext& context)
 {
+    GameContext* game = context.game;
     if (!game)
         return;
     if (game->scene)
     {
-        for (uint32_t id : objectIds)
+        for (const uint32_t id : objects)
             game->scene->RemoveObject(id);
     }
-    if (game->collision)
-    {
-        for (ColliderHandle handle : colliders)
-            game->collision->Remove(handle);
-    }
-    if (game->audio && acousticInstance != 0)
-        game->audio->RemoveAcousticInstance(acousticInstance);
-    acousticInstance = 0;
-    objectIds.clear();
-    colliders.clear();
+    DestroyColliders(context);
+    if (game->audio && acoustic != 0)
+        game->audio->RemoveAcousticInstance(acoustic);
+    acoustic = 0;
+    objects.clear();
 }
 
-const MapScriptPorts& BrushEntity::GetMapScriptPorts() const
+void BrushComponent::SetVisible(const EntityContext& context, bool value)
 {
-    static const MapScriptPorts ports = {
-        { { "Enable" }, { "Disable" }, { "Toggle" }, { "Show" }, { "Hide" },
-            { "EnableCollision" }, { "DisableCollision" } },
-        {},
-    };
-    return ports;
+    visible = value;
+    if (!context.game || !context.game->scene)
+        return;
+    for (const uint32_t id : objects)
+    {
+        if (SceneObject* object = context.game->scene->FindObject(id))
+            object->active = visible;
+    }
+    SyncAcoustics(context);
 }
 
-bool BrushEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
+void BrushComponent::SetSolid(const EntityContext& context, bool value)
 {
-    (void)call;
-    if (input == "Enable" || input == "Disable" || input == "Toggle")
-    {
-        const bool on = input == "Enable" || (input == "Toggle" && !(visible || solid));
-        SetVisible(on);
-        SetSolid(on);
-        return true;
-    }
-    if (input == "Show" || input == "Hide")
-    {
-        SetVisible(input == "Show");
-        return true;
-    }
-    if (input == "EnableCollision" || input == "DisableCollision")
-    {
-        SetSolid(input == "EnableCollision");
-        return true;
-    }
-    return false;
+    solid = value;
+    if (!context.game || !context.game->collision)
+        return;
+    for (const ColliderHandle handle : colliders)
+        context.game->collision->SetActive(handle, solid);
+    SyncAcoustics(context);
+}
+
+void BrushComponent::InputEnable(const EntityInput& input)
+{
+    SetVisible(input.Context(), true);
+    SetSolid(input.Context(), true);
+}
+
+void BrushComponent::InputDisable(const EntityInput& input)
+{
+    SetVisible(input.Context(), false);
+    SetSolid(input.Context(), false);
+}
+
+void BrushComponent::InputToggle(const EntityInput& input)
+{
+    const bool on = !(visible || solid);
+    SetVisible(input.Context(), on);
+    SetSolid(input.Context(), on);
+}
+
+void RegisterBrushSystems(SystemScheduler& systems)
+{
+    systems.Add({ "DynamicBrushes", SystemPhase::Transforms, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            GameContext* game = context.game;
+            if (!game || !game->collision || !game->scene)
+                return;
+            for (auto [entity, transform, brush] : ecs.Query<TransformComponent, const BrushComponent>())
+            {
+                if (!brush.dynamic || brush.colliders.empty() ||
+                    !game->collision->GetBodyPose(brush.colliders.front(), game->fixedStepAlpha, transform.position, transform.rotation))
+                    continue;
+                for (const uint32_t id : brush.objects)
+                {
+                    if (SceneObject* object = game->scene->FindObject(id))
+                    {
+                        object->transform.position = transform.position;
+                        object->transform.rotation = transform.rotation;
+                    }
+                }
+                brush.SyncAcoustics({ ecs, game, entity });
+            }
+        } });
 }

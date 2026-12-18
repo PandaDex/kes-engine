@@ -5,21 +5,36 @@
 #include "animation_clip.h"
 #include "animation_pose.h"
 #include "asset_system.h"
-#include "entity_property_utils.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "logger.h"
 #include "render_common.h"
 #include "scene.h"
 #include "profiler.h"
+#include "text_parse_utils.h"
 
-void SkinnedModelEntity::Start()
+void ModelComponent::OnSpawn(const EntityContext& context)
 {
+    game = context.game;
+    world = &context.world;
+    self = context.self;
+    if (const RigidBodyComponent* rigidBody = context.Get<RigidBodyComponent>())
+    {
+        body = rigidBody->desc;
+        bodyRevision = rigidBody->revision;
+    }
+    if (const OcclusionComponent* occlusion = context.Get<OcclusionComponent>())
+    {
+        occluder = occlusion->occluder;
+        occlusionCulled = occlusion->culled;
+    }
+    collidersStale = false;
     if (!game || !game->scene)
         return;
 
     SceneObject object = {};
-    object.transform.position = Position;
-    object.transform.rotation = Rotation;
+    object.transform.position = Pos();
+    object.transform.rotation = Rot();
     object.transform.scale = scale;
 
     if (game->assets)
@@ -142,17 +157,7 @@ namespace
     }
 }
 
-bool SkinnedModelEntity::OwnsCollider(ColliderHandle handle) const
-{
-    if (handle == 0)
-        return false;
-    if (handle == collider)
-        return true;
-    return std::any_of(boneColliders.begin(), boneColliders.end(), [handle](const BoneCollider& b)
-        { return b.handle == handle; });
-}
-
-void SkinnedModelEntity::CreateModelColliders(const KModelData& model)
+void ModelComponent::CreateModelColliders(const KModelData& model)
 {
     std::vector<AnimationTransform> bindPose;
     std::vector<float> worldMatrices;
@@ -184,24 +189,24 @@ void SkinnedModelEntity::CreateModelColliders(const KModelData& model)
 
         RigidBodyDesc desc = body;
         desc.motion = ColliderMotion::Kinematic;
-        desc.position = Position;
-        desc.rotation = Rotation;
+        desc.position = Pos();
+        desc.rotation = Rot();
         const ColliderHandle handle = game->collision->AddRigidShapes({ shape }, desc);
         if (handle == 0)
             continue;
-        game->collision->SetTargetPose(handle, Position, Rotation, localPosition, localRotation, 0.0f);
+        game->collision->SetTargetPose(handle, Pos(), Rot(), localPosition, localRotation, 0.0f);
         boneColliders.push_back({ handle, index });
     }
 
     if (!rootShapes.empty())
     {
-        body.position = Position;
-        body.rotation = Rotation;
+        body.position = Pos();
+        body.rotation = Rot();
         collider = game->collision->AddRigidShapes(rootShapes, body);
     }
 }
 
-void SkinnedModelEntity::UpdateBoneColliders(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt)
+void ModelComponent::UpdateBoneColliders(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt)
 {
     if (boneColliders.empty() || !game || !game->collision)
         return;
@@ -219,23 +224,23 @@ void SkinnedModelEntity::UpdateBoneColliders(const KModelData& model, const std:
         std::copy(placed.rotation, placed.rotation + 4, bone.targetRotation);
         bone.hasTarget = true;
         if (dt <= 0.0f)
-            game->collision->SetTargetPose(bone.handle, Position, Rotation, placed.center, placed.rotation, 0.0f);
+            game->collision->SetTargetPose(bone.handle, Pos(), Rot(), placed.center, placed.rotation, 0.0f);
     }
 }
 
 // Re-aimed every physics step: a velocity set once per frame overshoots when a frame runs several steps or none.
-void SkinnedModelEntity::FixedUpdate(float fixedDt)
+void ModelComponent::FixedUpdate(float fixedDt)
 {
-    if (ragdollActive || !game || !game->collision)
+    if (!world || ragdollActive || !game || !game->collision)
         return;
     for (const BoneCollider& bone : boneColliders)
     {
         if (bone.hasTarget)
-            game->collision->SetTargetPose(bone.handle, Position, Rotation, bone.targetPosition, bone.targetRotation, fixedDt);
+            game->collision->SetTargetPose(bone.handle, Pos(), Rot(), bone.targetPosition, bone.targetRotation, fixedDt);
     }
 }
 
-void SkinnedModelEntity::StartRagdoll(const KModelData& model, const AnimRagdollSettings& settings)
+void ModelComponent::StartRagdoll(const KModelData& model, const AnimRagdollSettings& settings)
 {
     const bool anyBody = std::any_of(boneColliders.begin(), boneColliders.end(), [&](const BoneCollider& bone)
         { return bone.colliderIndex < model.colliders.size(); });
@@ -287,7 +292,7 @@ void SkinnedModelEntity::StartRagdoll(const KModelData& model, const AnimRagdoll
     // Joint frames come from the bind pose, so the limits are around the rest pose, not the start pose.
     std::vector<float> bindWorld;
     BuildBindPoseWorldMatrices(model, bindWorld);
-    const render::Matrix4 entity = render::TransformToMatrix({ Position, Rotation, { 1.0f, 1.0f, 1.0f } });
+    const render::Matrix4 entity = render::TransformToMatrix({ Pos(), Rot(), { 1.0f, 1.0f, 1.0f } });
     const auto bindShape = [&](int32_t bodyIndex)
     {
         const KModelCollider& source = model.colliders[boneColliders[(size_t)bodyIndex].colliderIndex];
@@ -343,7 +348,7 @@ void SkinnedModelEntity::StartRagdoll(const KModelData& model, const AnimRagdoll
     ragdollActive = true;
 }
 
-void SkinnedModelEntity::StopRagdoll()
+void ModelComponent::StopRagdoll()
 {
     if (!ragdollActive)
         return;
@@ -366,21 +371,21 @@ void SkinnedModelEntity::StopRagdoll()
         physics.SetActive(collider, true);
 }
 
-bool SkinnedModelEntity::BuildRagdollPose(const KModelData& model)
+bool ModelComponent::BuildRagdollPose(const KModelData& model)
 {
     const size_t nodeCount = model.nodes.size();
     if (!game || !game->collision || ragdollModel != modelHandle || ragdollBasePose.size() != nodeCount ||
         ragdollNodeBody.size() != nodeCount)
         return false;
 
-    const render::Matrix4 entity = render::TransformToMatrix({ Position, Rotation, { 1.0f, 1.0f, 1.0f } });
+    const render::Matrix4 entity = render::TransformToMatrix({ Pos(), Rot(), { 1.0f, 1.0f, 1.0f } });
     float inverseEntity[16];
     if (!render::InvertMatrix(entity.m, inverseEntity))
         return false;
 
     const float one[3] = { 1.0f, 1.0f, 1.0f };
-    std::vector<float>& world = boneWorldScratch;
-    world.assign(nodeCount * 16, 0.0f);
+    std::vector<float>& nodeWorld = boneWorldScratch;
+    nodeWorld.assign(nodeCount * 16, 0.0f);
     std::vector<uint8_t> done(nodeCount, 0);
     ragdollPose = ragdollBasePose;
 
@@ -394,7 +399,7 @@ bool SkinnedModelEntity::BuildRagdollPose(const KModelData& model)
             const bool hasParent = parent >= 0 && parent < (int32_t)nodeCount;
             if (done[node] || (hasParent && !done[(size_t)parent]))
                 continue;
-            float* out = world.data() + node * 16;
+            float* out = nodeWorld.data() + node * 16;
             AnimationTransform& local = ragdollPose[node];
             float localMatrix[16];
             const int32_t bodyIndex = ragdollNodeBody[node];
@@ -421,7 +426,7 @@ bool SkinnedModelEntity::BuildRagdollPose(const KModelData& model)
                 MultiplyMatrices(inverseCollider, attach, out);
 
                 float inverseParent[16];
-                if (hasParent && render::InvertMatrix(world.data() + (size_t)parent * 16, inverseParent))
+                if (hasParent && render::InvertMatrix(nodeWorld.data() + (size_t)parent * 16, inverseParent))
                     MultiplyMatrices(out, inverseParent, localMatrix);
                 else
                     std::copy(out, out + 16, localMatrix);
@@ -432,7 +437,7 @@ bool SkinnedModelEntity::BuildRagdollPose(const KModelData& model)
             {
                 BuildTransformMatrix(local.translation, local.rotation, local.scale, localMatrix);
                 if (hasParent)
-                    MultiplyMatrices(localMatrix, world.data() + (size_t)parent * 16, out);
+                    MultiplyMatrices(localMatrix, nodeWorld.data() + (size_t)parent * 16, out);
                 else
                     std::copy(localMatrix, localMatrix + 16, out);
             }
@@ -445,7 +450,18 @@ bool SkinnedModelEntity::BuildRagdollPose(const KModelData& model)
     return true;
 }
 
-void SkinnedModelEntity::CreateCollider()
+void ModelComponent::CreateCollider()
+{
+    CreateColliderShapes();
+    if (game && game->entities)
+    {
+        game->entities->SetColliderOwner(collider, self);
+        for (const BoneCollider& bone : boneColliders)
+            game->entities->SetColliderOwner(bone.handle, self);
+    }
+}
+
+void ModelComponent::CreateColliderShapes()
 {
     if (!game->collision)
         return;
@@ -475,8 +491,8 @@ void SkinnedModelEntity::CreateCollider()
     const Vector3 half = { (maxV.x - minV.x) * 0.5f * std::fabs(scale.x), (maxV.y - minV.y) * 0.5f * std::fabs(scale.y),
         (maxV.z - minV.z) * 0.5f * std::fabs(scale.z) };
 
-    body.position = Position;
-    body.rotation = Rotation;
+    body.position = Pos();
+    body.rotation = Rot();
     if (colliderShape == "Sphere")
         collider = game->collision->AddRigidSphere(std::max({ half.x, half.y, half.z }), offset, body);
     else if (colliderShape == "Box")
@@ -485,96 +501,99 @@ void SkinnedModelEntity::CreateCollider()
         EngineLogf("Unknown collider \"%s\" on %s; use Box or Sphere.", colliderShape.c_str(), modelPath.c_str());
 }
 
-void SkinnedModelEntity::Update(float dt)
+void ModelComponent::Update(float dt)
 {
+    if (!world)
+        return;
     if (collider != 0 && body.motion == ColliderMotion::Dynamic && game && game->collision)
-        game->collision->GetBodyPose(collider, game->fixedStepAlpha, Position, Rotation);
+        game->collision->GetBodyPose(collider, game->fixedStepAlpha, Pos(), Rot());
     SyncSceneObject(dt);
 }
 
-void SkinnedModelEntity::Teleport(const Vector3& newPosition)
+void ModelComponent::OnTeleport(const EntityContext&)
 {
-    if (ragdollActive && game && game->collision)
+    if (!world)
+        return;
+    if (ragdollActive && game && game->collision && game->scene)
     {
-        const Vector3 delta = newPosition - Position;
-        for (const BoneCollider& bone : boneColliders)
-            game->collision->SetPosition(bone.handle, game->collision->GetWorldPosition(bone.handle) + delta);
+        if (const SceneObject* object = game->scene->FindObject(objectId))
+        {
+            const Vector3 delta = Pos() - object->transform.position;
+            for (const BoneCollider& bone : boneColliders)
+                game->collision->SetPosition(bone.handle, game->collision->GetWorldPosition(bone.handle) + delta);
+        }
     }
-    Entity::Teleport(newPosition);
     if (collider != 0 && game && game->collision)
-        game->collision->SetPosition(collider, newPosition);
+        game->collision->SetPosition(collider, Pos());
     SyncSceneObject(0.0f); // a zero step teleports the bone colliders
 }
 
-bool SkinnedModelEntity::ApplyProperty(const std::string& name, const std::string& value)
+bool ModelComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    if (name == "Mesh" || name == "Model")
+    if (key == "Model")
+        SetModelPath(textparse::ParseString(value));
+    else if (key == "Material")
+        SetMaterialPath(textparse::ParseString(value));
+    else if (key == "AnimGraph")
+        SetAnimationGraphPath(textparse::ParseString(value));
+    else if (key == "AnimClip")
+        SetAnimationClipPath(textparse::ParseString(value));
+    else if (key == "Scale")
     {
-        SetModelPath(entityprops::ParseString(value));
-        return true;
+        SetScale(textparse::ParseVector3(value, scale));
+        collidersStale = true;
     }
-
-    if (name == "Material" || name == "MaterialFile")
+    else if (key == "Collider")
     {
-        SetMaterialPath(entityprops::ParseString(value));
-        return true;
+        colliderShape = textparse::ParseString(value);
+        collidersStale = true;
     }
-
-    if (name.rfind("Material.", 0) == 0 && name.size() > 9)
+    else if (key == "ReceiveDecals")
     {
-        SetSlotMaterialPath(name.substr(9), entityprops::ParseString(value));
-        return true;
+        const std::string text = textparse::Trim(value);
+        receiveDecals = text.empty() ? -1 : textparse::ParseBool(text, true) ? 1
+                                                                             : 0;
     }
-
-    if (name == "AnimGraph")
-    {
-        SetAnimationGraphPath(entityprops::ParseString(value));
-        return true;
-    }
-
-    if (name == "AnimClip" || name == "Animation")
-    {
-        SetAnimationClipPath(entityprops::ParseString(value));
-        return true;
-    }
-
-    if (name == "Scale")
-    {
-        SetScale(entityprops::ParseVector3(value, scale));
-        return true;
-    }
-
-    if (name == "Collider")
-    {
-        colliderShape = entityprops::ParseString(value);
-        return true;
-    }
-
-    if (name == "ReceiveDecals")
-    {
-        const std::string text = entityprops::Trim(value);
-        receiveDecals = text.empty() ? -1 : entityprops::ParseBool(text, true) ? 1
-                                                                               : 0;
-        return true;
-    }
-
-    if (name == "Occluder" || name == "OcclusionCulled")
-    {
-        if (name == "Occluder")
-            occluder = ParseOccluderMode(entityprops::ParseString(value));
-        else
-            occlusionCulled = entityprops::ParseBool(value, occlusionCulled);
-        ApplyOcclusionSettings();
-        return true;
-    }
-
-    if (ApplyRigidBodyProperty(body, name, value))
-        return true;
-
-    return Entity::ApplyProperty(name, value);
+    else
+        return false;
+    return true;
 }
 
-void SkinnedModelEntity::ApplyOcclusionSettings()
+bool ModelComponent::ApplyOtherKey(std::string_view key, const std::string& value)
+{
+    if (key.rfind("Material.", 0) != 0 || key.size() <= 9)
+        return false;
+    SetSlotMaterialPath(std::string(key.substr(9)), textparse::ParseString(value));
+    return true;
+}
+
+void ModelComponent::OnKeysChanged(const EntityContext& context)
+{
+    if (const OcclusionComponent* occlusion = context.Get<OcclusionComponent>())
+    {
+        occluder = occlusion->occluder;
+        occlusionCulled = occlusion->culled;
+    }
+    ApplyOcclusionSettings();
+    if (!game || !game->scene)
+        return;
+    SyncSceneObject(0.0f);
+    const RigidBodyComponent* rigidBody = context.Get<RigidBodyComponent>();
+    if (collidersStale || (rigidBody && rigidBody->revision != bodyRevision))
+    {
+        if (rigidBody)
+        {
+            body = rigidBody->desc;
+            bodyRevision = rigidBody->revision;
+        }
+        collidersStale = false;
+        DestroyColliders();
+        CreateCollider();
+        SyncSceneObject(0.0f);
+    }
+}
+
+void ModelComponent::ApplyOcclusionSettings()
 {
     if (!game || !game->scene)
         return;
@@ -591,7 +610,7 @@ void SkinnedModelEntity::ApplyOcclusionSettings()
     }
 }
 
-void SkinnedModelEntity::SetModelPath(const std::string& path)
+void ModelComponent::SetModelPath(const std::string& path)
 {
     modelPath = path;
     meshHandle = 0;
@@ -599,14 +618,14 @@ void SkinnedModelEntity::SetModelPath(const std::string& path)
     assetsDirty = true;
 }
 
-void SkinnedModelEntity::SetMaterialPath(const std::string& path)
+void ModelComponent::SetMaterialPath(const std::string& path)
 {
     materialPath = path;
     materialHandle = 0;
     assetsDirty = true;
 }
 
-void SkinnedModelEntity::SetSlotMaterialPath(const std::string& slot, const std::string& path)
+void ModelComponent::SetSlotMaterialPath(const std::string& slot, const std::string& path)
 {
     const auto found = std::find_if(slotMaterialPaths.begin(), slotMaterialPaths.end(),
         [&](const std::pair<std::string, std::string>& entry)
@@ -623,7 +642,7 @@ void SkinnedModelEntity::SetSlotMaterialPath(const std::string& slot, const std:
     assetsDirty = true;
 }
 
-std::string SkinnedModelEntity::GetSlotMaterialPath(const std::string& slot) const
+std::string ModelComponent::GetSlotMaterialPath(const std::string& slot) const
 {
     for (const auto& entry : slotMaterialPaths)
     {
@@ -633,7 +652,7 @@ std::string SkinnedModelEntity::GetSlotMaterialPath(const std::string& slot) con
     return {};
 }
 
-void SkinnedModelEntity::SetAnimationGraphPath(const std::string& path)
+void ModelComponent::SetAnimationGraphPath(const std::string& path)
 {
     animationGraphPath = path;
     blendTree = {};
@@ -645,7 +664,7 @@ void SkinnedModelEntity::SetAnimationGraphPath(const std::string& path)
     cachedPlaybackClipPath.clear();
 }
 
-void SkinnedModelEntity::SetAnimationClipPath(const std::string& path)
+void ModelComponent::SetAnimationClipPath(const std::string& path)
 {
     animationClipPath = path;
     animationClipHandle = 0;
@@ -653,12 +672,12 @@ void SkinnedModelEntity::SetAnimationClipPath(const std::string& path)
     clipTime = 0.0f;
 }
 
-void SkinnedModelEntity::SetScale(const Vector3& value)
+void ModelComponent::SetScale(const Vector3& value)
 {
     scale = value;
 }
 
-void SkinnedModelEntity::RefreshAssetHandles()
+void ModelComponent::RefreshAssetHandles()
 {
     if (!assetsDirty || !game || !game->assets)
         return;
@@ -687,7 +706,7 @@ void SkinnedModelEntity::RefreshAssetHandles()
     ResolveSlotMaterials(*game->assets, game->assets->GetModel(modelHandle), slotMaterialPaths, slotMaterialHandles);
 }
 
-const AnimationGraphData* SkinnedModelEntity::ResolveAnimationGraph()
+const AnimationGraphData* ModelComponent::ResolveAnimationGraph()
 {
     if (!game || !game->assets || animationGraphPath.empty())
         return nullptr;
@@ -700,7 +719,7 @@ const AnimationGraphData* SkinnedModelEntity::ResolveAnimationGraph()
     return game->assets->GetAnimationGraph(animationGraphHandle);
 }
 
-bool SkinnedModelEntity::ResolveBlendTree()
+bool ModelComponent::ResolveBlendTree()
 {
     if (!game || !game->assets || !IsAnimBlendTreePath(animationGraphPath))
         return false;
@@ -715,7 +734,7 @@ bool SkinnedModelEntity::ResolveBlendTree()
     return blendTree.IsBuilt();
 }
 
-void SkinnedModelEntity::SetAnimFloat(const std::string& name, float value)
+void ModelComponent::SetAnimFloat(const std::string& name, float value)
 {
     if (ResolveBlendTree())
         blendTree.SetFloat(name, value);
@@ -723,7 +742,7 @@ void SkinnedModelEntity::SetAnimFloat(const std::string& name, float value)
         SetAnimatorFloat(*graph, animator, name.c_str(), value);
 }
 
-void SkinnedModelEntity::SetAnimBool(const std::string& name, bool value)
+void ModelComponent::SetAnimBool(const std::string& name, bool value)
 {
     if (ResolveBlendTree())
         blendTree.SetBool(name, value);
@@ -735,7 +754,7 @@ void SkinnedModelEntity::SetAnimBool(const std::string& name, bool value)
     }
 }
 
-void SkinnedModelEntity::SetAnimInt(const std::string& name, int value)
+void ModelComponent::SetAnimInt(const std::string& name, int value)
 {
     if (ResolveBlendTree())
         blendTree.SetInt(name, value);
@@ -743,7 +762,7 @@ void SkinnedModelEntity::SetAnimInt(const std::string& name, int value)
         SetAnimFloat(name, (float)value);
 }
 
-void SkinnedModelEntity::SetAnimTrigger(const std::string& name)
+void ModelComponent::SetAnimTrigger(const std::string& name)
 {
     if (ResolveBlendTree())
         blendTree.SetTrigger(name);
@@ -751,7 +770,7 @@ void SkinnedModelEntity::SetAnimTrigger(const std::string& name)
         FireAnimatorTrigger(*graph, animator, name.c_str());
 }
 
-bool SkinnedModelEntity::GetSocketModelMatrix(const std::string& name, float outMatrix[16]) const
+bool ModelComponent::GetSocketModelMatrix(const std::string& name, float outMatrix[16]) const
 {
     const KModelData* model = game && game->assets ? game->assets->GetModel(modelHandle) : nullptr;
     const KModelSocket* socket = model ? FindKModelSocket(*model, name.c_str()) : nullptr;
@@ -767,7 +786,7 @@ bool SkinnedModelEntity::GetSocketModelMatrix(const std::string& name, float out
     return true;
 }
 
-const AnimationClipData* SkinnedModelEntity::ResolveAnimationClipHandle(const std::string& path, AnimationClipHandle& handle, std::string& cachedPath)
+const AnimationClipData* ModelComponent::ResolveAnimationClipHandle(const std::string& path, AnimationClipHandle& handle, std::string& cachedPath)
 {
     if (!game || !game->assets || path.empty())
         return nullptr;
@@ -780,7 +799,7 @@ const AnimationClipData* SkinnedModelEntity::ResolveAnimationClipHandle(const st
     return game->assets->GetAnimationClip(handle);
 }
 
-void SkinnedModelEntity::SyncSceneObject(float dt)
+void ModelComponent::SyncSceneObject(float dt)
 {
     KES_ZONE_FN(WORLD);
     if (!game || !game->scene || !game->assets)
@@ -798,8 +817,8 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
     if (!object)
         return;
 
-    object->transform.position = Position;
-    object->transform.rotation = Rotation;
+    object->transform.position = Pos();
+    object->transform.rotation = Rot();
     object->transform.scale = scale;
     RefreshAssetHandles();
     object->model = modelHandle;
@@ -918,7 +937,7 @@ void SkinnedModelEntity::SyncSceneObject(float dt)
 }
 
 // LoadModel can reallocate the model storage, so don't keep KModelData refs across it.
-void SkinnedModelEntity::CreateChildParts(ModelHandle parentModel, int parentPart, int depth)
+void ModelComponent::CreateChildParts(ModelHandle parentModel, int parentPart, int depth)
 {
     constexpr int kMaxChildDepth = 4; // also catches a model that includes itself
     const KModelData* model = game->assets->GetModel(parentModel);
@@ -964,7 +983,7 @@ void SkinnedModelEntity::CreateChildParts(ModelHandle parentModel, int parentPar
     }
 }
 
-void SkinnedModelEntity::DestroyChildParts()
+void ModelComponent::DestroyChildParts()
 {
     for (const ChildPart& part : childParts)
     {
@@ -974,13 +993,13 @@ void SkinnedModelEntity::DestroyChildParts()
     childParts.clear();
 }
 
-void SkinnedModelEntity::UpdateChildParts(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt)
+void ModelComponent::UpdateChildParts(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt)
 {
     if (childParts.empty())
         return;
     Transform transform;
-    transform.position = Position;
-    transform.rotation = Rotation;
+    transform.position = Pos();
+    transform.rotation = Rot();
     transform.scale = scale;
     const render::Matrix4 entityMatrix = render::TransformToMatrix(transform);
     BuildAnimationWorldMatrices(model, pose, rootWorldScratch);
@@ -1017,7 +1036,7 @@ void SkinnedModelEntity::UpdateChildParts(const KModelData& model, const std::ve
     }
 }
 
-void SkinnedModelEntity::LoadChildAnimation(ChildPart& part)
+void ModelComponent::LoadChildAnimation(ChildPart& part)
 {
     if (part.animationLoaded || part.animationPath.empty() || !game || !game->assets)
         return;
@@ -1035,7 +1054,7 @@ void SkinnedModelEntity::LoadChildAnimation(ChildPart& part)
         EngineLogf("Model %s: child animation %s: %s", modelPath.c_str(), part.animationPath.c_str(), error.c_str());
 }
 
-bool SkinnedModelEntity::EvaluateChildAnimation(ChildPart& part, const KModelData& model, float dt)
+bool ModelComponent::EvaluateChildAnimation(ChildPart& part, const KModelData& model, float dt)
 {
     if (part.animationPath.empty())
         return false;
@@ -1057,7 +1076,7 @@ bool SkinnedModelEntity::EvaluateChildAnimation(ChildPart& part, const KModelDat
     return SampleAnimationClip(model, *clip, part.clipTime, part.pose);
 }
 
-void SkinnedModelEntity::ResetChildAnimation(ChildPart& part, const std::string& path)
+void ModelComponent::ResetChildAnimation(ChildPart& part, const std::string& path)
 {
     part.animationPath = path;
     part.blendTree = {};
@@ -1070,7 +1089,7 @@ void SkinnedModelEntity::ResetChildAnimation(ChildPart& part, const std::string&
 }
 
 template<typename Fn>
-bool SkinnedModelEntity::ForEachChildNamed(const std::string& name, Fn&& fn)
+bool ModelComponent::ForEachChildNamed(const std::string& name, Fn&& fn)
 {
     bool found = false;
     for (ChildPart& part : childParts)
@@ -1083,13 +1102,13 @@ bool SkinnedModelEntity::ForEachChildNamed(const std::string& name, Fn&& fn)
     return found;
 }
 
-bool SkinnedModelEntity::SetChildAnimation(const std::string& child, const std::string& path)
+bool ModelComponent::SetChildAnimation(const std::string& child, const std::string& path)
 {
     return ForEachChildNamed(child, [&](ChildPart& part)
         { ResetChildAnimation(part, path); });
 }
 
-bool SkinnedModelEntity::SetChildAnimFloat(const std::string& child, const std::string& name, float value)
+bool ModelComponent::SetChildAnimFloat(const std::string& child, const std::string& name, float value)
 {
     return ForEachChildNamed(child, [&](ChildPart& part)
         {
@@ -1097,7 +1116,7 @@ bool SkinnedModelEntity::SetChildAnimFloat(const std::string& child, const std::
                                  part.blendTree.SetFloat(name, value); });
 }
 
-bool SkinnedModelEntity::SetChildAnimBool(const std::string& child, const std::string& name, bool value)
+bool ModelComponent::SetChildAnimBool(const std::string& child, const std::string& name, bool value)
 {
     return ForEachChildNamed(child, [&](ChildPart& part)
         {
@@ -1105,7 +1124,7 @@ bool SkinnedModelEntity::SetChildAnimBool(const std::string& child, const std::s
                                  part.blendTree.SetBool(name, value); });
 }
 
-bool SkinnedModelEntity::SetChildAnimInt(const std::string& child, const std::string& name, int value)
+bool ModelComponent::SetChildAnimInt(const std::string& child, const std::string& name, int value)
 {
     return ForEachChildNamed(child, [&](ChildPart& part)
         {
@@ -1113,7 +1132,7 @@ bool SkinnedModelEntity::SetChildAnimInt(const std::string& child, const std::st
                                  part.blendTree.SetInt(name, value); });
 }
 
-bool SkinnedModelEntity::SetChildAnimTrigger(const std::string& child, const std::string& name)
+bool ModelComponent::SetChildAnimTrigger(const std::string& child, const std::string& name)
 {
     return ForEachChildNamed(child, [&](ChildPart& part)
         {
@@ -1121,9 +1140,15 @@ bool SkinnedModelEntity::SetChildAnimTrigger(const std::string& child, const std
                                  part.blendTree.SetTrigger(name); });
 }
 
-void SkinnedModelEntity::DestroyColliders()
+void ModelComponent::DestroyColliders()
 {
     CollisionWorld* physics = game ? game->collision : nullptr;
+    if (game && game->entities)
+    {
+        game->entities->ClearColliderOwner(collider);
+        for (const BoneCollider& bone : boneColliders)
+            game->entities->ClearColliderOwner(bone.handle);
+    }
     for (JointHandle joint : ragdollJoints)
     {
         if (physics)
@@ -1143,10 +1168,24 @@ void SkinnedModelEntity::DestroyColliders()
     boneColliders.clear();
 }
 
-void SkinnedModelEntity::OnDestroy()
+void ModelComponent::OnDestroy(const EntityContext&)
 {
     DestroyChildParts();
     if (game && game->scene)
         game->scene->RemoveObject(objectId);
     DestroyColliders();
+}
+
+void RegisterModelSystems(SystemScheduler& systems)
+{
+    systems.Add({ "ModelBoneTargets", SystemPhase::PrePhysics, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            for (auto [entity, model] : ecs.Query<ModelComponent>())
+                model.FixedUpdate(context.dt);
+        } });
+    systems.Add({ "Models", SystemPhase::Animation, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            for (auto [entity, model] : ecs.Query<ModelComponent>())
+                model.Update(context.dt);
+        } });
 }

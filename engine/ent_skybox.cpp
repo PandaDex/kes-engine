@@ -1,183 +1,94 @@
 #include "ent_skybox.h"
-#include "asset_system.h"
-#include "entity_property_utils.h"
-#include "game_context.h"
 #include <algorithm>
+#include "asset_system.h"
+#include "entity_components.h"
+#include "game_context.h"
+#include "text_parse_utils.h"
 
-void SkyboxEntity::Start()
+namespace
 {
-    SetEnvironmentPath(environmentPath);
-    SyncSkyFromEntity();
-    PushSkyToScene();
-}
-
-void SkyboxEntity::Update(float dt)
-{
-    (void)dt;
-    SyncSkyFromEntity();
-    PushSkyToScene();
-}
-
-bool SkyboxEntity::ApplyProperty(const std::string& name, const std::string& value)
-{
-    if (name == "TopColor")
+    void SetColor(float out[3], const std::string& value)
     {
-        const Vector3 color = entityprops::ParseVector3(value, { skyData.topColor[0], skyData.topColor[1], skyData.topColor[2] });
-        SetTopColor(color.x, color.y, color.z);
-        return true;
+        const Vector3 color = textparse::ParseVector3(value, { out[0], out[1], out[2] });
+        out[0] = color.x;
+        out[1] = color.y;
+        out[2] = color.z;
     }
 
-    if (name == "HorizonColor")
+    void PushSky(GameContext* game, EntityHandle entity, const TransformComponent& transform, SkySettings& sky)
     {
-        const Vector3 color = entityprops::ParseVector3(value, { skyData.horizonColor[0], skyData.horizonColor[1], skyData.horizonColor[2] });
-        SetHorizonColor(color.x, color.y, color.z);
-        return true;
+        const Vector3 sun = Vector3DirectionFromRotation(transform.rotation);
+        sky.sunDirection[0] = sun.x;
+        sky.sunDirection[1] = sun.y;
+        sky.sunDirection[2] = sun.z;
+        sky.ownerEntityId = entity.ToId();
+        if (game && game->scene)
+            game->scene->GetSky() = sky;
     }
-
-    if (name == "BottomColor")
-    {
-        const Vector3 color = entityprops::ParseVector3(value, { skyData.bottomColor[0], skyData.bottomColor[1], skyData.bottomColor[2] });
-        SetBottomColor(color.x, color.y, color.z);
-        return true;
-    }
-
-    if (name == "SunColor")
-    {
-        const Vector3 color = entityprops::ParseVector3(value, { skyData.sunColor[0], skyData.sunColor[1], skyData.sunColor[2] });
-        SetSunColor(color.x, color.y, color.z);
-        return true;
-    }
-
-    if (name == "SunSize")
-    {
-        SetSunSize(entityprops::ParseFloat(value, skyData.sunSize));
-        return true;
-    }
-
-    if (name == "SunIntensity")
-    {
-        SetSunIntensity(entityprops::ParseFloat(value, skyData.sunIntensity));
-        return true;
-    }
-
-    if (name == "HorizonExponent")
-    {
-        SetHorizonExponent(entityprops::ParseFloat(value, skyData.horizonExponent));
-        return true;
-    }
-
-    if (name == "Active" || name == "Enabled")
-    {
-        SetActive(entityprops::ParseBool(value, skyData.active));
-        return true;
-    }
-
-    if (name == "Environment")
-    {
-        SetEnvironmentPath(value);
-        return true;
-    }
-
-    if (name == "EnvironmentRotation")
-    {
-        skyData.environmentRotation = entityprops::ParseFloat(value, skyData.environmentRotation);
-        return true;
-    }
-
-    if (name == "SkyIntensity")
-    {
-        skyData.skyIntensity = std::max(entityprops::ParseFloat(value, skyData.skyIntensity), 0.0f);
-        return true;
-    }
-
-    if (name == "AmbientIntensity")
-    {
-        skyData.ambientIntensity = std::max(entityprops::ParseFloat(value, skyData.ambientIntensity), 0.0f);
-        return true;
-    }
-
-    return Entity::ApplyProperty(name, value);
 }
 
-void SkyboxEntity::SetTopColor(float r, float g, float b)
+SkySettings SkyboxComponent::DefaultSky()
 {
-    skyData.topColor[0] = r;
-    skyData.topColor[1] = g;
-    skyData.topColor[2] = b;
+    SkySettings sky;
+    sky.active = true;
+    return sky;
 }
 
-void SkyboxEntity::SetHorizonColor(float r, float g, float b)
+bool SkyboxComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    skyData.horizonColor[0] = r;
-    skyData.horizonColor[1] = g;
-    skyData.horizonColor[2] = b;
+    using textparse::ParseFloat;
+    if (key == "TopColor")
+        SetColor(sky.topColor, value);
+    else if (key == "HorizonColor")
+        SetColor(sky.horizonColor, value);
+    else if (key == "BottomColor")
+        SetColor(sky.bottomColor, value);
+    else if (key == "SunColor")
+        SetColor(sky.sunColor, value);
+    else if (key == "SunSize")
+        sky.sunSize = std::max(ParseFloat(value, sky.sunSize), 0.1f);
+    else if (key == "SunIntensity")
+        sky.sunIntensity = std::max(ParseFloat(value, sky.sunIntensity), 0.0f);
+    else if (key == "HorizonExponent")
+        sky.horizonExponent = std::max(ParseFloat(value, sky.horizonExponent), 0.05f);
+    else if (key == "Active")
+        sky.active = textparse::ParseBool(value, sky.active);
+    else if (key == "Environment")
+        environmentPath = value;
+    else if (key == "EnvironmentRotation")
+        sky.environmentRotation = ParseFloat(value, sky.environmentRotation);
+    else if (key == "SkyIntensity")
+        sky.skyIntensity = std::max(ParseFloat(value, sky.skyIntensity), 0.0f);
+    else if (key == "AmbientIntensity")
+        sky.ambientIntensity = std::max(ParseFloat(value, sky.ambientIntensity), 0.0f);
+    else
+        return false;
+    return true;
 }
 
-void SkyboxEntity::SetBottomColor(float r, float g, float b)
+void SkyboxComponent::OnSpawn(const EntityContext& context)
 {
-    skyData.bottomColor[0] = r;
-    skyData.bottomColor[1] = g;
-    skyData.bottomColor[2] = b;
+    sky.environment = 0;
+    if (context.game && context.game->assets && !environmentPath.empty())
+        sky.environment = context.game->assets->LoadEnvironment(environmentPath.c_str());
+    if (const TransformComponent* transform = context.Get<TransformComponent>())
+        PushSky(context.game, context.self, *transform, sky);
 }
 
-void SkyboxEntity::SetSunColor(float r, float g, float b)
+void SkyboxComponent::OnDestroy(const EntityContext& context)
 {
-    skyData.sunColor[0] = r;
-    skyData.sunColor[1] = g;
-    skyData.sunColor[2] = b;
-}
-
-void SkyboxEntity::SetSunSize(float degrees)
-{
-    skyData.sunSize = std::max(degrees, 0.1f);
-}
-
-void SkyboxEntity::SetSunIntensity(float intensity)
-{
-    skyData.sunIntensity = std::max(intensity, 0.0f);
-}
-
-void SkyboxEntity::SetHorizonExponent(float exponent)
-{
-    skyData.horizonExponent = std::max(exponent, 0.05f);
-}
-
-void SkyboxEntity::SetActive(bool active)
-{
-    skyData.active = active;
-}
-
-void SkyboxEntity::SetEnvironmentPath(const std::string& path)
-{
-    environmentPath = path;
-    skyData.environment = 0;
-    if (game && game->assets && !environmentPath.empty())
-        skyData.environment = game->assets->LoadEnvironment(environmentPath.c_str());
-}
-
-void SkyboxEntity::SyncSkyFromEntity()
-{
-    const Vector3 sunDirection = Vector3DirectionFromRotation(Rotation);
-    skyData.sunDirection[0] = sunDirection.x;
-    skyData.sunDirection[1] = sunDirection.y;
-    skyData.sunDirection[2] = sunDirection.z;
-    skyData.ownerEntityId = GetEntityId();
-}
-
-void SkyboxEntity::PushSkyToScene()
-{
-    if (!game || !game->scene)
+    if (!context.game || !context.game->scene)
         return;
-
-    game->scene->GetSky() = skyData;
-}
-
-void SkyboxEntity::OnDestroy()
-{
-    if (!game || !game->scene)
-        return;
-
-    SkySettings& sceneSky = game->scene->GetSky();
-    if (sceneSky.ownerEntityId == GetEntityId())
+    SkySettings& sceneSky = context.game->scene->GetSky();
+    if (sceneSky.ownerEntityId == context.self.ToId())
         sceneSky = {};
+}
+
+void RegisterSkyboxSystems(SystemScheduler& systems)
+{
+    systems.Add({ "Skybox", SystemPhase::RenderSync, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            for (auto [entity, transform, skybox] : ecs.Query<const TransformComponent, SkyboxComponent>())
+                PushSky(context.game, entity, transform, skybox.sky);
+        } });
 }

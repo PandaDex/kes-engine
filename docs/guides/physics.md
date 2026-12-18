@@ -94,7 +94,7 @@ if (game->collision->Raycast(ray, hit, query))
 
 ## Character movement
 
-`MoveCapsule(position, delta, radius, halfHeight, ignore)` moves a vertical capsule, slides it along what blocks it and pushes it out of overlaps. Dynamic bodies don't stop it; give the character a kinematic capsule (`AddCapsule(..., ColliderMotion::Kinematic)`) that follows it and it pushes them instead. This is what `EnginePlayerEntity` does.
+`MoveCapsule(position, delta, radius, halfHeight, ignore)` moves a vertical capsule, slides it along what blocks it and pushes it out of overlaps. Dynamic bodies don't stop it; give the character a kinematic capsule (`AddCapsule(..., ColliderMotion::Kinematic)`) that follows it and it pushes them instead. This is what the player (`PlayerComponent`) does.
 
 ## Triggers
 

@@ -1,26 +1,62 @@
 #include "ent_fog_volume.h"
-#include "camera.h"
-#include "entity_property_utils.h"
-#include "game_context.h"
 #include <algorithm>
 #include <cmath>
+#include "camera.h"
+#include "entity_components.h"
+#include "game_context.h"
+#include "text_parse_utils.h"
+
+FogSettings FogVolumeComponent::DefaultFog()
+{
+    FogSettings fog;
+    fog.color[0] = 0.45f;
+    fog.color[1] = 0.49f;
+    fog.color[2] = 0.55f;
+    fog.nearDistance = 6.0f;
+    fog.farDistance = 18.0f;
+    fog.stepCount = 10.0f;
+    fog.active = true;
+    return fog;
+}
+
+bool FogVolumeComponent::ApplyKey(std::string_view key, const std::string& value)
+{
+    if (key == "Color")
+    {
+        const Vector3 color = textparse::ParseVector3(value, { fog.color[0], fog.color[1], fog.color[2] });
+        fog.color[0] = color.x;
+        fog.color[1] = color.y;
+        fog.color[2] = color.z;
+    }
+    else if (key == "Near")
+        fog.nearDistance = std::max(textparse::ParseFloat(value, fog.nearDistance), 0.0f);
+    else if (key == "Far")
+        fog.farDistance = std::max(textparse::ParseFloat(value, fog.farDistance), 0.0f);
+    else if (key == "Steps")
+        fog.stepCount = ClampFloat(textparse::ParseFloat(value, fog.stepCount), 1.0f, 64.0f);
+    else if (key == "Priority")
+        fog.priority = static_cast<int32_t>(textparse::ParseFloat(value, static_cast<float>(fog.priority)));
+    else if (key == "Size")
+        size = textparse::ParseVector3(value, size);
+    else if (key == "Active")
+        fog.active = textparse::ParseBool(value, fog.active);
+    else
+        return false;
+    return true;
+}
+
+void FogVolumeComponent::OnDestroy(const EntityContext& context)
+{
+    if (!context.game || !context.game->scene)
+        return;
+    FogSettings& sceneFog = context.game->scene->GetFog();
+    if (sceneFog.ownerEntityId == context.self.ToId())
+        sceneFog = {};
+}
 
 namespace
 {
-    static float ClampStepCount(float value)
-    {
-        return ClampFloat(value, 1.0f, 64.0f);
-    }
-
-    static float ComputeSelectionVolume(const Vector3& size)
-    {
-        const float sx = std::fabs(size.x);
-        const float sy = std::fabs(size.y);
-        const float sz = std::fabs(size.z);
-        return sx * sy * sz;
-    }
-
-    static bool ShouldReplaceFog(const FogSettings& current, const FogSettings& candidate)
+    bool ShouldReplaceFog(const FogSettings& current, const FogSettings& candidate)
     {
         if (!current.active)
             return true;
@@ -30,134 +66,33 @@ namespace
             return candidate.selectionVolume < current.selectionVolume;
         return candidate.ownerEntityId < current.ownerEntityId;
     }
-}
 
-FogVolumeEntity::FogVolumeEntity()
-{
-    fogData.color[0] = 0.45f;
-    fogData.color[1] = 0.49f;
-    fogData.color[2] = 0.55f;
-    fogData.nearDistance = 6.0f;
-    fogData.farDistance = 18.0f;
-    fogData.stepCount = 10.0f;
-    fogData.active = true;
-}
-
-void FogVolumeEntity::Start()
-{
-    SubmitFogIfCameraInside();
-}
-
-void FogVolumeEntity::Update(float dt)
-{
-    (void)dt;
-    SubmitFogIfCameraInside();
-}
-
-bool FogVolumeEntity::ApplyProperty(const std::string& name, const std::string& value)
-{
-    if (name == "Color" || name == "FogColor")
+    void RunFogVolumes(EcsWorld& ecs, const SystemContext& context)
     {
-        const Vector3 color = entityprops::ParseVector3(value, { fogData.color[0], fogData.color[1], fogData.color[2] });
-        fogData.color[0] = color.x;
-        fogData.color[1] = color.y;
-        fogData.color[2] = color.z;
-        return true;
+        GameContext* game = context.game;
+        if (!game || !game->scene || !game->mainCamera)
+            return;
+        const Vector3 camera = CameraGetPosition(*game->mainCamera);
+        for (auto [entity, transform, volume] : ecs.Query<const TransformComponent, const FogVolumeComponent>())
+        {
+            if (!volume.fog.active)
+                continue;
+            const Vector3 delta = camera - transform.position;
+            if (std::fabs(delta.x) > std::fabs(volume.size.x) * 0.5f || std::fabs(delta.y) > std::fabs(volume.size.y) * 0.5f ||
+                std::fabs(delta.z) > std::fabs(volume.size.z) * 0.5f)
+                continue;
+            FogSettings candidate = volume.fog;
+            candidate.ownerEntityId = entity.ToId();
+            candidate.selectionVolume = std::fabs(volume.size.x * volume.size.y * volume.size.z);
+            candidate.farDistance = std::max(candidate.farDistance, candidate.nearDistance);
+            FogSettings& sceneFog = game->scene->GetFog();
+            if (ShouldReplaceFog(sceneFog, candidate))
+                sceneFog = candidate;
+        }
     }
-
-    if (name == "Near" || name == "NearDistance" || name == "Start" || name == "StartDistance")
-    {
-        fogData.nearDistance = std::max(entityprops::ParseFloat(value, fogData.nearDistance), 0.0f);
-        return true;
-    }
-
-    if (name == "Far" || name == "FarDistance" || name == "End" || name == "EndDistance")
-    {
-        fogData.farDistance = std::max(entityprops::ParseFloat(value, fogData.farDistance), 0.0f);
-        return true;
-    }
-
-    if (name == "Steps" || name == "StepCount")
-    {
-        fogData.stepCount = ClampStepCount(entityprops::ParseFloat(value, fogData.stepCount));
-        return true;
-    }
-
-    if (name == "Priority")
-    {
-        fogData.priority = static_cast<int32_t>(entityprops::ParseFloat(value, static_cast<float>(fogData.priority)));
-        return true;
-    }
-
-    if (name == "Size" || name == "Scale")
-    {
-        size = entityprops::ParseVector3(value, size);
-        return true;
-    }
-
-    if (name == "Active" || name == "Enabled")
-    {
-        fogData.active = entityprops::ParseBool(value, fogData.active);
-        return true;
-    }
-
-    return Entity::ApplyProperty(name, value);
 }
 
-bool FogVolumeEntity::ContainsPoint(const Vector3& point) const
+void RegisterFogSystems(SystemScheduler& systems)
 {
-    const Vector3 half = {
-        std::fabs(size.x) * 0.5f,
-        std::fabs(size.y) * 0.5f,
-        std::fabs(size.z) * 0.5f
-    };
-    const Vector3 delta = point - Position;
-    return std::fabs(delta.x) <= half.x &&
-        std::fabs(delta.y) <= half.y &&
-        std::fabs(delta.z) <= half.z;
-}
-
-void FogVolumeEntity::SubmitFogIfCameraInside()
-{
-    if (!game || !game->scene || !game->mainCamera || !fogData.active)
-        return;
-
-    const Vector3 cameraPosition = CameraGetPosition(*game->mainCamera);
-    if (!ContainsPoint(cameraPosition))
-        return;
-
-    FogSettings candidate = fogData;
-    candidate.ownerEntityId = GetEntityId();
-    candidate.selectionVolume = ComputeSelectionVolume(size);
-    if (candidate.farDistance < candidate.nearDistance)
-        candidate.farDistance = candidate.nearDistance;
-
-    FogSettings& sceneFog = game->scene->GetFog();
-    if (ShouldReplaceFog(sceneFog, candidate))
-        sceneFog = candidate;
-}
-
-void FogVolumeEntity::OnDestroy()
-{
-    if (!game || !game->scene)
-        return;
-
-    FogSettings& sceneFog = game->scene->GetFog();
-    if (sceneFog.ownerEntityId == GetEntityId())
-        sceneFog = {};
-}
-
-const MapScriptPorts& FogVolumeEntity::GetMapScriptPorts() const
-{
-    static const MapScriptPorts ports = { { { "Enable" }, { "Disable" }, { "Toggle" } }, {} };
-    return ports;
-}
-
-bool FogVolumeEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    (void)call;
-    if (input != "Enable" && input != "Disable" && input != "Toggle")
-        return false;
-    fogData.active = input == "Enable" || (input == "Toggle" && !fogData.active);
-    return true;
+    systems.Add({ "FogVolumes", SystemPhase::RenderSync, RunFogVolumes, { "ActiveCamera" } });
 }

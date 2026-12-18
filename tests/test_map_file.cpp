@@ -1,51 +1,15 @@
 #include "test_framework.h"
 #include "map_file.h"
+#include "map_writer.h"
 
 namespace
 {
-    struct Writer
-    {
-        std::vector<uint8_t> data;
-
-        void Raw(const void* bytes, size_t size)
-        {
-            const uint8_t* begin = static_cast<const uint8_t*>(bytes);
-            data.insert(data.end(), begin, begin + size);
-        }
-        void U32(uint32_t value) { Raw(&value, sizeof(value)); }
-        void I32(int32_t value) { Raw(&value, sizeof(value)); }
-        void F32(float value) { Raw(&value, sizeof(value)); }
-        void U8(uint8_t value) { Raw(&value, sizeof(value)); }
-        void Vec3(float x, float y, float z)
-        {
-            F32(x);
-            F32(y);
-            F32(z);
-        }
-        void Guid16(uint8_t seed)
-        {
-            for (uint8_t i = 0; i < 16; ++i)
-                U8(static_cast<uint8_t>(seed + i));
-        }
-        void Str(const std::string& value)
-        {
-            U32(static_cast<uint32_t>(value.size()));
-            Raw(value.data(), value.size());
-        }
-        void Chunk(const char* id, const Writer& chunk)
-        {
-            Raw(id, 4);
-            U32(static_cast<uint32_t>(chunk.data.size()));
-            Raw(chunk.data.data(), chunk.data.size());
-        }
-    };
+    using Writer = kestest::MapWriter;
 
     Writer MakeHeader()
     {
         Writer map;
-        map.Raw("FORGECMP", 8);
-        map.U32(3);
-        map.U32(0);
+        map.Header();
         return map;
     }
 

@@ -14,8 +14,8 @@ set(KES_ENGINE_DEC_FILE "${CMAKE_SOURCE_DIR}/tools/kes-editor/entities/kes.dec"
     CACHE FILEPATH "Where engine_dec writes the engine's entity definitions")
 add_custom_target(engine_dec
     COMMAND dec-gen --out "${KES_ENGINE_DEC_FILE}" --group Engine --include base.dec
-        --note "Class names are the names the engine registers (World::RegisterBuiltInEntityClasses) and"
-        --note "keys the ones Entity::ApplyProperty() reads, so compiled maps need no translation."
+        --note "Class names are the engine's K_ENTITY names and keys the ones its components read"
+        --note "(K_PROPERTY / K_KEY), so compiled maps need no translation."
         --note "Colours are 0..1 floats, distances in meters; positions, angles and brushes are"
         --note "converted from editor space by the engine (1 unit = ENGINE_MAP_UNIT_SCALE m)."
         --regenerate "build the engine_dec target"

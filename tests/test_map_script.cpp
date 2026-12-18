@@ -1,54 +1,23 @@
 #include "test_framework.h"
-#include "entity_manager.h"
+#include "ecs_test_components.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "map_script.h"
 
+void TestReceiverComponent::InputTurnOn(const EntityInput& input)
+{
+    received.push_back({ "TurnOn", std::string(input.value), input.caller, input.activator });
+    if (input.game && input.game->entities)
+        input.game->entities->FireOutput(input.self, "OnLit", input.activator, "lit");
+}
+
 namespace
 {
-    struct Received
-    {
-        std::string input;
-        std::string value;
-        Entity* caller = nullptr;
-        Entity* activator = nullptr;
-    };
-
-    class Lamp : public Entity, public IMapScriptable
-    {
-    public:
-        std::vector<Received> received;
-
-        const MapScriptPorts& GetMapScriptPorts() const override
-        {
-            static const MapScriptPorts ports = { { { "TurnOn" }, { "SetLevel", "float" } }, { { "OnLit" } } };
-            return ports;
-        }
-
-        bool AcceptInput(const std::string& input, const MapScriptCall& call) override
-        {
-            if (input != "TurnOn" && input != "SetLevel")
-                return false;
-            received.push_back({ input, call.value, call.caller, call.activator });
-            if (input == "TurnOn")
-                FireOutput("OnLit", call.activator, "lit");
-            return true;
-        }
-
-        void Fire(const char* output, Entity* activator = nullptr, const char* value = "")
-        {
-            FireOutput(output, activator, value);
-        }
-    };
-
-    class Plain : public Entity
-    {
-    };
-
     struct Fixture
     {
         GameContext context;
-        EntityManager entities;
         MapScriptSystem script;
+        EntityWorld entities;
 
         Fixture()
         {
@@ -56,19 +25,34 @@ namespace
             context.mapScript = &script;
             entities.SetGameContext(&context);
             script.SetGameContext(&context);
+            RegisterTestEntityTypes(entities.GetClasses());
         }
 
-        void Link(Entity& from, const char* output, Entity& to, const char* input, const char* parameter = "",
-                  float delay = 0.0f, bool once = false)
+        EntityHandle Receiver()
+        {
+            EntitySpawnDesc desc;
+            desc.className = "TestReceiverEntity";
+            const EntityHandle entity = entities.Spawn(desc);
+            entities.StartPending();
+            return entity;
+        }
+
+        std::vector<TestReceiverComponent::Received>& Got(EntityHandle entity)
+        {
+            return entities.Get<TestReceiverComponent>(entity)->received;
+        }
+
+        void Link(EntityHandle from, const char* output, EntityHandle to, const char* input, const char* parameter = "",
+            float delay = 0.0f, bool once = false)
         {
             MapScriptLink link;
             link.output = output;
-            link.target = to.GetGuid();
+            link.target = entities.GetGuid(to);
             link.input = input;
             link.parameter = parameter;
             link.delay = delay;
             link.once = once;
-            script.AddLink(from.GetGuid(), link);
+            script.AddLink(entities.GetGuid(from), link);
         }
     };
 }
@@ -80,7 +64,7 @@ TEST_CASE("guid: round trips through text and bytes")
     CHECK(parsed.ToString() == "0123abcd-4567-89ef-0123-456789abcdef");
 
     const uint8_t bytes[16] = { 0x01, 0x23, 0xab, 0xcd, 0x45, 0x67, 0x89, 0xef,
-                                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef };
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef };
     CHECK(Guid::FromBytes(bytes) == parsed);
 
     Guid bad;
@@ -100,124 +84,172 @@ TEST_CASE("guid: generated guids are valid version 4 and distinct")
 
 TEST_CASE("entities: runtime entities get unique guids, map guids can be assigned")
 {
-    EntityManager entities;
-    Entity* a = entities.CreateEntity<Plain>();
-    Entity* b = entities.CreateEntity<Plain>();
-    CHECK(a->GetGuid().IsValid());
-    CHECK(a->GetGuid() != b->GetGuid());
-    CHECK(entities.GetEntityByGuid(a->GetGuid()) == a);
+    EntityWorld entities;
+    const EntityHandle a = entities.Create();
+    const EntityHandle b = entities.Create();
+    CHECK(entities.GetGuid(a).IsValid());
+    CHECK(entities.GetGuid(a) != entities.GetGuid(b));
+    CHECK(entities.FindByGuid(entities.GetGuid(a)) == a);
 
     Guid saved;
     REQUIRE(Guid::Parse("11111111-2222-4333-8444-555555555555", saved));
-    const Guid old = a->GetGuid();
-    CHECK(entities.SetEntityGuid(*a, saved));
-    CHECK(entities.GetEntityByGuid(saved) == a);
-    CHECK(entities.GetEntityByGuid(old) == nullptr);
-    CHECK(!entities.SetEntityGuid(*b, saved));   // taken
-    CHECK(b->GetGuid() != saved);
+    const Guid old = entities.GetGuid(a);
+    CHECK(entities.SetGuid(a, saved));
+    CHECK(entities.FindByGuid(saved) == a);
+    CHECK(!entities.FindByGuid(old).IsValid());
+    CHECK(!entities.SetGuid(b, saved)); // taken
+    CHECK(entities.GetGuid(b) != saved);
 
-    a->Destroy();
-    CHECK(entities.GetEntityByGuid(saved) == nullptr);
-    entities.DestroyPending();
-    CHECK(entities.SetEntityGuid(*b, saved));    // free again
+    entities.Destroy(a);
+    CHECK(!entities.FindByGuid(saved).IsValid());
+    entities.Flush();
+    CHECK(entities.SetGuid(b, saved)); // free again
+}
+
+TEST_CASE("entities: systems skip a spawned entity until it starts, lookups find it at once")
+{
+    Fixture f;
+    int seen = 0;
+    f.entities.GetSystems().Add({ "CountReceivers", SystemPhase::Update, [&seen](EcsWorld& ecs, const SystemContext&)
+        {
+            for (auto [entity, receiver] : ecs.Query<const TestReceiverComponent>())
+            {
+                (void)entity;
+                (void)receiver;
+                ++seen;
+            }
+        } });
+
+    EntitySpawnDesc desc;
+    desc.className = "TestReceiverEntity";
+    desc.name = "receiver";
+    const EntityHandle entity = f.entities.Spawn(desc);
+    f.entities.RunPhase(SystemPhase::Update, 0.0f);
+    CHECK(seen == 0);
+    CHECK(f.entities.FindByTag("receiver") == entity);
+    CHECK(f.entities.FindFirst<TestReceiverComponent>() == entity);
+
+    f.entities.StartPending();
+    f.entities.RunPhase(SystemPhase::Update, 0.0f);
+    CHECK(seen == 1);
+}
+
+TEST_CASE("entities: keys set on a started entity reach every component's OnKeysChanged")
+{
+    Fixture f;
+    EntitySpawnDesc desc;
+    desc.className = "TestLampEntity";
+    const EntityHandle lamp = f.entities.Spawn(desc);
+    CHECK(f.entities.ApplyKey(lamp, "Style", "early"));
+    CHECK(f.entities.Get<TestLampComponent>(lamp)->keysChanged == 0);
+
+    f.entities.StartPending();
+    CHECK(f.entities.ApplyKey(lamp, "Style", "warm"));
+    CHECK(f.entities.Get<TestLampComponent>(lamp)->style == "warm");
+    CHECK(f.entities.Get<TestLampComponent>(lamp)->keysChanged == 1);
+    CHECK(!f.entities.ApplyKey(lamp, "NoSuchKey", "1"));
+    CHECK(f.entities.ApplyKeys(lamp, { { "Brightness", "3" }, { "StartOn", "1" } }));
+    CHECK(f.entities.Get<TestLampComponent>(lamp)->keysChanged == 2);
+    CHECK(f.entities.Get<TestSwitchComponent>(lamp)->startOn);
 }
 
 TEST_CASE("mapscript: an output delivers the linked input on the next update")
 {
     Fixture f;
-    Lamp* source = f.entities.CreateEntity<Lamp>();
-    Lamp* target = f.entities.CreateEntity<Lamp>();
-    Plain* player = f.entities.CreateEntity<Plain>();
-    f.Link(*source, "OnLit", *target, "SetLevel");
+    const EntityHandle source = f.Receiver();
+    const EntityHandle target = f.Receiver();
+    const EntityHandle player = f.entities.Create();
+    f.Link(source, "OnLit", target, "SetLevel");
 
-    source->Fire("OnLit", player, "0.5");
-    CHECK(target->received.empty());   // queued, not delivered inside FireOutput
+    f.entities.FireOutput(source, "OnLit", player, "0.5");
+    CHECK(f.Got(target).empty()); // queued, not delivered inside FireOutput
     f.script.Update(0.0f);
-    REQUIRE(target->received.size() == 1);
-    CHECK(target->received[0].input == "SetLevel");
-    CHECK(target->received[0].value == "0.5");
-    CHECK(target->received[0].caller == source);
-    CHECK(target->received[0].activator == player);
+    REQUIRE(f.Got(target).size() == 1);
+    CHECK(f.Got(target)[0].input == "SetLevel");
+    CHECK(f.Got(target)[0].value == "0.5");
+    CHECK(f.Got(target)[0].caller == source);
+    CHECK(f.Got(target)[0].activator == player);
 }
 
 TEST_CASE("mapscript: a link parameter overrides the output value")
 {
     Fixture f;
-    Lamp* source = f.entities.CreateEntity<Lamp>();
-    Lamp* target = f.entities.CreateEntity<Lamp>();
-    f.Link(*source, "OnLit", *target, "SetLevel", "2");
+    const EntityHandle source = f.Receiver();
+    const EntityHandle target = f.Receiver();
+    f.Link(source, "OnLit", target, "SetLevel", "2");
 
-    source->Fire("OnLit", nullptr, "0.5");
+    f.entities.FireOutput(source, "OnLit", {}, "0.5");
     f.script.Update(0.0f);
-    REQUIRE(target->received.size() == 1);
-    CHECK(target->received[0].value == "2");
+    REQUIRE(f.Got(target).size() == 1);
+    CHECK(f.Got(target)[0].value == "2");
 }
 
 TEST_CASE("mapscript: delays and once")
 {
     Fixture f;
-    Lamp* source = f.entities.CreateEntity<Lamp>();
-    Lamp* target = f.entities.CreateEntity<Lamp>();
-    f.Link(*source, "OnLit", *target, "TurnOn", "", 1.0f, true);
+    const EntityHandle source = f.Receiver();
+    const EntityHandle target = f.Receiver();
+    f.Link(source, "OnLit", target, "TurnOn", "", 1.0f, true);
 
-    source->Fire("OnLit");
-    source->Fire("OnLit");   // the once link is gone after the first firing
+    f.entities.FireOutput(source, "OnLit");
+    f.entities.FireOutput(source, "OnLit"); // the once link is gone after the first firing
     CHECK(f.script.GetLinkCount() == 0);
     f.script.Update(0.5f);
-    CHECK(target->received.empty());
+    CHECK(f.Got(target).empty());
     f.script.Update(0.6f);
-    CHECK(target->received.size() == 1);
+    CHECK(f.Got(target).size() == 1);
     f.script.Update(5.0f);
-    CHECK(target->received.size() == 1);
+    CHECK(f.Got(target).size() == 1);
 }
 
 TEST_CASE("mapscript: chains advance one step per update")
 {
     Fixture f;
-    Lamp* a = f.entities.CreateEntity<Lamp>();
-    Lamp* b = f.entities.CreateEntity<Lamp>();
-    f.Link(*a, "OnLit", *b, "TurnOn");
-    f.Link(*b, "OnLit", *a, "TurnOn");   // a loop must not hang the frame
+    const EntityHandle a = f.Receiver();
+    const EntityHandle b = f.Receiver();
+    f.Link(a, "OnLit", b, "TurnOn");
+    f.Link(b, "OnLit", a, "TurnOn"); // a loop must not hang the frame
 
-    a->Fire("OnLit");
+    f.entities.FireOutput(a, "OnLit");
     f.script.Update(0.0f);
-    CHECK(b->received.size() == 1);
-    CHECK(a->received.empty());
+    CHECK(f.Got(b).size() == 1);
+    CHECK(f.Got(a).empty());
     f.script.Update(0.0f);
-    CHECK(a->received.size() == 1);
+    CHECK(f.Got(a).size() == 1);
     CHECK(f.script.GetPendingEventCount() == 1);
 }
 
-TEST_CASE("mapscript: Kill, missing targets and unscriptable targets")
+TEST_CASE("mapscript: Kill, missing targets and targets without the input")
 {
     Fixture f;
-    Lamp* source = f.entities.CreateEntity<Lamp>();
-    Lamp* victim = f.entities.CreateEntity<Lamp>();
-    Plain* plain = f.entities.CreateEntity<Plain>();
-    f.Link(*source, "OnLit", *victim, "Kill");
-    f.Link(*source, "OnLit", *plain, "TurnOn");
+    const EntityHandle source = f.Receiver();
+    const EntityHandle victim = f.Receiver();
+    const EntityHandle plain = f.entities.Create();
+    f.Link(source, "OnLit", victim, "Kill");
+    f.Link(source, "OnLit", plain, "TurnOn");
 
-    source->Fire("OnLit");
+    f.entities.FireOutput(source, "OnLit");
     f.script.Update(0.0f);
-    CHECK(victim->IsPendingDestroy());
-    CHECK(!plain->IsPendingDestroy());
+    CHECK(!f.entities.IsAlive(victim));
+    CHECK(f.entities.IsAlive(plain));
 
-    f.entities.DestroyPending();
-    source->Fire("OnLit");   // the victim is gone: nothing to deliver to, no crash
+    f.entities.Flush();
+    f.entities.FireOutput(source, "OnLit"); // the victim is gone: nothing to deliver to, no crash
     f.script.Update(0.0f);
     CHECK(f.script.GetPendingEventCount() == 0);
 
-    CHECK(!f.script.SendInput(*source, "Unknown"));
-    CHECK(f.script.SendInput(*source, "SetLevel", nullptr, nullptr, "3"));
-    CHECK(source->received.back().value == "3");
+    CHECK(!f.script.SendInput(source, "Unknown"));
+    CHECK(f.script.SendInput(source, "SetLevel", {}, {}, "3"));
+    CHECK(f.Got(source).back().value == "3");
 }
 
-TEST_CASE("mapscript: ports include the built-in Kill input")
+TEST_CASE("mapscript: ports come from the entity's components")
 {
-    Lamp lamp;
-    const MapScriptPorts& ports = lamp.GetMapScriptPorts();
-    CHECK(ports.HasInput("TurnOn"));
-    CHECK(ports.HasInput("Kill"));
-    CHECK(!ports.HasInput("OnLit"));
-    CHECK(ports.HasOutput("OnLit"));
+    Fixture f;
+    const EntityHandle lamp = f.Receiver();
+    const EntityClassRegistry& classes = f.entities.GetClasses();
+    CHECK(classes.HasInput(f.entities.GetEcs(), lamp, "TurnOn"));
+    CHECK(classes.HasInput(f.entities.GetEcs(), lamp, "SetLevel"));
+    CHECK(!classes.HasInput(f.entities.GetEcs(), lamp, "OnLit"));
+    CHECK(classes.HasOutput(f.entities.GetEcs(), lamp, "OnLit"));
 }
