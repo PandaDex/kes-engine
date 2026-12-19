@@ -46,7 +46,6 @@ namespace
     {
         for (size_t i = from; i < items.size(); ++i)
             index.positions[items[i].id] = i;
-        index.itemCount = items.size();
     }
 
     template<typename T, typename Index>
@@ -54,15 +53,17 @@ namespace
     {
         if (id == 0)
             return nullptr;
-        auto found = index.positions.find(id);
+        const auto found = index.positions.find(id);
         if (found != index.positions.end() && found->second < items.size() && items[found->second].id == id)
             return &items[found->second];
-        if (found == index.positions.end() && index.itemCount == items.size())
+        // The vectors can be edited directly (GetLights, a changed id), so a miss is checked against the items.
+        const auto item = std::find_if(items.begin(), items.end(), [id](const T& candidate)
+            { return candidate.id == id; });
+        if (item == items.end())
             return nullptr;
         index.positions.clear();
         Reindex(items, index, 0);
-        found = index.positions.find(id);
-        return found != index.positions.end() && items[found->second].id == id ? &items[found->second] : nullptr;
+        return &*item;
     }
 
     template<typename T, typename Index>
@@ -71,8 +72,6 @@ namespace
         item.id = nextId++;
         items.push_back(item);
         index.positions[item.id] = items.size() - 1;
-        if (index.itemCount + 1 == items.size())
-            index.itemCount = items.size();
         return item.id;
     }
 

@@ -262,6 +262,12 @@ EntityHandle EntityWorld::FindByTag(std::string_view tag) const
     return {};
 }
 
+Guid EntityWorld::GetGuidEvenIfDying(EntityHandle entity)
+{
+    const EntityInfoComponent* info = ecs.GetDying<EntityInfoComponent>(entity);
+    return info ? info->guid : Guid{};
+}
+
 Guid EntityWorld::GetGuid(EntityHandle entity) const
 {
     const EntityInfoComponent* info = ecs.Get<EntityInfoComponent>(entity);

@@ -41,7 +41,7 @@ void MapScriptSystem::FireOutput(EntityHandle source, std::string_view output, E
     EntityWorld* entities = game ? game->entities : nullptr;
     if (!entities)
         return;
-    const Guid sourceGuid = entities->GetGuid(source);
+    const Guid sourceGuid = entities->GetGuidEvenIfDying(source);
     const auto it = links.find(sourceGuid);
     if (it == links.end())
         return;

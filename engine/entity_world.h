@@ -69,6 +69,8 @@ public:
     EntityHandle FindByGuid(const Guid& guid) const;
     EntityHandle FindByTag(std::string_view tag) const;
     Guid GetGuid(EntityHandle entity) const;
+    // Also while the entity is being destroyed, so outputs fired from OnDestroy find their links.
+    Guid GetGuidEvenIfDying(EntityHandle entity);
     const char* GetName(EntityHandle entity) const;
     bool HasTag(EntityHandle entity, std::string_view tag) const;
     bool SetGuid(EntityHandle entity, const Guid& guid);

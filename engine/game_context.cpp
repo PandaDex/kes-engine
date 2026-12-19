@@ -90,6 +90,12 @@ namespace
 
         return args;
     }
+
+    // The view is taken from the transform, so a camera without one can't drive it.
+    bool IsUsableCamera(const EntityWorld* entities, EntityHandle camera)
+    {
+        return entities && entities->Get<CameraComponent>(camera) && entities->Get<TransformComponent>(camera);
+    }
 }
 
 void GameContext::Play2DSound(const char* soundFile, float volume, float pitch)
@@ -120,7 +126,7 @@ bool GameContext::SetActiveCamera(EntityHandle camera)
         activeCamera = {};
         return true;
     }
-    if (!entities || !entities->Get<CameraComponent>(camera))
+    if (!IsUsableCamera(entities, camera))
         return false;
     activeCamera = camera;
     if (mainCamera)
@@ -138,7 +144,7 @@ bool GameContext::SetActiveCameraByTag(const std::string& tag)
 
 EntityHandle GameContext::GetActiveCamera() const
 {
-    return entities && entities->Get<CameraComponent>(activeCamera) ? activeCamera : EntityHandle{};
+    return IsUsableCamera(entities, activeCamera) ? activeCamera : EntityHandle{};
 }
 
 bool GameContext::ExecuteCommand(const std::string& command, EntityHandle self, EntityHandle other)

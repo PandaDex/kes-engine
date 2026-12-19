@@ -1,5 +1,6 @@
 #include "test_framework.h"
 #include "ecs_test_components.h"
+#include "ent_camera.h"
 #include "entity_world.h"
 #include "game_context.h"
 #include "map_script.h"
@@ -380,4 +381,42 @@ TEST_CASE("entities: DestroyAll inside a system leaves the world as it was")
     CHECK(f.entities.GetEntityCount() == 0);
     CHECK(!f.entities.HasPendingStart());
     CHECK(!f.entities.FindByGuid(desc.guid).IsValid());
+}
+
+TEST_CASE("mapscript: an output fired while its source is destroyed still reaches its links")
+{
+    Fixture f;
+    const EntityHandle source = f.Receiver();
+    const EntityHandle target = f.Receiver();
+    f.Link(source, "OnLit", target, "TurnOn");
+    f.entities.GetEcs().OnRemove<TestReceiverComponent>([&](EcsWorld&, EntityHandle entity, TestReceiverComponent&)
+        {
+            if (entity == source)
+                f.entities.FireOutput(entity, "OnLit", {}, "bye"); });
+    f.entities.Destroy(source);
+    f.entities.Flush();
+    f.script.Update(0.1f);
+    REQUIRE(f.Got(target).size() == 1);
+    CHECK(f.Got(target)[0].value == "bye");
+    CHECK(!f.entities.FindByGuid(f.entities.GetGuidEvenIfDying(source)).IsValid());
+}
+
+TEST_CASE("entities: a camera without a transform can't be or stay the active one")
+{
+    Fixture f;
+    EcsWorld& ecs = f.entities.GetEcs();
+    const EntityHandle first = f.entities.Create();
+    ecs.Add(first, CameraComponent{});
+    const EntityHandle second = f.entities.Create();
+    ecs.Add(second, CameraComponent{});
+    CHECK(f.context.SetActiveCamera(first));
+    CHECK(f.context.GetActiveCamera() == first);
+
+    ecs.Remove<TransformComponent>(second);
+    CHECK(!f.context.SetActiveCamera(second));
+    CHECK(f.context.GetActiveCamera() == first);
+
+    ecs.Remove<TransformComponent>(first);
+    f.entities.Flush();
+    CHECK(!f.context.GetActiveCamera().IsValid());
 }

@@ -354,7 +354,6 @@ private:
     struct IdIndex
     {
         std::unordered_map<uint32_t, size_t> positions;
-        size_t itemCount = 0;
     };
     mutable IdIndex lightIndex;
     mutable IdIndex decalIndex;

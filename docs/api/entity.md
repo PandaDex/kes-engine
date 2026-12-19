@@ -66,6 +66,7 @@ struct EntitySpawnDesc
 | `EntityHandle FindColliderOwner(ColliderHandle collider) const` | |
 | `Vector3 GetPosition(entity) const`, `Vector3 GetRotation(entity) const` | |
 | `Guid GetGuid(entity) const`, `const char* GetName(entity) const`, `bool HasTag(entity, tag) const` | |
+| `Guid GetGuidEvenIfDying(entity)` | like `GetGuid`, also while the entity is being destroyed (its `OnDestroy`) |
 | `bool SetGuid(EntityHandle entity, const Guid& guid)` | false if the GUID is invalid or taken |
 
 ### Other

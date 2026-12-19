@@ -68,6 +68,28 @@ TEST_CASE("scene: lights and decals stay findable after removals and direct edit
     CHECK(scene.FindDecal(second) == nullptr);
 }
 
+TEST_CASE("scene: an id changed in place without a size change is still found")
+{
+    Scene scene;
+    const uint32_t original = scene.CreateLight({});
+    CHECK(scene.FindLight(42) == nullptr);
+    Light replacement;
+    replacement.id = 42;
+    scene.GetLights()[0] = replacement;
+    REQUIRE(scene.FindLight(42) != nullptr);
+    CHECK(scene.FindLight(42)->id == 42);
+    CHECK(scene.FindLight(original) == nullptr);
+    CHECK(scene.RemoveLight(42));
+    CHECK(scene.GetLights().empty());
+
+    const uint32_t decal = scene.CreateDecal({});
+    CHECK(scene.FindDecal(77) == nullptr);
+    scene.FindDecal(decal)->id = 77;
+    REQUIRE(scene.FindDecal(77) != nullptr);
+    CHECK(scene.FindDecal(decal) == nullptr);
+    CHECK(scene.RemoveDecal(77));
+}
+
 TEST_CASE("trigger: only tagged entities count, unless the filter is empty")
 {
     GameContext context;
