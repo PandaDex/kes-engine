@@ -34,7 +34,7 @@ The entities of a level, their systems and the lookups. Reached through `game->e
 
 | Function | |
 | --- | --- |
-| `EntityHandle Spawn(const EntitySpawnDesc& desc)` | an entity of a registered class. Invalid for an unknown class. `OnSpawn` runs before the next step; until then systems skip it and lookups find it. |
+| `EntityHandle Spawn(const EntitySpawnDesc& desc)` | an entity of a registered class. Invalid for an unknown class or one that lists an unregistered component. `OnSpawn` runs before the next step; until then systems skip it and lookups find it. |
 | `EntityHandle Create(position = {}, rotation = {}, name = {})` | an entity with only `TransformComponent` and `EntityInfoComponent` |
 | `void Destroy(EntityHandle entity)` | hidden at once, freed at the end of the frame |
 | `void Teleport(EntityHandle entity, const Vector3& position)` | moves it and calls its components' `OnTeleport` |
@@ -49,7 +49,7 @@ struct EntitySpawnDesc
     std::string name;                     // also the first tag
     Guid guid;                            // invalid: a random one
     Vector3 position, rotation;
-    EntityKeyValues keys;                 // "Tags" adds tags
+    EntityKeyValues keys;                 // "Tags" adds tags, replacing a class default
     const MapEntityGeometry* geometry;    // solid entities
 };
 ```
@@ -121,7 +121,7 @@ Component storage. One pool per component type.
 | `void Suspend(EntityHandle)`, `void Resume(EntityHandle)`, `bool IsSuspended(EntityHandle) const` | a suspended entity is left out of `Query`; `Get` and `Has` still find it. `EntityWorld` suspends spawned entities until `OnSpawn`. |
 | `OnAdd<T>(hook)`, `OnRemove<T>(hook)` | `void(EcsWorld&, EntityHandle, T&)` |
 | `void Flush()` | frees what was destroyed or removed, running remove hooks first |
-| `void DestroyAll()` | |
+| `bool DestroyAll()` | false, and nothing destroyed, inside a system or a component hook |
 
 A component is any struct that starts with `K_COMPONENT(Name)`. Its id is a hash of the name.
 

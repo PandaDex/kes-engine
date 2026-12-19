@@ -118,20 +118,26 @@ bool EntityClassRegistry::Spawn(EcsWorld& world, EntityHandle entity, std::strin
     if (!entityClass || !world.IsAlive(entity))
         return false;
 
-    EntityKeyValues all = entityClass->defaults;
-    all.insert(all.end(), keys.begin(), keys.end());
-    std::vector<bool> used(all.size(), false);
-
+    // Checked before anything is added, so a misspelled class adds nothing and the caller can fall back.
+    std::vector<const ComponentType*> required;
     for (const std::string& name : entityClass->components)
     {
         const ComponentType* type = FindComponent(name);
         if (!type)
         {
-            EngineLogf("ECS: class %s uses component %s, which is not registered.", entityClass->name.c_str(), name.c_str());
-            continue;
+            EngineLogf("ECS: class %s uses component %s, which is not registered; not spawned.", entityClass->name.c_str(), name.c_str());
+            return false;
         }
-        type->spawn(world, entity, *type, all, used);
+        required.push_back(type);
     }
+
+    EntityKeyValues all = entityClass->defaults;
+    all.insert(all.end(), keys.begin(), keys.end());
+    std::vector<bool> used(all.size(), false);
+
+    bool complete = true;
+    for (const ComponentType* type : required)
+        complete = type->spawn(world, entity, *type, all, used) && complete;
     for (const std::string& name : optionalComponents)
     {
         const ComponentType* type = FindComponent(name);
@@ -139,8 +145,10 @@ bool EntityClassRegistry::Spawn(EcsWorld& world, EntityHandle entity, std::strin
             continue;
         if (std::any_of(all.begin(), all.end(), [&](const auto& key)
                 { return type->HasKey(key.first); }))
-            type->spawn(world, entity, *type, all, used);
+            complete = type->spawn(world, entity, *type, all, used) && complete;
     }
+    if (!complete)
+        return false;
 
     if (unusedKeys)
     {
@@ -159,7 +167,11 @@ EntityHandle EntityClassRegistry::Spawn(EcsWorld& world, std::string_view classN
     if (!FindClass(className))
         return {};
     const EntityHandle entity = world.Create();
-    Spawn(world, entity, className, keys, unusedKeys);
+    if (!Spawn(world, entity, className, keys, unusedKeys))
+    {
+        world.Destroy(entity);
+        return {};
+    }
     return entity;
 }
 

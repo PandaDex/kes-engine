@@ -170,12 +170,12 @@ void EcsWorld::FreeEntity(uint32_t index)
     }
 }
 
-void EcsWorld::DestroyAll()
+bool EcsWorld::DestroyAll()
 {
     if (activeSystem || flushing || hookDepth > 0)
     {
         EngineLogf("ECS: DestroyAll called from %s; ignored.", activeSystem ? activeSystem : "a component hook");
-        return;
+        return false;
     }
     KES_ZONE_FN(ENTITIES);
     // One batch of hooks per round, so a hook that keeps creating and destroying entities can't stall teardown.
@@ -188,7 +188,7 @@ void EcsWorld::DestroyAll()
                 Destroy({ index, records[index].generation });
         }
         if (pendingDestroys.empty() && pendingRemoves.empty())
-            return;
+            return true;
         if (round == kMaxRounds)
             break;
         Drain(1);
@@ -205,6 +205,7 @@ void EcsWorld::DestroyAll()
     pendingDestroys.clear();
     pendingRemoves.clear();
     aliveCount = 0;
+    return true;
 }
 
 ComponentPoolBase* EcsWorld::FindPool(ComponentId id) const

@@ -139,9 +139,9 @@ public:
         GetOrCreatePool<T>().AddRemoveHook(std::move(hook));
     }
 
-    // Ignored inside a system or a component hook.
+    // Ignored inside a system or a component hook; DestroyAll then returns false.
     void Flush();
-    void DestroyAll();
+    bool DestroyAll();
 
     size_t GetAccessViolationCount() const { return accessViolations; }
 

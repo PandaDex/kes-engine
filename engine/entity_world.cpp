@@ -90,7 +90,8 @@ EntityHandle EntityWorld::Create(const Vector3& position, const Vector3& rotatio
 EntityHandle EntityWorld::Spawn(const EntitySpawnDesc& desc)
 {
     KES_ZONE_FN(ENTITIES);
-    if (!classes.FindClass(desc.className))
+    const EntityClass* entityClass = classes.FindClass(desc.className);
+    if (!entityClass)
         return {};
     const EntityHandle entity = Create(desc.position, desc.rotation, desc.name);
     if (desc.guid.IsValid())
@@ -98,22 +99,39 @@ EntityHandle EntityWorld::Spawn(const EntitySpawnDesc& desc)
 
     EntityKeyValues keys;
     keys.reserve(desc.keys.size());
-    EntityInfoComponent* info = ecs.Get<EntityInfoComponent>(entity);
-    info->className = desc.className;
+    std::vector<const std::string*> tagLists;
     for (const auto& [key, value] : desc.keys)
     {
         if (key == "Tags")
-        {
-            for (const std::string& tag : textparse::SplitList(value))
-                info->tags.push_back(tag);
-        }
+            tagLists.push_back(&value);
         else
             keys.emplace_back(key, value);
+    }
+    // Tags on the map replace the class default, like any other key.
+    if (tagLists.empty())
+    {
+        for (const auto& [key, value] : entityClass->defaults)
+        {
+            if (key == "Tags")
+                tagLists.push_back(&value);
+        }
+    }
+    EntityInfoComponent* info = ecs.Get<EntityInfoComponent>(entity);
+    info->className = desc.className;
+    for (const std::string* list : tagLists)
+    {
+        for (const std::string& tag : textparse::SplitList(*list))
+            info->tags.push_back(tag);
     }
     if (desc.geometry)
         ecs.Add(entity, MapGeometryComponent{ *desc.geometry });
 
-    classes.Spawn(ecs, entity, desc.className, keys);
+    if (!classes.Spawn(ecs, entity, desc.className, keys))
+    {
+        byGuid.erase(info->guid);
+        ecs.Destroy(entity);
+        return {};
+    }
     ecs.Suspend(entity);
     pendingStart.push_back(entity);
     return entity;
@@ -128,11 +146,13 @@ void EntityWorld::StartPending()
     {
         std::vector<EntityHandle> starting;
         starting.swap(pendingStart);
-        // Resumed as a batch, so OnSpawn sees the rest of the map.
+        // Suspended until its own OnSpawn ran, so a key set from an earlier OnSpawn doesn't fire OnKeysChanged first.
+        // Lookups still find the rest of the batch.
         for (const EntityHandle entity : starting)
-            ecs.Resume(entity);
-        for (const EntityHandle entity : starting)
+        {
             RunHook(entity, &ComponentType::onSpawn);
+            ecs.Resume(entity);
+        }
     }
     --updating;
 }
@@ -164,13 +184,14 @@ void EntityWorld::Destroy(EntityHandle entity)
 void EntityWorld::DestroyAll()
 {
     KES_ZONE_FN(WORLD);
-    pendingStart.clear();
     ++updating;
-    ecs.DestroyAll();
+    const bool destroyed = ecs.DestroyAll();
     --updating;
+    if (!destroyed)
+        return;
     byGuid.clear();
     colliderOwners.clear();
-    pendingStart.clear(); // spawned by remove hooks
+    pendingStart.clear();
 }
 
 void EntityWorld::Teleport(EntityHandle entity, const Vector3& position)

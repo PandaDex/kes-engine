@@ -253,3 +253,131 @@ TEST_CASE("mapscript: ports come from the entity's components")
     CHECK(!classes.HasInput(f.entities.GetEcs(), lamp, "OnLit"));
     CHECK(classes.HasOutput(f.entities.GetEcs(), lamp, "OnLit"));
 }
+
+namespace
+{
+    struct TestOrderComponent
+    {
+        K_COMPONENT(TestOrder)
+
+        std::string target;
+        int value = 0;
+        bool spawned = false;
+        bool keysBeforeSpawn = false;
+
+        void OnSpawn(const EntityContext& context)
+        {
+            spawned = true;
+            if (!target.empty())
+                context.game->entities->ApplyKey(context.game->entities->FindByTag(target), "Value", "5");
+        }
+        void OnKeysChanged(const EntityContext&) { keysBeforeSpawn = keysBeforeSpawn || !spawned; }
+    };
+
+    void AddOrderClass(EntityWorld& entities)
+    {
+        ComponentType& type = entities.GetClasses().AddComponent<TestOrderComponent>();
+        type.keys = {
+            { "Target", [](void* p, const std::string& v)
+                { static_cast<TestOrderComponent*>(p)->target = v; return true; } },
+            { "Value", [](void* p, const std::string& v)
+                { static_cast<TestOrderComponent*>(p)->value = std::stoi(v); return true; } },
+        };
+        entities.AddClass({ "TestOrderEntity", false, { "TestOrder" }, {} });
+    }
+}
+
+TEST_CASE("entities: class default Tags apply unless the map sets its own")
+{
+    Fixture f;
+    f.entities.AddClass({ "TestTagged", false, { "TestReceiver" }, { { "Tags", "checkpoint, start" } } });
+    EntitySpawnDesc desc;
+    desc.className = "TestTagged";
+    desc.name = "gate";
+    const EntityHandle tagged = f.entities.Spawn(desc);
+    desc.name.clear();
+    desc.keys = { { "Tags", "boss" } };
+    const EntityHandle own = f.entities.Spawn(desc);
+
+    CHECK(f.entities.FindByTag("checkpoint") == tagged);
+    CHECK(f.entities.HasTag(tagged, "start"));
+    CHECK(std::string(f.entities.GetName(tagged)) == "gate");
+    CHECK(f.entities.FindByTag("boss") == own);
+    CHECK(!f.entities.HasTag(own, "checkpoint"));
+}
+
+TEST_CASE("entities: a class with an unregistered component doesn't spawn")
+{
+    Fixture f;
+    f.entities.AddClass({ "TestBroken", false, { "TestReceiver", "Playre" }, {} });
+    int received = 0;
+    f.entities.GetEcs().OnAdd<TestReceiverComponent>([&](EcsWorld&, EntityHandle, TestReceiverComponent&)
+        { ++received; });
+    EntitySpawnDesc desc;
+    desc.className = "TestBroken";
+    desc.guid = Guid::Generate();
+    CHECK(!f.entities.Spawn(desc).IsValid());
+    CHECK(received == 0);
+    CHECK(!f.entities.HasPendingStart());
+    f.entities.Flush();
+    CHECK(f.entities.GetEntityCount() == 0);
+
+    desc.className = "TestReceiverEntity";
+    const EntityHandle valid = f.entities.Spawn(desc);
+    CHECK(f.entities.FindByGuid(desc.guid) == valid);
+}
+
+TEST_CASE("entities: a key set from another OnSpawn doesn't fire OnKeysChanged early")
+{
+    Fixture f;
+    AddOrderClass(f.entities);
+    EntitySpawnDesc setter;
+    setter.className = "TestOrderEntity";
+    setter.keys = { { "Target", "late" } };
+    EntitySpawnDesc late;
+    late.className = "TestOrderEntity";
+    late.name = "late";
+    f.entities.Spawn(setter);
+    const EntityHandle target = f.entities.Spawn(late);
+    f.entities.StartPending();
+
+    const TestOrderComponent* order = f.entities.Get<TestOrderComponent>(target);
+    REQUIRE(order != nullptr);
+    CHECK(order->value == 5);
+    CHECK(order->spawned);
+    CHECK(!order->keysBeforeSpawn);
+    CHECK(!f.entities.GetEcs().IsSuspended(target));
+
+    f.entities.ApplyKey(target, "Value", "7");
+    CHECK(f.entities.Get<TestOrderComponent>(target)->value == 7);
+}
+
+TEST_CASE("entities: DestroyAll inside a system leaves the world as it was")
+{
+    Fixture f;
+    EntitySpawnDesc desc;
+    desc.className = "TestReceiverEntity";
+    desc.guid = Guid::Generate();
+    const EntityHandle started = f.entities.Spawn(desc);
+    f.entities.StartPending();
+    desc.guid = Guid::Generate();
+    const EntityHandle pending = f.entities.Spawn(desc);
+
+    SystemDesc teardown;
+    teardown.name = "Teardown";
+    teardown.phase = SystemPhase::Update;
+    teardown.run = [](EcsWorld&, const SystemContext& context)
+    { context.game->entities->DestroyAll(); };
+    f.entities.GetSystems().Add(teardown);
+    f.entities.RunPhase(SystemPhase::Update, 0.0f);
+
+    CHECK(f.entities.IsAlive(started));
+    CHECK(f.entities.FindByGuid(f.entities.GetGuid(started)) == started);
+    CHECK(f.entities.HasPendingStart());
+    CHECK(f.entities.FindByGuid(desc.guid) == pending);
+
+    f.entities.DestroyAll();
+    CHECK(f.entities.GetEntityCount() == 0);
+    CHECK(!f.entities.HasPendingStart());
+    CHECK(!f.entities.FindByGuid(desc.guid).IsValid());
+}

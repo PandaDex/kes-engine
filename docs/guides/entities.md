@@ -123,7 +123,7 @@ Some keys are handled for every entity:
 | --- | --- |
 | origin, angles | become the transform |
 | name | the first tag, so `FindByTag("door_1")` finds it |
-| `Tags` | a list separated by commas or spaces, added to the tags |
+| `Tags` | a list separated by commas or spaces, added to the tags; a class default is used when the map sets none |
 | `UseGravity` | adds `GravityComponent`: the entity drops onto whatever is below it. No rigid body, just a fall. |
 
 Solid entities also get `Size`, the size of their bounds.
