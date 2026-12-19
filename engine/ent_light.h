@@ -1,12 +1,13 @@
 #pragma once
-#include "entity.h"
-#include "map_script.h"
+#include <string>
+#include <string_view>
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 #include "scene.h"
 
-K_ENTITY(Point, Bases = "Targetname, Angles, Kill", Color = "255 220 80", Size = "-6 -6 -6, 6 6 6", Description = "Light.")
-class LightEntity : public Entity
-    , public IMapScriptable
+struct LightComponent
 {
+    K_COMPONENT(Light)
     K_KEY(Type, choices, Label = "Type", Default = "Point", Choices = { "Point" : "Point", "Spot" : "Spot", "Directional" : "Directional" })
     K_KEY(Color, vector, Label = "Color (0-1)", Default = "1 1 1")
     K_KEY(Intensity, float, Label = "Intensity", Default = 1)
@@ -19,33 +20,21 @@ class LightEntity : public Entity
     K_INPUT(Toggle, Help = "Toggle the light.")
     K_INPUT(SetIntensity, float, Help = "Set the brightness multiplier.")
 
-public:
-    LightEntity(LightType type = LightType::Point);
-    ~LightEntity() override;
+    Light data;
+    bool castShadowsSet = false;
+    uint32_t sceneLight = 0;
 
-    void Start() override;
-    void Update(float dt) override;
-    void Teleport(const Vector3& newPosition) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-
-    void SetPosition(float x, float y, float z);
-    void SetRotation(float pitch, float yaw, float roll);
-    void SetColor(float r, float g, float b);
-    void SetIntensity(float intensity);
-    void SetRange(float range);
-    void SetSpotAngle(float angle);
-    void SetActive(bool active);
-    const MapScriptPorts& GetMapScriptPorts() const override;
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override;
-
-    Light& GetData() { return lightData; }
-    const Light& GetData() const { return lightData; }
-
-private:
-    void SyncLightTransformFromEntity();
-    void OnDestroy() override;
-
-    uint32_t lightId = 0;
-    Light lightData;
-    bool castShadowsSet = false; // "CastShadows" given by the map
+    bool ApplyKey(std::string_view key, const std::string& value);
+    void OnSpawn(const EntityContext& context);
+    void OnKeysChanged(const EntityContext& context);
+    void OnDestroy(const EntityContext& context);
+    void InputTurnOn(const EntityInput&) { data.active = true; }
+    void InputTurnOff(const EntityInput&) { data.active = false; }
+    void InputToggle(const EntityInput&) { data.active = !data.active; }
+    void InputSetIntensity(const EntityInput& input);
 };
+
+K_ENTITY(Point, Name = "LightEntity", Bases = "Targetname, Angles, Kill", Color = "255 220 80", Size = "-6 -6 -6, 6 6 6",
+    Description = "Light.", Components = "Light")
+
+void RegisterLightSystems(SystemScheduler& systems);

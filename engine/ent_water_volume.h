@@ -1,18 +1,17 @@
 #pragma once
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <vector>
 #include "collision_world.h"
-#include "entity.h"
-#include "map_script.h"
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 #include "mesh.h"
 #include "scene.h"
 
-K_ENTITY(Solid, Bases = "Targetname, EnableDisable, Kill", Color = "40 110 220",
-    Description = "Water volume: buoyancy, drag and current for rigid bodies, ripples and splashes. The surface is the top of the volume.")
-class WaterVolumeEntity : public Entity
-    , public IMapScriptable
+// The surface is the top of the volume.
+struct WaterVolumeComponent
 {
+    K_COMPONENT(WaterVolume)
     K_KEY(Density, float, Label = "Density", Default = 1000, Help = "kg per cubic meter. Bodies lighter than this float.")
     K_KEY(LinearDrag, float, Label = "Linear Drag", Default = 2, Help = "Per second. Higher settles floating bodies faster.")
     K_KEY(AngularDrag, float, Label = "Angular Drag", Default = 1)
@@ -38,28 +37,15 @@ class WaterVolumeEntity : public Entity
     K_KEY(SplashSound, sound, Label = "Splash Sound")
     K_KEY(SplashMinSpeed, float, Label = "Splash Min Speed (m/s)", Default = 1.5, Help = "Slower entries only ripple.")
     K_KEY(SplashScale, float, Label = "Splash Scale", Default = 1, Help = "Effect size at 5 m/s for a 1 m body.")
+    K_KEY(Size, vector, Hidden = 1, Aliases = "Scale")
+    K_KEY(StartDisabled, boolean, Hidden = 1)
+    K_INPUT(Enable, Hidden = 1)
+    K_INPUT(Disable, Hidden = 1)
+    K_INPUT(Toggle, Hidden = 1)
     K_OUTPUT(OnSplash, Help = "Something fell in fast enough to splash. Activator = its entity.")
     K_OUTPUT(OnEnterWater, Help = "Something entered. Activator = its entity.")
     K_OUTPUT(OnExitWater, Help = "Something left. Activator = its entity.")
 
-public:
-    void Start() override;
-    void Update(float dt) override;
-    void Teleport(const Vector3& newPosition) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-    void ApplyMapGeometry(const MapEntityGeometry& geometry) override;
-    const MapScriptPorts& GetMapScriptPorts() const override;
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override;
-
-    const WaterVolumeDesc& GetDesc() const { return desc; }
-    WaterHandle GetWaterHandle() const { return water; }
-    bool IsEnabled() const { return enabled; }
-    uint32_t GetSurfaceObject() const { return surfaceObject; }
-    size_t GetSplashCount() const { return splashCount; }
-
-    static MeshData BuildSurfaceMesh(const Vector3& size, float spacing);
-
-private:
     struct Effects
     {
         std::string splash = "engine/particles/water_splash.kfx";
@@ -70,12 +56,6 @@ private:
         float scale = 1.0f;
     };
 
-    void SyncWater();
-    void HandleEvent(const WaterEvent& event);
-    void AddRipple(const Vector3& position, float strength, float size);
-    Entity* FindOwner(ColliderHandle handle) const;
-    void OnDestroy() override;
-
     WaterVolumeDesc desc;
     Effects effects;
     WaterRipple rippleShape;
@@ -83,14 +63,32 @@ private:
     float rippleStrength = 1.0f;
     float surfaceDetail = 0.25f;
     Vector3 size = { 1.0f, 1.0f, 1.0f };
-    MapEntityGeometry geometry;
     std::vector<uint32_t> brushObjects;
     uint32_t surfaceObject = 0;
+    Vector3 surfaceSize = {};
+    float surfaceSpacing = 0.0f;
     WaterHandle water = 0;
-    std::vector<WaterEvent> events;
     size_t splashCount = 0;
     bool enabled = true;
     bool visible = true;
     bool drawBrushes = false;
-    bool started = false;
+
+    bool ApplyKey(std::string_view key, const std::string& value);
+    void OnSpawn(const EntityContext& context);
+    void OnTeleport(const EntityContext& context) { Sync(context); }
+    void OnKeysChanged(const EntityContext& context);
+    void OnDestroy(const EntityContext& context);
+    void InputEnable(const EntityInput& input) { SetEnabled(input.Context(), true); }
+    void InputDisable(const EntityInput& input) { SetEnabled(input.Context(), false); }
+    void InputToggle(const EntityInput& input) { SetEnabled(input.Context(), !enabled); }
+
+    void SetEnabled(const EntityContext& context, bool value);
+    void Sync(const EntityContext& context);
 };
+
+K_ENTITY(Solid, Name = "WaterVolumeEntity", Bases = "Targetname, EnableDisable, Kill", Color = "40 110 220",
+    Description = "Water volume: buoyancy, drag and current for rigid bodies, ripples and splashes. The surface is the top of the volume.",
+    Components = "WaterVolume")
+
+MeshData BuildWaterSurfaceMesh(const Vector3& size, float spacing);
+void RegisterWaterSystems(SystemScheduler& systems);

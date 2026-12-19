@@ -155,4 +155,3 @@ The fields of `PostProcessSettings` and their defaults are listed in [Post proce
 | --- | --- |
 | `GetParticles()` | particle render data, rebuilt every frame by `ParticleWorld` |
 | `Clear()` | removes objects, lights and decals. Keeps post-process defaults and code layers. |
-| `GetEntityOfClass<T>()`, `GetEntityOfClassWithTag<T>(tag)` | entity lookups, as on `GameContext` |

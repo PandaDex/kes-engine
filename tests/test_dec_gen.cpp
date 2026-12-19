@@ -1,4 +1,5 @@
 #include "test_framework.h"
+#include <algorithm>
 #include "dec_gen.h"
 
 namespace
@@ -222,4 +223,210 @@ TEST_CASE("dec-gen: markup mistakes are reported with file and line")
     CHECK(r.errors[2].rfind("d.h:4:", 0) == 0); // K_KEY without type
     CHECK(r.errors[3].find("Widget") != std::string::npos); // unknown member type
     CHECK(r.errors[4].find("class A is also defined") != std::string::npos);
+}
+
+namespace
+{
+    const char* kComponentHeader = R"h(
+K_ENUM()
+enum class Mode
+{
+    K_VALUE(Value="0")
+    Steady,
+    Pulse,
+};
+
+struct LampComponent
+{
+    K_COMPONENT(Lamp)
+    K_PROPERTY(Min=0, Max=10, Aliases="Intensity")
+    float brightness = 1.0f;
+    K_PROPERTY()
+    Mode mode = Mode::Steady;
+    K_KEY(Style, string)
+    K_INPUT(TurnOn)
+    K_OUTPUT(OnLit)
+};
+
+struct SwitchComponent
+{
+    K_COMPONENT(Switch)
+    K_PROPERTY()
+    bool startOn = false;
+    K_INPUT(TurnOn)
+    K_INPUT(Toggle)
+};
+
+K_ENTITY(Point, Name="LampEntity", Group="Lights", Components="Lamp, Switch", Defaults={ "Brightness" : "2" }, Exclude="Style")
+)h";
+}
+
+TEST_CASE("dec-gen: classes made of components list their components' keys and ports")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader(kComponentHeader, "src/lamp.h", r);
+    decgen::Resolve(r);
+    REQUIRE(r.errors.empty());
+    REQUIRE(r.classes.size() == 3);
+    CHECK(r.classes[0].kind == decgen::Kind::Component);
+    CHECK(r.classes[0].name == "Lamp");
+    CHECK(r.classes[0].cppClass == "LampComponent");
+    CHECK(r.classes[0].keys[0].member == "brightness");
+    CHECK(r.classes[0].keys[0].cppType == "float");
+    CHECK(r.classes[0].keys[0].minValue == "0");
+    CHECK(r.classes[0].keys[0].maxValue == "10");
+    REQUIRE(r.classes[0].keys[0].aliases.size() == 1);
+    CHECK(r.classes[0].keys[0].aliases[0] == "Intensity");
+    CHECK(r.classes[0].keys[2].member.empty());
+    CHECK((r.enums.at("Mode").enumerators == std::vector<std::string>{ "Steady", "Pulse" }));
+
+    const decgen::Class& lamp = r.classes[2];
+    CHECK(lamp.kind == decgen::Kind::Point);
+    CHECK(lamp.cppClass.empty());
+    CHECK((lamp.components == std::vector<std::string>{ "Lamp", "Switch" }));
+    REQUIRE(lamp.keys.size() == 3);
+    CHECK(lamp.keys[0].key == "Brightness");
+    CHECK(lamp.keys[0].defaultValue == "2");
+    CHECK(lamp.keys[1].key == "Mode");
+    CHECK(lamp.keys[1].defaultValue == "0");
+    CHECK(lamp.keys[2].key == "StartOn");
+    REQUIRE(lamp.ports.size() == 3);
+    CHECK(lamp.ports[0].name == "TurnOn");
+    CHECK(lamp.ports[1].name == "OnLit");
+    CHECK(lamp.ports[2].name == "Toggle");
+
+    decgen::WriteOptions options;
+    options.fileName = "game.dec";
+    const std::string dec = decgen::WriteDec(r, options);
+    CHECK(dec.find("= Lamp\n") == std::string::npos);
+    CHECK(dec.find("@PointClass group(\"Lights\")\n\t= LampEntity\n[\n\tBrightness(float) : \"Brightness\" : 2\n") != std::string::npos);
+    CHECK(dec.find("\tinput TurnOn(void)\n\toutput OnLit(void)\n\tinput Toggle(void)\n]") != std::string::npos);
+}
+
+TEST_CASE("dec-gen: component markup mistakes")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader("K_COMPONENT(Loose)\n", "a.h", r);
+    decgen::ScanHeader("K_ENTITY(Point, Name=\"A\", Components=\"Missing\")\n", "b.h", r);
+    decgen::ScanHeader("struct X\n{\n    K_COMPONENT(X)\n    K_PROPERTY()\n    float speed;\n};\n"
+                       "struct Y\n{\n    K_COMPONENT(Y)\n    K_PROPERTY()\n    float speed;\n    K_PROPERTY(Max=2)\n    bool on;\n};\n"
+                       "K_ENTITY(Point, Name=\"B\", Components=\"X, Y\", Defaults={ \"Nope\" : \"1\" })\n", "c.h", r);
+    decgen::ScanHeader("struct Z\n{\n    K_COMPONENT(Z)\n    K_PROPERTY()\n    Widget widget;\n};\n", "d.h", r);
+    decgen::ScanHeader("K_ENTITY(Point, Components=\"X\")\n", "e.h", r);
+    decgen::Resolve(r);
+    auto has = [&](const std::string& prefix, const std::string& text)
+    {
+        return std::any_of(r.errors.begin(), r.errors.end(),
+            [&](const std::string& e) { return e.rfind(prefix, 0) == 0 && e.find(text) != std::string::npos; });
+    };
+    CHECK(has("a.h:1:", "K_COMPONENT must be"));
+    CHECK(has("e.h:1:", "needs a Name="));
+    CHECK(has("b.h:1:", "no K_COMPONENT(Missing)"));
+    CHECK(has("c.h:", "Y.On: Min/Max are for numbers"));
+    CHECK(has("c.h:", "B: Defaults names Nope"));
+    CHECK(has("c.h:", "B: key Speed declared twice"));
+    CHECK(has("d.h:", "Z.Widget: component members must be"));
+}
+
+TEST_CASE("dec-gen: C++ names carry their namespaces and enclosing classes")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader(R"h(
+namespace fs = std::filesystem;
+using namespace std;
+namespace game
+{
+    namespace detail { struct Helper; }
+    struct LampComponent
+    {
+        K_COMPONENT(Lamp)
+        K_PROPERTY()
+        float brightness = 1.0f;
+        K_INPUT(TurnOn)
+    };
+    struct Outer
+    {
+        struct InnerComponent
+        {
+            K_COMPONENT(Inner)
+        };
+    };
+    K_BASE(Name="Targetable")
+    class Target {};
+    K_ENTITY(Point)
+    class Child : public Target {};
+}
+namespace { struct HiddenComponent { K_COMPONENT(Hidden) }; }
+namespace a::b { struct DeepComponent { K_COMPONENT(Deep) }; }
+struct GlobalComponent { K_COMPONENT(Global) };
+)h",
+        "src/names.h", r);
+    decgen::Resolve(r);
+    REQUIRE(r.errors.empty());
+    CHECK(FindClass(r, "Lamp")->cppClass == "game::LampComponent");
+    CHECK(FindClass(r, "Inner")->cppClass == "game::Outer::InnerComponent");
+    CHECK(FindClass(r, "Hidden")->cppClass == "HiddenComponent");
+    CHECK(FindClass(r, "Deep")->cppClass == "a::b::DeepComponent");
+    CHECK(FindClass(r, "Global")->cppClass == "GlobalComponent");
+    const decgen::Class* child = FindClass(r, "Child");
+    REQUIRE(child != nullptr);
+    CHECK(child->cppClass == "game::Child");
+    CHECK(std::find(child->bases.begin(), child->bases.end(), "Targetable") != child->bases.end());
+
+    const std::string cpp = decgen::WriteCpp(r, {});
+    CHECK(cpp.find("registry.AddComponent<game::LampComponent>();") != std::string::npos);
+    CHECK(cpp.find("entitykeys::ApplyFloat(static_cast<game::LampComponent*>(p)->brightness") != std::string::npos);
+    CHECK(cpp.find("static_cast<game::LampComponent*>(p)->InputTurnOn(in);") != std::string::npos);
+    CHECK(cpp.find("registry.AddComponent<game::Outer::InnerComponent>();") != std::string::npos);
+}
+
+TEST_CASE("dec-gen: a class with an empty component list is still registered")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader("K_ENTITY(Point, Name=\"Marker\", Components=\"\")\n", "src/marker.h", r);
+    decgen::Resolve(r);
+    REQUIRE(r.errors.empty());
+    CHECK(decgen::HasRuntimeMarkup(r));
+    const std::string cpp = decgen::WriteCpp(r, {});
+    CHECK(cpp.find("registry.AddClass({ \"Marker\", false, {  }, {  } });") != std::string::npos);
+    CHECK(cpp.find("(void)registry;") == std::string::npos);
+
+    decgen::ScanHeader("K_ENTITY(Point, Name=\"Empty\", Components=\"\", Defaults={ \"Speed\" : \"1\" })\n", "src/empty.h", r);
+    decgen::Resolve(r);
+    CHECK(std::any_of(r.errors.begin(), r.errors.end(), [](const std::string& e)
+        { return e.find("Empty: Defaults names Speed") != std::string::npos; }));
+}
+
+TEST_CASE("dec-gen: writes C++ that registers components and their classes")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader(kComponentHeader, "C:/game/src/lamp.h", r);
+    decgen::Resolve(r);
+    REQUIRE(r.errors.empty());
+    CHECK(decgen::HasRuntimeMarkup(r));
+    decgen::CppOptions options;
+    options.function = "RegisterGameTypes";
+    options.autoRegister = true;
+    const std::string cpp = decgen::WriteCpp(r, options);
+    CHECK(cpp.find("#include \"C:/game/src/lamp.h\"\n") != std::string::npos);
+    CHECK(cpp.find("void RegisterGameTypes(EntityClassRegistry& registry)\n{\n") != std::string::npos);
+    CHECK(cpp.find("ComponentType& type = registry.AddComponent<LampComponent>();") != std::string::npos);
+    CHECK(cpp.find("{ \"Brightness\", [](void* p, const std::string& v) { return entitykeys::ApplyFloat(static_cast<LampComponent*>(p)->brightness, v, double(0), double(10)); } },") != std::string::npos);
+    CHECK(cpp.find("{ \"Intensity\", [](void* p, const std::string& v) { return entitykeys::ApplyFloat(") != std::string::npos);
+    CHECK(cpp.find("using E = std::remove_cvref_t<decltype(LampComponent::mode)>; return entitykeys::ApplyEnum<E>(static_cast<LampComponent*>(p)->mode, v, { { \"0\", E::Steady }, { \"Pulse\", E::Pulse } });") != std::string::npos);
+    CHECK(cpp.find("return static_cast<LampComponent*>(p)->ApplyKey(\"Style\", v);") != std::string::npos);
+    CHECK(cpp.find("{ \"TurnOn\", \"void\", [](void* p, const EntityInput& in) { static_cast<SwitchComponent*>(p)->InputTurnOn(in); } },") != std::string::npos);
+    CHECK(cpp.find("{ \"OnLit\", \"void\" },") != std::string::npos);
+    CHECK(cpp.find("registry.AddClass({ \"LampEntity\", false, { \"Lamp\", \"Switch\" }, { { \"Brightness\", \"2\" } } });") != std::string::npos);
+    CHECK(cpp.find("AddEntityTypeRegistration(&RegisterGameTypes)") != std::string::npos);
+
+    decgen::ScanResult empty;
+    decgen::ScanHeader(kComponentHeader, "engine/lamp.h", empty, true);
+    decgen::Resolve(empty);
+    CHECK(!decgen::HasRuntimeMarkup(empty));
+    options.autoRegister = false;
+    const std::string stub = decgen::WriteCpp(empty, options);
+    CHECK(stub.find("(void)registry;") != std::string::npos);
+    CHECK(stub.find("#include \"engine/lamp.h\"") == std::string::npos);
+    CHECK(stub.find("AddEntityTypeRegistration") == std::string::npos);
 }

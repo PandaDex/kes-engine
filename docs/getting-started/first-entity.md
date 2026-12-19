@@ -1,26 +1,27 @@
 ---
 title: Your first entity
-description: Write a C++ entity, expose it to the editor, place it in a map and run it.
+description: Write a component and a system, expose them to the editor, place the entity in a map and run it.
 sidebar:
   order: 3
 ---
 
 This walks through a small entity: a model that spins, with a speed set in the editor, an input that reverses it and an output fired on every full turn. It assumes the example game in `game/` builds and runs.
 
-## 1. Write the class
+## 1. Write the component
 
-Derive from `SkinnedModelEntity` so the model, material and scale keys come for free.
+An entity is a set of components. The spinner reuses the engine's `Model` component for the model, material and scale keys, and adds its own:
 
 ```cpp
-// game/src/spinner_entity.h
+// game/src/spinner.h
 #pragma once
-#include "ent_skinned_model.h"
-#include "map_script.h"
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 
-// Model that spins around its vertical axis.
-K_ENTITY(Point, Bases="Targetname, Angles", Color="255 200 0", Size="-16 -16 -16, 16 16 16")
-class SpinnerEntity : public SkinnedModelEntity, public IMapScriptable
+// Spins the entity around its vertical axis.
+struct SpinnerComponent
 {
+    K_COMPONENT(Spinner)
+
     // Degrees per second.
     K_PROPERTY()
     float speed = 90.0f;
@@ -28,88 +29,64 @@ class SpinnerEntity : public SkinnedModelEntity, public IMapScriptable
     K_INPUT(Reverse, Help="Spin the other way.")
     K_OUTPUT(OnFullTurn, Help="Fired after every full turn.")
 
-public:
-    void Update(float dt) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-    const MapScriptPorts& GetMapScriptPorts() const override;
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override;
-
-private:
     float turned = 0.0f;
+
+    void InputReverse(const EntityInput&) { speed = -speed; }
 };
+
+// Model that spins around its vertical axis.
+K_ENTITY(Point, Name="SpinnerEntity", Bases="Targetname, Angles", Color="255 200 0", Size="-16 -16 -16, 16 16 16",
+    Components="Model, Spinner")
+
+void RunSpinners(EcsWorld& ecs, const SystemContext& context);
 ```
 
 ```cpp
-// game/src/spinner_entity.cpp
-#include "spinner_entity.h"
+// game/src/spinner.cpp
+#include "spinner.h"
 #include <cmath>
-#include "entity_property_utils.h"
+#include "entity_world.h"
+#include "game_context.h"
 
-void SpinnerEntity::Update(float dt)
+void RunSpinners(EcsWorld& ecs, const SystemContext& context)
 {
-    const float step = speed * dt;
-    Rotation.y += step * 3.14159265f / 180.0f;
-
-    turned += std::fabs(step);
-    if (turned >= 360.0f)
+    for (auto [entity, transform, spinner] : ecs.Query<TransformComponent, SpinnerComponent>())
     {
-        turned -= 360.0f;
-        FireOutput("OnFullTurn");
+        const float step = spinner.speed * context.dt;
+        transform.rotation.y += step * 3.14159265f / 180.0f;
+
+        spinner.turned += std::fabs(step);
+        if (spinner.turned >= 360.0f)
+        {
+            spinner.turned -= 360.0f;
+            context.game->entities->FireOutput(entity, "OnFullTurn");
+        }
     }
-
-    SkinnedModelEntity::Update(dt);
-}
-
-bool SpinnerEntity::ApplyProperty(const std::string& name, const std::string& value)
-{
-    if (name == "Speed")
-    {
-        speed = entityprops::ParseFloat(value, speed);
-        return true;
-    }
-    return SkinnedModelEntity::ApplyProperty(name, value);
-}
-
-const MapScriptPorts& SpinnerEntity::GetMapScriptPorts() const
-{
-    static const MapScriptPorts ports = { { { "Reverse" } }, { { "OnFullTurn" } } };
-    return ports;
-}
-
-bool SpinnerEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    (void)call;
-    if (input == "Reverse")
-    {
-        speed = -speed;
-        return true;
-    }
-    return false;
 }
 ```
 
 A few things to notice:
 
-- `Rotation` is in radians: x pitch, y yaw, z roll.
-- Map keys arrive as strings in `ApplyProperty`. The `K_PROPERTY` markup only describes the key to the editor, it doesn't parse anything. Pass keys you don't handle to the base class.
-- The ports in `GetMapScriptPorts` must match the `K_INPUT` / `K_OUTPUT` lines.
+- The component is plain data plus an input handler. The behaviour is in the system, which runs once per frame over every entity with a transform and a spinner.
+- `rotation` is in radians: x pitch, y yaw, z roll.
+- The markup is read by `dec-gen`, which generates the code that parses **Speed** from the map and routes **Reverse** to `InputReverse`. The input handler is named `Input` + the input's name.
 
 Add both files to `GAME_SOURCES` in `game/CMakeLists.txt`.
 
-## 2. Register it
+## 2. Add the system
 
-Map files create entities by class name. Register the class before `EngineStart`:
+The class registers itself; the system is added before `EngineStart`:
 
 ```cpp
-#include "spinner_entity.h"
+#include "spinner.h"
 
 EngineApp app = {};
-EngineRegisterEntityClass<SpinnerEntity>(app, "SpinnerEntity");
+EngineAddSystem(app, { "Spinners", SystemPhase::Update, RunSpinners });
 if (!EngineStart(app))
     return 1;
 ```
 
-The name must match the `K_ENTITY` name, which defaults to the C++ class name.
+`Update` runs every frame before models are animated, so the model is drawn at the new angle the same frame.
 
 ## 3. Generate the editor definition
 
@@ -119,7 +96,7 @@ The editor learns about entity classes from `.dec` files. Generate the game's fr
 cmake --build out/build/dev --target game_dec
 ```
 
-This writes `game/editor/kes.dec` (the file is named after the project). The class shows up in the editor with the keys of `SkinnedModelEntity` (Model, Material, Scale and the rest), a **Speed** key with a default of 90, a **Reverse** input and an **OnFullTurn** output. Run the target again whenever you change the markup.
+This writes `game/editor/kes.dec` (the file is named after the project). The class shows up in the editor with the keys of the `Model` component (Model, Material, Scale and the rest), a **Speed** key with a default of 90, a **Reverse** input and an **OnFullTurn** output. Run the target again whenever you change the markup.
 
 ## 4. Place it
 
@@ -137,6 +114,6 @@ Build and run the `game` target. The spinner turns at the speed set in the map.
 
 ## Next steps
 
-- [Entities](../guides/entities.md) covers the lifecycle, spawning from code, tags and the full markup syntax.
+- [Entities](../guides/entities.md) covers components, systems, hooks, spawning from code, tags and the full markup syntax.
 - [MapScript](../guides/mapscript.md) covers outputs, inputs, delays and parameters.
 - [GameContext](../api/game-context.md) is how an entity reaches audio, physics, the scene and other entities.

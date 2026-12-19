@@ -7,7 +7,6 @@
 #include "camera.h"
 #include "game_settings.h"
 #include "render_backend.h"
-#include "entity.h"
 #include "input.h"
 #include "localization.h"
 #include "shared.h"
@@ -72,8 +71,9 @@ struct EngineApp
 bool EngineStart(EngineApp& app);
 bool EngineTick(EngineApp& app);
 void EngineShutdown(EngineApp& app);
-void EngineRegisterEntityClass(EngineApp& app, const std::string& className, EntityFactoryFunction factory);
+void EngineRegisterEntityClass(EngineApp& app, EntityClass entityClass);
 void EngineSetPlayerClass(EngineApp& app, const std::string& className);
+void EngineAddSystem(EngineApp& app, SystemDesc system);
 
 void EngineSetCommandLine(int argc, const char* const* argv);
 
@@ -103,54 +103,4 @@ void EngineSetGameSettingsClass(EngineApp& app)
     static_assert(std::is_base_of_v<GameSettings, T>, "Settings class must derive from GameSettings");
     app.settingsFactory = []() -> std::unique_ptr<GameSettings>
     { return std::make_unique<T>(); };
-}
-
-template<typename T>
-void EngineRegisterEntityClass(EngineApp& app, const std::string& className)
-{
-    static_assert(std::is_base_of_v<Entity, T>, "Registered entity class must derive from Entity");
-    static_assert(std::is_default_constructible_v<T>, "Registered entity class must be default constructible");
-
-    EngineRegisterEntityClass(
-        app,
-        className,
-        [](EntityManager& manager, GameContext& context) -> Entity*
-        {
-            (void)context;
-            return manager.CreateEntity<T>();
-        });
-}
-
-// T may take (Camera&, InputState&), (InputState&) or nothing.
-template<typename T>
-void EngineRegisterPlayerClass(EngineApp& app, const std::string& className)
-{
-    static_assert(std::is_base_of_v<Entity, T>, "Registered player class must derive from Entity");
-    static_assert(std::is_constructible_v<T, Camera&, InputState&> || std::is_constructible_v<T, InputState&> ||
-            std::is_default_constructible_v<T>,
-        "Registered player class must be constructible from (Camera&, InputState&), (InputState&) or ()");
-
-    EngineRegisterEntityClass(
-        app,
-        className,
-        [](EntityManager& manager, GameContext& context) -> Entity*
-        {
-            if constexpr (std::is_constructible_v<T, Camera&, InputState&>)
-            {
-                if (!context.mainCamera || !context.input)
-                    return nullptr;
-                return manager.CreateEntity<T>(*context.mainCamera, *context.input);
-            }
-            else if constexpr (std::is_constructible_v<T, InputState&>)
-            {
-                if (!context.input)
-                    return nullptr;
-                return manager.CreateEntity<T>(*context.input);
-            }
-            else
-            {
-                return manager.CreateEntity<T>();
-            }
-        });
-    EngineSetPlayerClass(app, className);
 }

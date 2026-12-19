@@ -75,9 +75,9 @@ include(KesSteamAudio)
 
 option(KES_DEBUG_TOOLS "Build debug hotkeys and the UI inspector into the engine" ON)
 
+add_subdirectory ("tools/decGen")
 add_subdirectory ("engine")
 add_subdirectory ("tools/pakTool")
-add_subdirectory ("tools/decGen")
 add_subdirectory ("game")
 
 option(KES_BUILD_EDITOR "Build the KES Editor (needs Qt 6.4+)" ON)

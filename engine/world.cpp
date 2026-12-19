@@ -5,27 +5,13 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
-#include <type_traits>
 #include <utility>
 #include <algorithm>
-#include "ent_audio_source.h"
-#include "ent_brush.h"
-#include "ent_camera.h"
-#include "ent_decal.h"
-#include "ent_skinned_model.h"
 #include "camera.h"
 #include "engine_configuration.h"
-#include "input.h"
-#include "ent_light.h"
-#include "ent_particle_system.h"
-#include "ent_logic.h"
-#include "ent_player.h"
+#include "ent_camera.h"
 #include "ent_player_start.h"
-#include "ent_fog_volume.h"
-#include "ent_water_volume.h"
-#include "ent_post_process_volume.h"
-#include "ent_skybox.h"
-#include "ent_trigger.h"
+#include "input.h"
 #include "logger.h"
 #include "text_parse_utils.h"
 #include "profiler.h"
@@ -42,18 +28,6 @@ namespace
         if (slash == std::string::npos)
             name = "maps/" + name;
         return name;
-    }
-
-    template<typename T>
-    static void RegisterBuiltInEntityClass(EntityFactoryRegistry& registry, const char* className)
-    {
-        static_assert(std::is_base_of_v<Entity, T>, "Built-in entities must derive from Entity");
-        registry.Register(className,
-            [](EntityManager& manager, GameContext& context) -> Entity*
-            {
-                (void)context;
-                return manager.CreateEntity<T>();
-            });
     }
 
     std::string FormatVector(const Vector3& v)
@@ -116,13 +90,8 @@ bool World::Init(Camera* mainCamera, InputState* input)
         return false;
     }
 
-    entityFactories.Clear();
-
     SyncContext();
-    entities.SetGameContext(&gameContext);
-    RegisterBuiltInEntityClasses();
-    for (const auto& [className, factory] : customEntityFactories)
-        entityFactories.Register(className, factory);
+    entities.ResetClasses();
     initialized = true;
     EngineLog("World initialization complete.");
     return true;
@@ -159,9 +128,15 @@ void World::Update(float dt)
         scene.ClearSubmittedPointLights();
         scene.ClearSubmittedWaterSurfaces();
         scene.UpdateWaterRipples(dt);
-        entities.Update(dt);
+        entities.StartPending();
+        entities.RunPhase(SystemPhase::Update, dt);
+        entities.RunPhase(SystemPhase::Animation, dt);
         mapScript.Update(dt);
-        entities.DestroyPending();
+        entities.StartPending();
+        entities.RunPhase(SystemPhase::Transforms, dt);
+        entities.RunPhase(SystemPhase::RenderSync, dt);
+        entities.RunPhase(SystemPhase::AudioSync, dt);
+        entities.Flush();
         particles.Update(dt);
     }
     scene.ResolvePostProcess();
@@ -188,8 +163,13 @@ void World::FixedUpdate(float fixedDt)
     KES_ZONE_FN(WORLD);
     if (paused)
         return;
-    entities.FixedUpdate(fixedDt);
+    entities.StartPending();
+    entities.RunPhase(SystemPhase::Think, fixedDt);
+    entities.RunPhase(SystemPhase::Movement, fixedDt);
+    entities.RunPhase(SystemPhase::PrePhysics, fixedDt);
     collision.Step(fixedDt);
+    entities.RunPhase(SystemPhase::PostPhysics, fixedDt);
+    entities.RunPhase(SystemPhase::Touch, fixedDt);
 }
 
 void World::SetPaused(bool pause)
@@ -244,9 +224,11 @@ bool World::LoadMap(const char* mapName)
     ++levelGeneration;
     CrashReporterSetTag("map", mapName);
 
-    if (!CreatePlayerEntity())
+    if (!CreatePlayerEntity().IsValid())
         EngineLogf("No player entity was created for %s (player class \"%s\").", mapName, playerClassName.c_str());
     entities.StartPending();
+    // Fog and post-process volumes reach the scene now, not on the first unpaused update.
+    entities.RunPhase(SystemPhase::RenderSync, 0.0f);
     EngineLogf("Map loaded successfully: %s (%zu meshes, %zu brushes, %zu entities, %zu materials).",
         mapName ? mapName : "<null>", map.meshes.size(), map.brushes.size(), map.entities.size(), map.materials.size());
     return true;
@@ -265,26 +247,10 @@ void World::QueueMapLoad(const std::string& mapName)
     EngineLogf("Queued map load: %s", mapName.c_str());
 }
 
-void World::RegisterEntityClass(const std::string& className, EntityFactoryFunction factory)
+void World::RegisterEntityClass(EntityClass entityClass)
 {
-    if (className.empty() || !factory)
-        return;
-
-    bool updated = false;
-    for (auto& entry : customEntityFactories)
-    {
-        if (entry.first == className)
-        {
-            entry.second = factory;
-            updated = true;
-            break;
-        }
-    }
-
-    if (!updated)
-        customEntityFactories.emplace_back(className, factory);
-
-    entityFactories.Register(className, std::move(factory));
+    if (!entityClass.name.empty())
+        entities.AddClass(std::move(entityClass));
 }
 
 void World::SetPlayerClassName(const std::string& className)
@@ -335,16 +301,6 @@ const GameContext& World::GetGameContext() const
     return gameContext;
 }
 
-EntityManager& World::GetEntities()
-{
-    return entities;
-}
-
-const EntityManager& World::GetEntities() const
-{
-    return entities;
-}
-
 void World::ClearLevelState()
 {
     KES_ZONE_FN(WORLD);
@@ -354,7 +310,7 @@ void World::ClearLevelState()
     collision.Clear();
     audio.ClearAcousticGeometry();
     scene.Clear();
-    gameContext.activeCameraEntityId = 0;
+    gameContext.activeCamera = {};
     SyncContext();
 }
 
@@ -410,43 +366,24 @@ void World::InstantiateMap(const CompiledMap& map)
         collision.AddConvex({}, hull.planes, hull.boundsMin, hull.boundsMax);
     }
 
-    std::vector<Entity*> spawned(map.entities.size(), nullptr);
+    std::vector<EntityHandle> spawned(map.entities.size());
+    std::vector<MapEntityGeometry> geometries;
     for (size_t index = 0; index < map.entities.size(); ++index)
     {
         const MapEntity& source = map.entities[index];
-        Entity* entity = entityFactories.Create(source.className, entities, gameContext);
-        if (!entity)
-        {
-            EngineLogf("Map entity class \"%s\" is not registered; skipped.", source.className.c_str());
-            continue;
-        }
-        spawned[index] = entity;
-        if (source.guid.IsValid() && !entities.SetEntityGuid(*entity, source.guid))
-            EngineLogf("Map entity \"%s\" (%s) reuses GUID %s; it keeps a runtime GUID and links to it are lost.",
-                source.name.c_str(), source.className.c_str(), source.guid.ToString().c_str());
-
-        entity->Rotation = ConvertMapAngles(source.angles);
-        entity->Teleport(ConvertMapPosition(source.origin));
-        if (!source.name.empty())
-            entity->Tags.push_back(source.name); // map names double as tags (GetEntityOfClassWithTag)
-
+        EntitySpawnDesc desc;
+        desc.className = source.className;
+        desc.name = source.name;
+        desc.guid = source.guid;
+        desc.position = ConvertMapPosition(source.origin);
+        desc.rotation = ConvertMapAngles(source.angles);
         if (source.solid)
-            entity->ApplyProperty("Size", FormatVector(ConvertMapExtents(source.maxs - source.mins)));
+            desc.keys.emplace_back("Size", FormatVector(ConvertMapExtents(source.maxs - source.mins)));
+        desc.keys.insert(desc.keys.end(), source.keyValues.begin(), source.keyValues.end());
 
-        for (const auto& [key, value] : source.keyValues)
-        {
-            if (key == "Tags")
-            {
-                for (const std::string& tag : textparse::SplitList(value))
-                    entity->Tags.push_back(tag);
-                continue;
-            }
-            entity->ApplyProperty(key, value);
-        }
-
+        MapEntityGeometry geometry;
         if (source.solid)
         {
-            MapEntityGeometry geometry;
             const Vector3 a = ConvertMapPosition(source.mins);
             const Vector3 b = ConvertMapPosition(source.maxs);
             geometry.boundsMin = { std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z) };
@@ -461,47 +398,48 @@ void World::InstantiateMap(const CompiledMap& map)
                 if (brush.entity == static_cast<int32_t>(index) && !brush.planes.empty())
                     geometry.hulls.push_back(ConvertHull(brush));
             }
-            entity->ApplyMapGeometry(geometry);
+            desc.geometry = &geometry;
         }
+
+        const EntityHandle entity = entities.Spawn(desc);
+        if (!entity.IsValid())
+        {
+            EngineLogf("Map entity class \"%s\" is not registered; skipped.", source.className.c_str());
+            continue;
+        }
+        spawned[index] = entity;
+        if (source.guid.IsValid() && entities.GetGuid(entity) != source.guid)
+            EngineLogf("Map entity \"%s\" (%s) reuses GUID %s; it keeps a runtime GUID and links to it are lost.",
+                source.name.c_str(), source.className.c_str(), source.guid.ToString().c_str());
     }
 
     LinkMapScript(map, spawned);
 }
 
 // Mismatched ports are logged but kept: ports are only a declaration.
-void World::LinkMapScript(const CompiledMap& map, const std::vector<Entity*>& spawned)
+void World::LinkMapScript(const CompiledMap& map, const std::vector<EntityHandle>& spawned)
 {
+    EcsWorld& ecs = entities.GetEcs();
+    const EntityClassRegistry& classes = entities.GetClasses();
     for (size_t index = 0; index < map.entities.size(); ++index)
     {
         const MapEntity& source = map.entities[index];
-        Entity* entity = spawned[index];
-        if (!entity || source.outputs.empty())
+        const EntityHandle entity = spawned[index];
+        if (!entity.IsValid() || source.outputs.empty())
             continue;
-
-        const IMapScriptable* scriptable = dynamic_cast<const IMapScriptable*>(entity);
-        if (!scriptable)
-        {
-            EngineLogf("MapScript: %s \"%s\" has %zu link(s) but does not implement IMapScriptable; they never fire.",
-                source.className.c_str(), source.name.c_str(), source.outputs.size());
-            continue;
-        }
 
         for (const MapConnection& connection : source.outputs)
         {
-            if (!scriptable->GetMapScriptPorts().HasOutput(connection.output))
+            if (!classes.HasOutput(ecs, entity, connection.output))
                 EngineLogf("MapScript: %s \"%s\" has no output \"%s\".",
                     source.className.c_str(), source.name.c_str(), connection.output.c_str());
 
-            Entity* target = entities.GetEntityByGuid(connection.target);
-            const IMapScriptable* targetScript = dynamic_cast<const IMapScriptable*>(target);
-            if (!target)
+            const EntityHandle target = entities.FindByGuid(connection.target);
+            if (!target.IsValid())
                 EngineLogf("MapScript: %s \"%s\" output \"%s\" targets %s, which is not in the map.",
                     source.className.c_str(), source.name.c_str(), connection.output.c_str(),
                     connection.target.ToString().c_str());
-            else if (!targetScript)
-                EngineLogf("MapScript: the target of %s \"%s\" output \"%s\" takes no inputs.",
-                    source.className.c_str(), source.name.c_str(), connection.output.c_str());
-            else if (!targetScript->GetMapScriptPorts().HasInput(connection.input))
+            else if (connection.input != "Kill" && !classes.HasInput(ecs, target, connection.input))
                 EngineLogf("MapScript: the target of %s \"%s\" output \"%s\" has no input \"%s\".",
                     source.className.c_str(), source.name.c_str(), connection.output.c_str(), connection.input.c_str());
 
@@ -512,56 +450,25 @@ void World::LinkMapScript(const CompiledMap& map, const std::vector<Entity*>& sp
             link.parameter = connection.param;
             link.delay = connection.delay;
             link.once = connection.once;
-            mapScript.AddLink(entity->GetGuid(), std::move(link));
+            mapScript.AddLink(entities.GetGuid(entity), std::move(link));
         }
     }
     if (const size_t count = mapScript.GetLinkCount())
         EngineLogf("MapScript: %zu link(s) loaded.", count);
 }
 
-void World::RegisterBuiltInEntityClasses()
-{
-    EngineLog("Registering built-in entity classes.");
-    RegisterBuiltInEntityClass<PlayerStartEntity>(entityFactories, "PlayerStartEntity");
-    RegisterBuiltInEntityClass<TriggerEntity>(entityFactories, "TriggerEntity");
-    RegisterBuiltInEntityClass<LightEntity>(entityFactories, "LightEntity");
-    RegisterBuiltInEntityClass<SkyboxEntity>(entityFactories, "SkyboxEntity");
-    RegisterBuiltInEntityClass<CameraEntity>(entityFactories, "CameraEntity");
-    RegisterBuiltInEntityClass<FogVolumeEntity>(entityFactories, "FogVolumeEntity");
-    RegisterBuiltInEntityClass<WaterVolumeEntity>(entityFactories, "WaterVolumeEntity");
-    RegisterBuiltInEntityClass<PostProcessVolumeEntity>(entityFactories, "PostProcessVolumeEntity");
-    RegisterBuiltInEntityClass<AudioSourceEntity>(entityFactories, "AudioSourceEntity");
-    RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "SkinnedModelEntity");
-    RegisterBuiltInEntityClass<SkinnedModelEntity>(entityFactories, "StaticMeshEntity");
-    RegisterBuiltInEntityClass<BrushEntity>(entityFactories, "BrushEntity");
-    RegisterBuiltInEntityClass<LogicRelayEntity>(entityFactories, "LogicRelayEntity");
-    RegisterBuiltInEntityClass<LogicAutoEntity>(entityFactories, "LogicAutoEntity");
-    RegisterBuiltInEntityClass<ParticleSystemEntity>(entityFactories, "ParticleSystemEntity");
-    RegisterBuiltInEntityClass<DecalEntity>(entityFactories, "DecalEntity");
-
-    entityFactories.Register(kBuiltInPlayerClassName,
-        [](EntityManager& manager, GameContext& context) -> Entity*
-        {
-            if (!context.input)
-                return nullptr;
-            return manager.CreateEntity<EnginePlayerEntity>(*context.input);
-        });
-}
-
-Entity* World::CreatePlayerEntity()
+EntityHandle World::CreatePlayerEntity()
 {
     KES_ZONE_FN(WORLD);
     if (!gameContext.input)
-        return nullptr;
+        return {};
 
     Vector3 spawnPosition = {};
     Vector3 spawnRotation = {};
-
-    PlayerStartEntity* playerStart = scene.GetEntityOfClass<PlayerStartEntity>();
-    if (playerStart)
+    if (const EntityHandle playerStart = entities.FindFirst<PlayerStartComponent>(); playerStart.IsValid())
     {
-        spawnPosition = playerStart->Position;
-        spawnRotation = playerStart->Rotation;
+        spawnPosition = entities.GetPosition(playerStart);
+        spawnRotation = entities.GetRotation(playerStart);
     }
     else if (gameContext.mainCamera)
     {
@@ -569,49 +476,32 @@ Entity* World::CreatePlayerEntity()
         spawnRotation = { gameContext.mainCamera->pitch, gameContext.mainCamera->yaw, 0.0f };
     }
 
-    if (CameraEntity* startupCamera = FindStartupCameraEntity())
-        gameContext.SetActiveCameraEntity(startupCamera->GetEntityId());
-    else
-        EnsureDefaultPlayerCamera(spawnPosition, spawnRotation);
-
-    Entity* player = entityFactories.Create(playerClassName, entities, gameContext);
-    if (!player && playerClassName != kBuiltInPlayerClassName)
+    bool startupCamera = false;
+    for (auto [entity, camera] : entities.GetEcs().QueryAll<const CameraComponent>())
+        startupCamera = startupCamera || camera.activateOnStart;
+    if (!startupCamera)
     {
-        EngineLogf("Player class %s is not registered. Falling back to %s.",
-            playerClassName.c_str(),
-            kBuiltInPlayerClassName);
-        player = entityFactories.Create(kBuiltInPlayerClassName, entities, gameContext);
+        EntitySpawnDesc camera;
+        camera.className = "CameraEntity";
+        camera.position = spawnPosition;
+        camera.rotation = spawnRotation;
+        camera.keys = { { "Active", "1" }, { "PlayerControlled", "1" } };
+        entities.Spawn(camera);
     }
-    if (!player)
-        return nullptr;
 
-    player->Tags.push_back(kPlayerTag);
-    player->Rotation = spawnRotation;
-    player->Teleport(spawnPosition);
-    return player;
-}
-
-CameraEntity* World::FindStartupCameraEntity() const
-{
-    CameraEntity* startupCamera = nullptr;
-    entities.ForEachActive([&](Entity& entity)
-        {
-        CameraEntity* camera = dynamic_cast<CameraEntity*>(&entity);
-        if (camera && camera->WantsToBeActiveOnStart())
-            startupCamera = camera; });
-    return startupCamera;
-}
-
-CameraEntity* World::EnsureDefaultPlayerCamera(const Vector3& position, const Vector3& rotation)
-{
-    if (CameraEntity* activeCamera = gameContext.GetActiveCameraEntity())
-        return activeCamera;
-
-    CameraEntity* camera = entities.CreateEntity<CameraEntity>();
-    camera->SetWorldPose(position, rotation);
-    camera->SetPlayerControlled(true);
-    camera->SetActive(true);
-    return camera;
+    EntitySpawnDesc player;
+    player.className = playerClassName;
+    player.name = kPlayerTag;
+    player.position = spawnPosition;
+    player.rotation = spawnRotation;
+    EntityHandle entity = entities.Spawn(player);
+    if (!entity.IsValid() && playerClassName != kBuiltInPlayerClassName)
+    {
+        EngineLogf("Player class %s is not registered. Falling back to %s.", playerClassName.c_str(), kBuiltInPlayerClassName);
+        player.className = kBuiltInPlayerClassName;
+        entity = entities.Spawn(player);
+    }
+    return entity;
 }
 
 void World::SyncContext()
@@ -626,5 +516,5 @@ void World::SyncContext()
     gameContext.particles = &particles;
     particles.Init(&assets, &collision, &scene);
     mapScript.SetGameContext(&gameContext);
-    scene.SetEntityManager(&entities);
+    entities.SetGameContext(&gameContext);
 }

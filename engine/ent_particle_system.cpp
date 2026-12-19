@@ -1,156 +1,200 @@
 #include "ent_particle_system.h"
+#include <algorithm>
 #include <cstdlib>
-#include "entity_property_utils.h"
+#include "entity_components.h"
+#include "entity_world.h"
 #include "game_context.h"
 #include "logger.h"
+#include "text_parse_utils.h"
 
-ParticleSystemInstance* ParticleSystemEntity::GetInstance()
+namespace
+{
+    Vector3 Uniform(float scale)
+    {
+        return { scale, scale, scale };
+    }
+}
+
+ParticleSystemInstance* ParticleSystemComponent::GetInstance(const GameContext* game) const
 {
     return game && game->particles ? game->particles->Find(handle) : nullptr;
 }
 
-void ParticleSystemEntity::Start()
+bool ParticleSystemComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    if (!game || !game->particles || systemPath.empty())
-        return;
-    handle = game->particles->Spawn(systemPath, Position, Rotation, false, { scale, scale, scale });
-    ParticleSystemInstance* instance = GetInstance();
+    if (key == "System")
+        systemPath = textparse::ParseString(value);
+    else if (key == "AutoActivate")
+        autoActivate = textparse::ParseBool(value, autoActivate);
+    else if (key == "Scale")
+        scale = textparse::ParseFloat(value, scale);
+    else
+        return false;
+    return true;
+}
+
+bool ParticleSystemComponent::ApplyOtherKey(std::string_view key, const std::string& value)
+{
+    if (key.rfind("User.", 0) != 0)
+        return false;
+    const std::string name(key.substr(5));
+    const float number = textparse::ParseFloat(value, 0.0f);
+    if (std::find(editedUserValues.begin(), editedUserValues.end(), name) == editedUserValues.end())
+        editedUserValues.push_back(name);
+    for (auto& user : userValues)
+    {
+        if (user.first == name)
+        {
+            user.second = number;
+            return true;
+        }
+    }
+    userValues.emplace_back(name, number);
+    return true;
+}
+
+ParticleSystemHandle ParticleSystemComponent::SpawnInstance(const EntityContext& context)
+{
+    const TransformComponent* transform = context.Get<TransformComponent>();
+    if (!context.game || !context.game->particles || systemPath.empty() || !transform)
+        return 0;
+    const ParticleSystemHandle spawned =
+        context.game->particles->Spawn(systemPath, transform->position, transform->rotation, false, Uniform(scale));
+    ParticleSystemInstance* instance = context.game->particles->Find(spawned);
     if (!instance)
-        return;
+        return 0;
     for (const auto& user : userValues)
     {
         if (!instance->SetUserFloat(user.first, user.second))
             EngineLogf("%s has no user parameter \"%s\".", systemPath.c_str(), user.first.c_str());
     }
+    finishedFired = false;
     if (!autoActivate)
     {
         instance->Deactivate();
         instance->Clear();
         finishedFired = true; // only report systems that ran
     }
+    return spawned;
 }
 
-void ParticleSystemEntity::Update(float dt)
+void ParticleSystemComponent::OnSpawn(const EntityContext& context)
 {
-    (void)dt;
-    ParticleSystemInstance* instance = GetInstance();
-    if (!instance)
-        return;
-    instance->SetTransform(Position, Rotation, { scale, scale, scale });
-    if (instance->IsComplete() && instance->GetData() && !finishedFired)
+    editedUserValues.clear();
+    handle = SpawnInstance(context);
+    if (handle)
+        spawnedPath = systemPath;
+}
+
+void ParticleSystemComponent::OnKeysChanged(const EntityContext& context)
+{
+    const std::vector<std::string> edited = std::move(editedUserValues);
+    editedUserValues.clear();
+    if (systemPath != spawnedPath)
     {
-        finishedFired = true;
-        FireOutput("OnFinished");
+        // A missing asset keeps the running effect; an empty System clears it.
+        const ParticleSystemHandle replacement = SpawnInstance(context);
+        if (replacement || systemPath.empty())
+        {
+            OnDestroy(context);
+            handle = replacement;
+            spawnedPath = replacement ? systemPath : std::string();
+            return;
+        }
+    }
+    OnTeleport(context);
+    for (const auto& user : userValues)
+    {
+        if (std::find(edited.begin(), edited.end(), user.first) != edited.end())
+            SetUserFloat(context.game, user.first, user.second);
     }
 }
 
-void ParticleSystemEntity::Teleport(const Vector3& newPosition)
+void ParticleSystemComponent::OnTeleport(const EntityContext& context)
 {
-    Entity::Teleport(newPosition);
-    if (ParticleSystemInstance* instance = GetInstance())
-        instance->SetTransform(Position, Rotation, { scale, scale, scale }, true);
+    const TransformComponent* transform = context.Get<TransformComponent>();
+    if (ParticleSystemInstance* instance = GetInstance(context.game); instance && transform)
+        instance->SetTransform(transform->position, transform->rotation, Uniform(scale), true);
 }
 
-void ParticleSystemEntity::Activate(bool reset)
+void ParticleSystemComponent::OnDestroy(const EntityContext& context)
 {
-    if (ParticleSystemInstance* instance = GetInstance())
+    if (context.game && context.game->particles && handle)
+        context.game->particles->Destroy(handle);
+    handle = 0;
+}
+
+void ParticleSystemComponent::Activate(const EntityContext& context, bool reset)
+{
+    const TransformComponent* transform = context.Get<TransformComponent>();
+    if (ParticleSystemInstance* instance = GetInstance(context.game); instance && transform)
     {
-        instance->SetTransform(Position, Rotation, { scale, scale, scale }, true);
+        instance->SetTransform(transform->position, transform->rotation, Uniform(scale), true);
         instance->Activate(reset);
         finishedFired = false;
     }
 }
 
-void ParticleSystemEntity::Deactivate()
+bool ParticleSystemComponent::SetUserFloat(const GameContext* game, const std::string& name, float value) const
 {
-    if (ParticleSystemInstance* instance = GetInstance())
-        instance->Deactivate();
-}
-
-bool ParticleSystemEntity::SetUserFloat(const std::string& name, float value)
-{
-    ParticleSystemInstance* instance = GetInstance();
+    ParticleSystemInstance* instance = GetInstance(game);
     return instance && instance->SetUserFloat(name, value);
 }
 
-bool ParticleSystemEntity::ApplyProperty(const std::string& name, const std::string& value)
+void ParticleSystemComponent::InputDeactivate(const EntityInput& input)
 {
-    if (name == "System")
-    {
-        systemPath = entityprops::ParseString(value);
-        return true;
-    }
-    if (name == "AutoActivate")
-    {
-        autoActivate = entityprops::ParseBool(value, autoActivate);
-        return true;
-    }
-    if (name == "Scale")
-    {
-        scale = entityprops::ParseFloat(value, scale);
-        return true;
-    }
-    if (name.rfind("User.", 0) == 0)
-    {
-        userValues.emplace_back(name.substr(5), entityprops::ParseFloat(value, 0.0f));
-        return true;
-    }
-    return Entity::ApplyProperty(name, value);
+    if (ParticleSystemInstance* instance = GetInstance(input.game))
+        instance->Deactivate();
 }
 
-const MapScriptPorts& ParticleSystemEntity::GetMapScriptPorts() const
+void ParticleSystemComponent::InputToggle(const EntityInput& input)
 {
-    static const MapScriptPorts ports = {
-        { { "Activate" }, { "Deactivate" }, { "Toggle" }, { "Restart" }, { "Kill" }, { "SetUserParameter", "string" } },
-        { { "OnFinished" } },
-    };
-    return ports;
-}
-
-bool ParticleSystemEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    ParticleSystemInstance* instance = GetInstance();
-    if (input == "Activate")
-        Activate(false);
-    else if (input == "Restart")
-        Activate(true);
-    else if (input == "Deactivate")
-        Deactivate();
-    else if (input == "Toggle")
-    {
-        if (instance && instance->IsActive())
-            Deactivate();
-        else
-            Activate(false);
-    }
-    else if (input == "Kill")
-    {
-        if (instance)
-        {
-            instance->Deactivate();
-            instance->Clear();
-        }
-    }
-    else if (input == "SetUserParameter")
-    {
-        // "Name value"
-        const std::string text = entityprops::Trim(call.value);
-        const size_t split = text.find_first_of(" =");
-        if (split == std::string::npos)
-            return false;
-        const std::string name = text.substr(0, split);
-        const float value = std::strtof(text.c_str() + split + 1, nullptr);
-        if (!SetUserFloat(name, value))
-            EngineLogf("SetUserParameter: no user parameter \"%s\".", name.c_str());
-    }
+    ParticleSystemInstance* instance = GetInstance(input.game);
+    if (instance && instance->IsActive())
+        instance->Deactivate();
     else
-        return false;
-    return true;
+        Activate(input.Context(), false);
 }
 
-void ParticleSystemEntity::OnDestroy()
+void ParticleSystemComponent::InputClearParticles(const EntityInput& input)
 {
-    if (game && game->particles && handle)
-        game->particles->Destroy(handle);
-    handle = 0;
+    if (ParticleSystemInstance* instance = GetInstance(input.game))
+    {
+        instance->Deactivate();
+        instance->Clear();
+    }
+}
+
+void ParticleSystemComponent::InputSetUserParameter(const EntityInput& input)
+{
+    // "Name value"
+    const std::string text = textparse::Trim(std::string(input.value));
+    const size_t split = text.find_first_of(" =");
+    if (split == std::string::npos)
+        return;
+    const std::string name = text.substr(0, split);
+    if (!SetUserFloat(input.game, name, std::strtof(text.c_str() + split + 1, nullptr)))
+        EngineLogf("SetUserParameter: no user parameter \"%s\".", name.c_str());
+}
+
+void RegisterParticleSystemSystems(SystemScheduler& systems)
+{
+    systems.Add({ "ParticleSystems", SystemPhase::Update, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            GameContext* game = context.game;
+            if (!game || !game->particles || !game->entities)
+                return;
+            for (auto [entity, transform, system] : ecs.Query<const TransformComponent, ParticleSystemComponent>())
+            {
+                ParticleSystemInstance* instance = system.GetInstance(game);
+                if (!instance)
+                    continue;
+                instance->SetTransform(transform.position, transform.rotation, Uniform(system.scale));
+                if (instance->IsComplete() && instance->GetData() && !system.finishedFired)
+                {
+                    system.finishedFired = true;
+                    game->entities->FireOutput(entity, "OnFinished");
+                }
+            }
+        } });
 }

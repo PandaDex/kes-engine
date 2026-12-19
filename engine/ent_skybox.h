@@ -1,11 +1,13 @@
 #pragma once
-#include "entity.h"
+#include <string>
+#include <string_view>
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 #include "scene.h"
 
-K_ENTITY(Point, Bases = "Targetname, Angles", Color = "120 180 255", Size = "-10 -10 -10, 10 10 10",
-    Description = "Gradient sky, or an HDR environment (.env). Angles set the sun direction.")
-class SkyboxEntity : public Entity
+struct SkyboxComponent
 {
+    K_COMPONENT(Skybox)
     K_KEY(Environment, environment, Label = "Environment", Help = "HDR sky (.env, imported from .hdr). Replaces the gradient and lights the scene.")
     K_KEY(EnvironmentRotation, float, Label = "Environment Rotation", Default = 0, Help = "Degrees about the vertical axis.")
     K_KEY(SkyIntensity, float, Label = "Sky Intensity", Default = 1, Help = "Brightness of the environment as seen in the background.")
@@ -17,34 +19,19 @@ class SkyboxEntity : public Entity
     K_KEY(SunIntensity, float, Label = "Sun Intensity", Default = 1.15)
     K_KEY(HorizonExponent, float, Label = "Horizon Exponent", Default = 1.6)
     K_KEY(AmbientIntensity, float, Label = "Ambient Intensity", Default = 1, Help = "Scales the sky's ambient light and reflections.")
-    K_KEY(Active, boolean, Label = "Active", Default = 1)
+    K_KEY(Active, boolean, Label = "Active", Default = 1, Aliases = "Enabled")
 
-public:
-    SkyboxEntity() { skyData.active = true; }
-    ~SkyboxEntity() override = default;
-
-    void Start() override;
-    void Update(float dt) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-
-    void SetTopColor(float r, float g, float b);
-    void SetHorizonColor(float r, float g, float b);
-    void SetBottomColor(float r, float g, float b);
-    void SetSunColor(float r, float g, float b);
-    void SetSunSize(float degrees);
-    void SetSunIntensity(float intensity);
-    void SetHorizonExponent(float exponent);
-    void SetActive(bool active);
-    void SetEnvironmentPath(const std::string& path);
-
-    SkySettings& GetData() { return skyData; }
-    const SkySettings& GetData() const { return skyData; }
-
-private:
-    void SyncSkyFromEntity();
-    void PushSkyToScene();
-    void OnDestroy() override;
-
-    SkySettings skyData = {};
+    SkySettings sky = DefaultSky();
     std::string environmentPath;
+
+    static SkySettings DefaultSky();
+    bool ApplyKey(std::string_view key, const std::string& value);
+    void OnSpawn(const EntityContext& context);
+    void OnKeysChanged(const EntityContext& context) { OnSpawn(context); }
+    void OnDestroy(const EntityContext& context);
 };
+
+K_ENTITY(Point, Name = "SkyboxEntity", Bases = "Targetname, Angles", Color = "120 180 255", Size = "-10 -10 -10, 10 10 10",
+    Description = "Gradient sky, or an HDR environment (.env). Angles set the sun direction.", Components = "Skybox")
+
+void RegisterSkyboxSystems(SystemScheduler& systems);

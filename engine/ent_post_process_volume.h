@@ -1,21 +1,20 @@
 #pragma once
-#include "entity.h"
-#include "map_script.h"
+#include <string>
+#include <string_view>
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 #include "scene.h"
 
-// Post-process settings for the camera. Unbound volumes apply everywhere;
-// bound ones while the camera is inside the box, fading in over BlendDistance
-// meters outside it. Only the properties the map sets are overridden.
-K_ENTITY(Solid, Bases = "Targetname, Kill", Color = "200 170 120",
-    Description = "Camera post processing (exposure, bloom, vignette, grading, sharpening) while the camera is inside the volume, or everywhere when unbound. Only the settings given a value are overridden.")
-class PostProcessVolumeEntity : public Entity
-    , public IMapScriptable
+// Unbound volumes apply everywhere; bound ones while the camera is inside the box, fading in over BlendDistance
+// meters outside it. Only the settings the map gives a value are overridden.
+struct PostProcessVolumeComponent
 {
-    K_KEY(Unbound, boolean, Label = "Unbound (global)", Default = 0, Help = "Applies everywhere, not only inside the volume.")
+    K_COMPONENT(PostProcessVolume)
+    K_KEY(Unbound, boolean, Label = "Unbound (global)", Default = 0, Help = "Applies everywhere, not only inside the volume.", Aliases = "Global")
     K_KEY(BlendDistance, float, Label = "Blend distance (m)", Default = 0, Help = "Fades in over this distance outside the volume.")
     K_KEY(Priority, integer, Label = "Priority", Default = 0, Help = "Higher priorities are applied over lower ones.")
     K_KEY(Weight, float, Label = "Weight", Default = 1, Help = "0-1, how much of the volume's settings is blended in.")
-    K_KEY(Active, boolean, Label = "Active", Default = 1)
+    K_KEY(Active, boolean, Label = "Active", Default = 1, Aliases = "Enabled")
     K_KEY(ExposureCompensation, float, Label = "Exposure compensation (EV)", Default = "", Help = "Empty = not overridden (same for every setting below).")
     K_KEY(AutoExposure, choices, Label = "Auto exposure", Default = "",
         Choices = { "" : "Not overridden", "1" : "On", "0" : "Off (manual exposure)" })
@@ -49,32 +48,28 @@ class PostProcessVolumeEntity : public Entity
     K_KEY(DepthOfFieldFocusRange, float, Label = "Depth of field focus range (m)", Default = "", Help = "Distance from the focus to full blur (engine default 10).")
     K_KEY(DepthOfFieldMaxBlur, float, Label = "Depth of field max blur", Default = "", Help = "Percent of the screen height, 0 = off (engine default 0).")
     K_KEY(MotionBlurIntensity, float, Label = "Motion blur", Default = "", Help = "Camera motion blur, 0 = off, 1 = a full frame (engine default 0).")
+    K_KEY(Size, vector, Hidden = 1, Aliases = "Scale")
     K_INPUT(Enable, Help = "Turn the volume on.")
     K_INPUT(Disable, Help = "Turn the volume off.")
     K_INPUT(Toggle, Help = "Toggle the volume.")
     K_INPUT(SetWeight, float, Help = "Set the weight (0-1).")
-
-public:
-    PostProcessVolumeEntity() = default;
-    ~PostProcessVolumeEntity() override = default;
-
-    void Start() override;
-    void Update(float dt) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-    const MapScriptPorts& GetMapScriptPorts() const override;
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override;
-
-    PostProcessLayer& GetLayer() { return layer; }
-    void SetActive(bool value) { active = value; }
-    bool IsActive() const { return active; }
-
-private:
-    float ComputeCameraWeight() const;
-    void Submit();
 
     Vector3 size = { 1.0f, 1.0f, 1.0f };
     bool unbound = false;
     float blendDistance = 0.0f;
     bool active = true;
     PostProcessLayer layer = { {}, 0u, 0, 1.0f };
+
+    bool ApplyKey(std::string_view key, const std::string& value);
+    void InputEnable(const EntityInput&) { active = true; }
+    void InputDisable(const EntityInput&) { active = false; }
+    void InputToggle(const EntityInput&) { active = !active; }
+    void InputSetWeight(const EntityInput& input);
+    float GetCameraWeight(const Vector3& volumeCenter, const Vector3& camera) const;
 };
+
+K_ENTITY(Solid, Name = "PostProcessVolumeEntity", Bases = "Targetname, Kill", Color = "200 170 120",
+    Description = "Camera post processing (exposure, bloom, vignette, grading, sharpening) while the camera is inside the volume, or everywhere when unbound. Only the settings given a value are overridden.",
+    Components = "PostProcessVolume")
+
+void RegisterPostProcessVolumeSystems(SystemScheduler& systems);

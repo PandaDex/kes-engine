@@ -285,6 +285,15 @@ namespace
         return false;
     }
 
+    bool CollectOverlapCallback(b3ShapeId shape, void* context)
+    {
+        auto* out = static_cast<std::vector<ColliderHandle>*>(context);
+        const ColliderHandle handle = HandleOf(shape);
+        if (handle != 0 && std::find(out->begin(), out->end(), handle) == out->end())
+            out->push_back(handle);
+        return true;
+    }
+
     struct ClosestCastContext
     {
         ColliderHandle ignore = 0;
@@ -1300,6 +1309,21 @@ bool CollisionWorld::CheckBox(const Vector3& position, const Vector3& halfExtent
                 corners[count++] = { x, y, z };
     const b3ShapeProxy proxy = { corners, 8, 0.0f };
     return impl->Overlaps(position, proxy, ignore);
+}
+
+size_t CollisionWorld::OverlapBox(const Vector3& position, const Vector3& halfExtents, std::vector<ColliderHandle>& outColliders) const
+{
+    KES_ZONE_FN(PHYSICS);
+    b3Vec3 corners[8];
+    int count = 0;
+    for (float x : { -halfExtents.x, halfExtents.x })
+        for (float y : { -halfExtents.y, halfExtents.y })
+            for (float z : { -halfExtents.z, halfExtents.z })
+                corners[count++] = { x, y, z };
+    const b3ShapeProxy proxy = { corners, 8, 0.0f };
+    const size_t before = outColliders.size();
+    b3World_OverlapShape(impl->world, b3ToPos(ToB3(position)), &proxy, MakeQueryFilter(false), CollectOverlapCallback, &outColliders);
+    return outColliders.size() - before;
 }
 
 bool CollisionWorld::CheckSphere(const Vector3& position, float radius, ColliderHandle ignore) const

@@ -78,20 +78,22 @@ Callbacks, set before `EngineStart`:
 Call before `EngineStart`.
 
 ```cpp
-template<typename T>
-void EngineRegisterEntityClass(EngineApp& app, const std::string& className);
-void EngineRegisterEntityClass(EngineApp& app, const std::string& className, EntityFactoryFunction factory);
+void EngineRegisterEntityClass(EngineApp& app, EntityClass entityClass);
 ```
 
-Lets maps create `T` by class name. The template needs `T` to be default constructible; use the factory form otherwise. `EntityFactoryFunction` is `std::function<Entity*(EntityManager&, GameContext&)>`.
+Adds a class made in code: a name, whether it is solid, its components and default keys. Classes declared with `K_ENTITY` register themselves and don't need this.
 
 ```cpp
-template<typename T>
-void EngineRegisterPlayerClass(EngineApp& app, const std::string& className);
 void EngineSetPlayerClass(EngineApp& app, const std::string& className);
 ```
 
-Registers `T` and makes it the player class. `T` is constructed from `(Camera&, InputState&)`, `(InputState&)` or `()`, whichever it supports.
+The class the world spawns as the player. The default is `EnginePlayerEntity`.
+
+```cpp
+void EngineAddSystem(EngineApp& app, SystemDesc system);
+```
+
+Adds a system that runs every fixed step or frame in its phase. A system with the name of an engine system replaces it. See [Entities](entity.md#systemscheduler).
 
 ```cpp
 template<typename T>

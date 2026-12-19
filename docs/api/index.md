@@ -23,7 +23,7 @@ The engine owns the main loop and every system. Game code runs in two places:
 | [Engine](engine.md) | `engine.h` | `EngineApp`, startup, the loop, maps, input modes, pause |
 | [World](world.md) | `world.h` | owner of the level's systems |
 | [GameContext](game-context.md) | `game_context.h` | what an entity sees of the engine |
-| [Entity](entity.md) | `entity.h`, `entity_manager.h` | base class and the entity list |
+| [Entities (ECS)](entity.md) | `entity_world.h` | entities, components, queries and systems |
 | [Built-in entities](built-in-entities.md) | `ent_*.h` | the player, models, lights and other engine entities |
 | [MapScript](map-script.md) | `map_script.h` | output → input links |
 | [Scene](scene.md) | `scene.h` | render objects, lights, decals, sky, fog, post processing |

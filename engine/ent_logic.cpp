@@ -1,55 +1,23 @@
 #include "ent_logic.h"
-#include "entity_property_utils.h"
+#include "entity_world.h"
+#include "game_context.h"
+#include "text_parse_utils.h"
 
-bool LogicRelayEntity::ApplyProperty(const std::string& name, const std::string& value)
+bool LogicRelayComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    if (name == "StartDisabled")
-    {
-        enabled = !entityprops::ParseBool(value, !enabled);
-        return true;
-    }
-    return Entity::ApplyProperty(name, value);
+    (void)key;
+    enabled = !textparse::ParseBool(value, !enabled);
+    return true;
 }
 
-const MapScriptPorts& LogicRelayEntity::GetMapScriptPorts() const
+void LogicRelayComponent::InputTrigger(const EntityInput& input)
 {
-    static const MapScriptPorts ports = {
-        { { "Trigger" }, { "Enable" }, { "Disable" }, { "Toggle" } },
-        { { "OnTrigger" } },
-    };
-    return ports;
+    if (enabled && input.game && input.game->entities)
+        input.game->entities->FireOutput(input.self, "OnTrigger", input.activator, input.value);
 }
 
-bool LogicRelayEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
+void LogicAutoComponent::OnSpawn(const EntityContext& context)
 {
-    if (input == "Trigger")
-    {
-        if (enabled)
-            FireOutput("OnTrigger", call.activator, call.value);
-        return true;
-    }
-    if (input == "Enable" || input == "Disable" || input == "Toggle")
-    {
-        enabled = input == "Enable" || (input == "Toggle" && !enabled);
-        return true;
-    }
-    return false;
-}
-
-void LogicAutoEntity::Start()
-{
-    FireOutput("OnMapSpawn");
-}
-
-const MapScriptPorts& LogicAutoEntity::GetMapScriptPorts() const
-{
-    static const MapScriptPorts ports = { {}, { { "OnMapSpawn" } } };
-    return ports;
-}
-
-bool LogicAutoEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    (void)input;
-    (void)call;
-    return false;
+    if (context.game && context.game->entities)
+        context.game->entities->FireOutput(context.self, "OnMapSpawn");
 }

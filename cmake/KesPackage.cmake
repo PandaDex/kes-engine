@@ -163,6 +163,43 @@ function(_kes_add_project_settings target project_file content_dir)
     set(_kes_entity_dir "${_entity_dir}" PARENT_SCOPE)
 endfunction()
 
+# Registration code for the K_COMPONENT / K_ENTITY(Components=) markup, rebuilt when a header changes, appears or goes away.
+function(kes_generate_entity_types target)
+    cmake_parse_arguments(ARG "AUTO_REGISTER" "FUNCTION" "SCAN;REF" ${ARGN})
+    set(_out "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}_entity_types.gen.cpp")
+    set(_args --cpp "${_out}" --cpp-function "${ARG_FUNCTION}")
+    if(ARG_AUTO_REGISTER)
+        list(APPEND _args --auto-register)
+    endif()
+    set(_inputs "")
+    foreach(_path IN LISTS ARG_REF ARG_SCAN)
+        if(IS_DIRECTORY "${_path}")
+            file(GLOB_RECURSE _headers CONFIGURE_DEPENDS "${_path}/*.h" "${_path}/*.hpp")
+            list(APPEND _inputs ${_headers})
+        else()
+            list(APPEND _inputs "${_path}")
+        endif()
+    endforeach()
+    list(SORT _inputs)
+    # Rewritten only when the list changes, so a removed or moved header still makes the stamp stale.
+    set(_manifest "${_out}.inputs")
+    list(JOIN _inputs "\n" _manifest_body)
+    file(CONFIGURE OUTPUT "${_manifest}" CONTENT "${_manifest_body}\n" @ONLY)
+    set(_deps dec-gen "${_manifest}" ${_inputs})
+    foreach(_ref IN LISTS ARG_REF)
+        list(APPEND _args --ref "${_ref}")
+    endforeach()
+    # The stamp is the output: dec-gen leaves an unchanged .cpp alone, so it isn't recompiled.
+    add_custom_command(OUTPUT "${_out}.stamp"
+        BYPRODUCTS "${_out}"
+        COMMAND dec-gen ${_args} ${ARG_SCAN}
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_out}.stamp"
+        DEPENDS ${_deps}
+        COMMENT "Generating ${target}'s entity types"
+        VERBATIM)
+    target_sources(${target} PRIVATE "${_out}" "${_out}.stamp")
+endfunction()
+
 function(kes_add_game target)
     cmake_parse_arguments(ARG "NO_PACKAGE" "CONTENT_DIR;CONFIG_DIR;GDK_DIR;PROJECT_FILE;ENTITY_SOURCE_DIR" "EXTRA_CONTENT_DIRS" ${ARGN})
     if(NOT ARG_CONTENT_DIR)
@@ -188,6 +225,12 @@ function(kes_add_game target)
                 "${ARG_ENTITY_SOURCE_DIR}"
             COMMENT "Generating ${_kes_name}'s entity definitions (${_dec_name}.dec)"
             VERBATIM)
+    endif()
+
+    if(EXISTS "${ARG_ENTITY_SOURCE_DIR}" AND TARGET dec-gen)
+        string(MAKE_C_IDENTIFIER "${target}" _entity_types_name)
+        kes_generate_entity_types(${target} AUTO_REGISTER FUNCTION "Register_${_entity_types_name}_EntityTypes"
+            REF "${CMAKE_SOURCE_DIR}/engine" SCAN "${ARG_ENTITY_SOURCE_DIR}")
     endif()
 
     set(_engine_assets "${CMAKE_SOURCE_DIR}/engine/assets")

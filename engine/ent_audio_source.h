@@ -1,13 +1,13 @@
 #pragma once
 #include <string>
-#include "entity.h"
-#include "map_script.h"
+#include <string_view>
 #include "audio_system.h"
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 
-K_ENTITY(Point, Bases = "Targetname, Kill", Color = "255 150 0", Size = "-6 -6 -6, 6 6 6", Description = "Plays a sound.")
-class AudioSourceEntity : public Entity
-    , public IMapScriptable
+struct AudioSourceComponent
 {
+    K_COMPONENT(AudioSource)
     K_KEY(Sound, sound, Label = "Sound", Help = "Sound asset (.snd)")
     K_KEY(Volume, float, Label = "Volume", Default = 1)
     K_KEY(Pitch, float, Label = "Pitch", Default = 1)
@@ -23,33 +23,6 @@ class AudioSourceEntity : public Entity
     K_INPUT(Stop, Help = "Stop the sound.")
     K_INPUT(Toggle, Help = "Play if stopped, stop if playing.")
 
-public:
-    AudioSourceEntity(const char* soundFile = nullptr, bool spatial = true);
-
-    void Start() override;
-    void Update(float dt) override;
-    void Teleport(const Vector3& newPosition) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-
-    void SetPosition(const Vector3& newPosition) { Teleport(newPosition); }
-    const Vector3& GetPosition() const { return Position; }
-
-    void SetAttenuation(float value) { attenuation = value; }
-    void SetVolume(float value) { volume = value; }
-    void SetPitch(float value) { pitch = value; }
-    void SetLoop(bool value) { loop = value; }
-    void SetSpatial(bool value) { spatial = value; }
-    void SetSoundFile(const char* path) { soundFile = path ? path : ""; }
-
-    void Play();
-    void Stop();
-    bool IsPlaying() const;
-    const MapScriptPorts& GetMapScriptPorts() const override;
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override;
-
-private:
-    void OnDestroy() override;
-
     std::string soundFile;
     float attenuation = 1.0f;
     float volume = 1.0f;
@@ -59,5 +32,24 @@ private:
     bool spatial = true;
     SpatialSourceOptions spatialOptions;
     AudioBus bus = AudioBus::Effects;
-    AudioVoiceId voiceId = 0;
+    AudioVoiceId voice = 0;
+    std::string playingFile;
+
+    bool ApplyKey(std::string_view key, const std::string& value);
+    void OnSpawn(const EntityContext& context);
+    void OnTeleport(const EntityContext& context);
+    void OnKeysChanged(const EntityContext& context);
+    void OnDestroy(const EntityContext& context) { Stop(context.game); }
+    void InputPlay(const EntityInput& input) { Play(input.game, input.world, input.self); }
+    void InputStop(const EntityInput& input) { Stop(input.game); }
+    void InputToggle(const EntityInput& input);
+
+    void Play(GameContext* game, EcsWorld& world, EntityHandle self);
+    void Stop(GameContext* game);
+    bool IsPlaying(const GameContext* game) const;
 };
+
+K_ENTITY(Point, Name = "AudioSourceEntity", Bases = "Targetname, Kill", Color = "255 150 0", Size = "-6 -6 -6, 6 6 6", Description = "Plays a sound.",
+    Components = "AudioSource")
+
+void RegisterAudioSourceSystems(SystemScheduler& systems);

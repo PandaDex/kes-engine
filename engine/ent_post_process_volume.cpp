@@ -1,22 +1,12 @@
 #include "ent_post_process_volume.h"
-#include "camera.h"
-#include "entity_property_utils.h"
-#include "game_context.h"
 #include <algorithm>
 #include <cmath>
+#include "camera.h"
+#include "entity_components.h"
+#include "game_context.h"
+#include "text_parse_utils.h"
 
-void PostProcessVolumeEntity::Start()
-{
-    Submit();
-}
-
-void PostProcessVolumeEntity::Update(float dt)
-{
-    (void)dt;
-    Submit();
-}
-
-bool PostProcessVolumeEntity::ApplyProperty(const std::string& name, const std::string& value)
+bool PostProcessVolumeComponent::ApplyKey(std::string_view name, const std::string& value)
 {
     PostProcessSettings& s = layer.settings;
     // An empty value leaves the setting to the layers below.
@@ -61,7 +51,7 @@ bool PostProcessVolumeEntity::ApplyProperty(const std::string& name, const std::
         {
             if (empty)
                 return true;
-            *field.value = std::clamp(entityprops::ParseFloat(value, *field.value), field.minValue, field.maxValue);
+            *field.value = std::clamp(textparse::ParseFloat(value, *field.value), field.minValue, field.maxValue);
             layer.overrides |= field.bit;
             return true;
         }
@@ -71,7 +61,7 @@ bool PostProcessVolumeEntity::ApplyProperty(const std::string& name, const std::
     {
         if (empty)
             return true;
-        s.autoExposure = entityprops::ParseBool(value, s.autoExposure);
+        s.autoExposure = textparse::ParseBool(value, s.autoExposure);
         layer.overrides |= PostProcessOverride_AutoExposure;
         return true;
     }
@@ -94,7 +84,7 @@ bool PostProcessVolumeEntity::ApplyProperty(const std::string& name, const std::
         {
             if (empty)
                 return true;
-            const Vector3 v = entityprops::ParseVector3(value, { field.value[0], field.value[1], field.value[2] });
+            const Vector3 v = textparse::ParseVector3(value, { field.value[0], field.value[1], field.value[2] });
             field.value[0] = v.x;
             field.value[1] = v.y;
             field.value[2] = v.z;
@@ -106,50 +96,54 @@ bool PostProcessVolumeEntity::ApplyProperty(const std::string& name, const std::
     {
         if (empty)
             return true;
-        const int index = static_cast<int>(entityprops::ParseFloat(value, static_cast<float>(s.tonemapper)));
+        const int index = static_cast<int>(textparse::ParseFloat(value, static_cast<float>(s.tonemapper)));
         s.tonemapper = static_cast<Tonemapper>(std::clamp(index, 0, static_cast<int>(Tonemapper::Count) - 1));
         layer.overrides |= PostProcessOverride_Tonemapper;
         return true;
     }
     if (name == "Priority")
     {
-        layer.priority = static_cast<int32_t>(entityprops::ParseFloat(value, static_cast<float>(layer.priority)));
+        layer.priority = static_cast<int32_t>(textparse::ParseFloat(value, static_cast<float>(layer.priority)));
         return true;
     }
     if (name == "Weight")
     {
-        layer.weight = std::clamp(entityprops::ParseFloat(value, layer.weight), 0.0f, 1.0f);
+        layer.weight = std::clamp(textparse::ParseFloat(value, layer.weight), 0.0f, 1.0f);
         return true;
     }
     if (name == "BlendDistance")
     {
-        blendDistance = std::max(entityprops::ParseFloat(value, blendDistance), 0.0f);
+        blendDistance = std::max(textparse::ParseFloat(value, blendDistance), 0.0f);
         return true;
     }
-    if (name == "Unbound" || name == "Global")
+    if (name == "Unbound")
     {
-        unbound = entityprops::ParseBool(value, unbound);
+        unbound = textparse::ParseBool(value, unbound);
         return true;
     }
-    if (name == "Size" || name == "Scale")
+    if (name == "Size")
     {
-        size = entityprops::ParseVector3(value, size);
+        size = textparse::ParseVector3(value, size);
         return true;
     }
-    if (name == "Active" || name == "Enabled")
+    if (name == "Active")
     {
-        active = entityprops::ParseBool(value, active);
+        active = textparse::ParseBool(value, active);
         return true;
     }
-    return Entity::ApplyProperty(name, value);
+    return false;
 }
 
-float PostProcessVolumeEntity::ComputeCameraWeight() const
+void PostProcessVolumeComponent::InputSetWeight(const EntityInput& input)
+{
+    layer.weight = std::clamp(textparse::ParseFloat(std::string(input.value), layer.weight), 0.0f, 1.0f);
+}
+
+float PostProcessVolumeComponent::GetCameraWeight(const Vector3& volumeCenter, const Vector3& camera) const
 {
     if (unbound)
         return 1.0f;
-    const Vector3 cameraPosition = CameraGetPosition(*game->mainCamera);
-    const Vector3 delta = cameraPosition - Position;
+    const Vector3 delta = camera - volumeCenter;
     // Distance from the camera to the box (0 inside).
     const float dx = std::max(std::fabs(delta.x) - std::fabs(size.x) * 0.5f, 0.0f);
     const float dy = std::max(std::fabs(delta.y) - std::fabs(size.y) * 0.5f, 0.0f);
@@ -162,33 +156,25 @@ float PostProcessVolumeEntity::ComputeCameraWeight() const
     return 1.0f - distance / blendDistance;
 }
 
-void PostProcessVolumeEntity::Submit()
+void RegisterPostProcessVolumeSystems(SystemScheduler& systems)
 {
-    if (!active || !game || !game->scene || !game->mainCamera || layer.overrides == 0)
-        return;
-    const float weight = layer.weight * ComputeCameraWeight();
-    if (weight <= 0.0f)
-        return;
-    PostProcessLayer submitted = layer;
-    submitted.weight = weight;
-    game->scene->SubmitPostProcessLayer(submitted);
-}
-
-const MapScriptPorts& PostProcessVolumeEntity::GetMapScriptPorts() const
-{
-    static const MapScriptPorts ports = { { { "Enable" }, { "Disable" }, { "Toggle" }, { "SetWeight", "float" } }, {} };
-    return ports;
-}
-
-bool PostProcessVolumeEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
-{
-    if (input == "SetWeight")
-    {
-        layer.weight = std::clamp(entityprops::ParseFloat(call.value, layer.weight), 0.0f, 1.0f);
-        return true;
-    }
-    if (input != "Enable" && input != "Disable" && input != "Toggle")
-        return false;
-    active = input == "Enable" || (input == "Toggle" && !active);
-    return true;
+    systems.Add({ "PostProcessVolumes", SystemPhase::RenderSync, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            GameContext* game = context.game;
+            if (!game || !game->scene || !game->mainCamera)
+                return;
+            const Vector3 camera = CameraGetPosition(*game->mainCamera);
+            for (auto [entity, transform, volume] : ecs.Query<const TransformComponent, const PostProcessVolumeComponent>())
+            {
+                if (!volume.active || volume.layer.overrides == 0)
+                    continue;
+                const float weight = volume.layer.weight * volume.GetCameraWeight(transform.position, camera);
+                if (weight <= 0.0f)
+                    continue;
+                PostProcessLayer submitted = volume.layer;
+                submitted.weight = weight;
+                game->scene->SubmitPostProcessLayer(submitted);
+            }
+        },
+        { "ActiveCamera" } });
 }

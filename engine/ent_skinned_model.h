@@ -1,7 +1,9 @@
 #pragma once
 #include <string>
 #include <vector>
-#include "entity.h"
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
+#include "entity_components.h"
 #include "animator.h"
 #include "animation_clip.h"
 #include "animation_graph.h"
@@ -12,29 +14,26 @@
 #include "scene.h"
 
 // Material.<slot> wins over the slot's .mdl material, which wins over Material, then the model default.
-K_ENTITY(Point, Name = "StaticMeshEntity", Bases = "Targetname, Angles, RigidBody, Occlusion", Color = "200 120 255",
-    Size = "-16 -16 -16, 16 16 16", Description = "Model without animation (.mdl).", Exclude = "AnimGraph, AnimClip")
-K_ENTITY(Point, Bases = "Targetname, Angles, RigidBody, Occlusion", Color = "220 100 255", Size = "-16 -16 -16, 16 16 16",
-    Description = "Animated model (.mdl with bones).")
-class SkinnedModelEntity : public Entity
+struct ModelComponent
 {
-    K_KEY(Model, studio, Label = "Model", Help = "Mesh asset (.mdl)")
-    K_KEY(Material, material, Label = "Material", Help = "Material asset (.mat) for parts whose slot has no material")
+    K_COMPONENT(Model)
+    K_KEY(Model, studio, Label = "Model", Help = "Mesh asset (.mdl)", Aliases = "Mesh")
+    K_KEY(Material, material, Label = "Material", Help = "Material asset (.mat) for parts whose slot has no material", Aliases = "MaterialFile")
     K_KEY(Scale, vector, Label = "Scale", Default = "1 1 1")
     K_KEY(AnimGraph, animgraph, Label = "Animation Graph", Help = "Animation graph asset (.ag)")
-    K_KEY(AnimClip, animation, Label = "Animation Clip", Help = "Clip to play without a graph (.anim)")
+    K_KEY(AnimClip, animation, Label = "Animation Clip", Help = "Clip to play without a graph (.anim)", Aliases = "Animation")
     K_KEY(Collider, choices, Label = "Collider", Default = "", Help = "Collider fitted to the mesh bounds.", Choices = { "" : "None", "Box" : "Box", "Sphere" : "Sphere" })
     K_KEY(ReceiveDecals, choices, Label = "Receive Decals", Default = "", Help = "Default: models without bones receive decals, animated ones don't.",
         Choices = { "" : "Default", "1" : "Yes", "0" : "No" })
 
-public:
-    void Start() override;
-    void Update(float dt) override;
-    void FixedUpdate(float fixedDt) override;
-    void Teleport(const Vector3& newPosition) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-    bool OwnsCollider(ColliderHandle handle) const override;
-    void OnDestroy() override;
+    bool ApplyKey(std::string_view key, const std::string& value);
+    bool ApplyOtherKey(std::string_view key, const std::string& value);
+    void OnSpawn(const EntityContext& context);
+    void OnTeleport(const EntityContext& context);
+    void OnKeysChanged(const EntityContext& context);
+    void OnDestroy(const EntityContext& context);
+    void Update(float dt);
+    void FixedUpdate(float fixedDt);
 
     void SetModelPath(const std::string& path);
     void SetMaterialPath(const std::string& path);
@@ -72,7 +71,6 @@ public:
     bool SetChildAnimInt(const std::string& child, const std::string& name, int value);
     bool SetChildAnimTrigger(const std::string& child, const std::string& name);
 
-private:
     void RefreshAssetHandles();
     const AnimationGraphData* ResolveAnimationGraph();
     bool ResolveBlendTree();
@@ -84,27 +82,29 @@ private:
     const AnimationClipData* ResolveAnimationClipHandle(const std::string& path, AnimationClipHandle& handle, std::string& cachedPath);
     void SyncSceneObject(float dt);
     void CreateCollider();
+    void CreateColliderShapes();
     void DestroyColliders();
     void CreateChildParts(ModelHandle parentModel, int parentPart, int depth);
     void DestroyChildParts();
     void UpdateChildParts(const KModelData& model, const std::vector<AnimationTransform>& pose, float dt);
 
     void ApplyOcclusionSettings();
+    Vector3& Pos() const { return world->Get<TransformComponent>(self)->position; }
+    Vector3& Rot() const { return world->Get<TransformComponent>(self)->rotation; }
 
+    // Never a pointer to the transform: pools move components.
+    GameContext* game = nullptr;
+    EcsWorld* world = nullptr;
+    EntityHandle self;
     uint32_t objectId = 0;
     OccluderMode occluder = OccluderMode::Auto;
     bool occlusionCulled = true;
     int receiveDecals = -1; // -1: only models without bones
     std::string colliderShape;
     ColliderHandle collider = 0;
-    RigidBodyDesc body = MakeStaticDesc();
-
-    static RigidBodyDesc MakeStaticDesc()
-    {
-        RigidBodyDesc desc;
-        desc.motion = ColliderMotion::Static;
-        return desc;
-    }
+    RigidBodyDesc body = RigidBodyComponent::StaticDesc();
+    uint32_t bodyRevision = 0;
+    bool collidersStale = false;
     Vector3 scale = { 1.0f, 1.0f, 1.0f };
     std::string modelPath;
     std::string materialPath;
@@ -184,3 +184,11 @@ private:
     ModelHandle childPartsModel = 0;
     std::vector<float> rootWorldScratch;
 };
+
+K_ENTITY(Point, Name = "StaticMeshEntity", Bases = "Targetname, Angles, RigidBody, Occlusion", Color = "200 120 255",
+    Size = "-16 -16 -16, 16 16 16", Description = "Model without animation (.mdl).", Exclude = "AnimGraph, AnimClip",
+    Components = "Model, RigidBody, Occlusion")
+K_ENTITY(Point, Name = "SkinnedModelEntity", Bases = "Targetname, Angles, RigidBody, Occlusion", Color = "220 100 255",
+    Size = "-16 -16 -16, 16 16 16", Description = "Animated model (.mdl with bones).", Components = "Model, RigidBody, Occlusion")
+
+void RegisterModelSystems(SystemScheduler& systems);

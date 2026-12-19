@@ -76,7 +76,6 @@ add_library(engine ${_kes_engine_type}
     "ent_player.h"
     "ent_player.cpp"
     "ent_player_start.h"
-    "ent_player_start.cpp"
     "ent_skinned_model.h"
     "ent_skinned_model.cpp"
     "ent_trigger.h"
@@ -105,14 +104,20 @@ add_library(engine ${_kes_engine_type}
     "ent_decal.cpp"
     "ent_post_process_volume.h"
     "ent_post_process_volume.cpp"
-    "entity_property_utils.h"
+    "ecs_component.h"
+    "ecs_pool.h"
+    "ecs_query.h"
+    "ecs_world.h"
+    "ecs_world.cpp"
+    "ecs_scheduler.h"
+    "ecs_scheduler.cpp"
+    "ecs_reflection.h"
+    "ecs_reflection.cpp"
     "text_parse_utils.h"
-    "entity.h"
-    "entity.cpp"
-    "entity_manager.h"
-    "entity_manager.cpp"
-    "entity_factory_registry.h"
-    "entity_factory_registry.cpp"
+    "entity_components.h"
+    "entity_components.cpp"
+    "entity_world.h"
+    "entity_world.cpp"
     "guid.h"
     "guid.cpp"
     "map_script.h"
@@ -280,6 +285,7 @@ add_dependencies(engine engine_shaders)
 
 set_property(TARGET engine PROPERTY CXX_STANDARD 20)
 kes_target_warnings(engine)
+kes_generate_entity_types(engine FUNCTION RegisterEngineEntityTypes SCAN "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # PUBLIC: headers such as file_paths.h branch on these.
 target_compile_definitions(engine PUBLIC ${KES_PLATFORM_DEFINITIONS})

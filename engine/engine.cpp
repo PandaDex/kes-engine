@@ -648,14 +648,19 @@ void EngineLoadMap(EngineApp& app, const std::string& mapName)
         app.world.QueueMapLoad(mapName);
 }
 
-void EngineRegisterEntityClass(EngineApp& app, const std::string& className, EntityFactoryFunction factory)
+void EngineRegisterEntityClass(EngineApp& app, EntityClass entityClass)
 {
-    app.world.RegisterEntityClass(className, std::move(factory));
+    app.world.RegisterEntityClass(std::move(entityClass));
 }
 
 void EngineSetPlayerClass(EngineApp& app, const std::string& className)
 {
     app.world.SetPlayerClassName(className);
+}
+
+void EngineAddSystem(EngineApp& app, SystemDesc system)
+{
+    app.world.GetEntities().GetSystems().Add(std::move(system));
 }
 
 void EngineSetInputMode(EngineApp& app, InputMode mode)

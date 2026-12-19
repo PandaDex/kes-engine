@@ -1,8 +1,8 @@
 #include "game_context.h"
 #include "audio_system.h"
 #include "ent_camera.h"
+#include "entity_world.h"
 #include "world.h"
-#include "entity.h"
 #include <cctype>
 #include <cstdlib>
 #include <vector>
@@ -90,6 +90,12 @@ namespace
 
         return args;
     }
+
+    // The view is taken from the transform, so a camera without one can't drive it.
+    bool IsUsableCamera(const EntityWorld* entities, EntityHandle camera)
+    {
+        return entities && entities->Get<CameraComponent>(camera) && entities->Get<TransformComponent>(camera);
+    }
 }
 
 void GameContext::Play2DSound(const char* soundFile, float volume, float pitch)
@@ -113,53 +119,35 @@ bool GameContext::LoadMap(const char* mapName)
     return true;
 }
 
-bool GameContext::SetActiveCameraEntity(uint64_t entityId)
+bool GameContext::SetActiveCamera(EntityHandle camera)
 {
-    if (entityId == 0)
+    if (!camera.IsValid())
     {
-        activeCameraEntityId = 0;
+        activeCamera = {};
         return true;
     }
-
-    if (!entities)
+    if (!IsUsableCamera(entities, camera))
         return false;
-
-    CameraEntity* cameraEntity = dynamic_cast<CameraEntity*>(entities->GetEntityById(entityId));
-    if (!cameraEntity)
-        return false;
-
-    activeCameraEntityId = entityId;
+    activeCamera = camera;
     if (mainCamera)
-        cameraEntity->ApplyToCamera(*mainCamera);
+        ApplyCameraEntity(*entities, camera, *mainCamera);
     return true;
 }
 
 bool GameContext::SetActiveCameraByTag(const std::string& tag)
 {
-    CameraEntity* cameraEntity = GetEntityOfClassWithTag<CameraEntity>(tag);
-    if (!cameraEntity)
+    if (!entities)
         return false;
-
-    return SetActiveCameraEntity(cameraEntity->GetEntityId());
+    const EntityHandle camera = entities->FindFirstWithTag<CameraComponent>(tag);
+    return camera.IsValid() && SetActiveCamera(camera);
 }
 
-CameraEntity* GameContext::GetActiveCameraEntity()
+EntityHandle GameContext::GetActiveCamera() const
 {
-    if (!entities || activeCameraEntityId == 0)
-        return nullptr;
-
-    return dynamic_cast<CameraEntity*>(entities->GetEntityById(activeCameraEntityId));
+    return IsUsableCamera(entities, activeCamera) ? activeCamera : EntityHandle{};
 }
 
-const CameraEntity* GameContext::GetActiveCameraEntity() const
-{
-    if (!entities || activeCameraEntityId == 0)
-        return nullptr;
-
-    return dynamic_cast<const CameraEntity*>(entities->GetEntityById(activeCameraEntityId));
-}
-
-bool GameContext::ExecuteCommand(const std::string& command, Entity* self, Entity* other)
+bool GameContext::ExecuteCommand(const std::string& command, EntityHandle self, EntityHandle other)
 {
     (void)self;
     (void)other;

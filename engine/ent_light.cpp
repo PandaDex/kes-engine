@@ -1,177 +1,94 @@
 #include "ent_light.h"
-#include "entity_property_utils.h"
+#include "entity_components.h"
 #include "game_context.h"
+#include "text_parse_utils.h"
 
-LightEntity::LightEntity(LightType type)
+bool LightComponent::ApplyKey(std::string_view key, const std::string& value)
 {
-    lightData.type = type;
-}
-
-LightEntity::~LightEntity()
-{
-}
-
-void LightEntity::Start()
-{
-    // Unless the map says otherwise, directional and spot lights cast
-    // shadows; point lights don't (six shadow passes each).
-    if (!castShadowsSet)
-        lightData.castShadows = lightData.type != LightType::Point;
-    SyncLightTransformFromEntity();
-    if (game && game->scene)
+    if (key == "Type")
     {
-        lightId = game->scene->CreateLight(lightData);
-    }
-}
-
-void LightEntity::Update(float dt)
-{
-    (void)dt;
-    SyncLightTransformFromEntity();
-    if (game && game->scene)
-    {
-        Light* liveLight = game->scene->FindLight(lightId);
-        if (liveLight)
-        {
-            const uint32_t existingId = liveLight->id;
-            *liveLight = lightData;
-            liveLight->id = existingId;
-        }
-    }
-}
-
-void LightEntity::Teleport(const Vector3& newPosition)
-{
-    Entity::Teleport(newPosition);
-    SyncLightTransformFromEntity();
-}
-
-void LightEntity::SetPosition(float x, float y, float z)
-{
-    Position = { x, y, z };
-    SyncLightTransformFromEntity();
-}
-
-void LightEntity::SetRotation(float pitch, float yaw, float roll)
-{
-    Rotation = { pitch, yaw, roll };
-    SyncLightTransformFromEntity();
-}
-
-void LightEntity::SetColor(float r, float g, float b)
-{
-    lightData.color[0] = r;
-    lightData.color[1] = g;
-    lightData.color[2] = b;
-}
-
-void LightEntity::SetIntensity(float intensity)
-{
-    lightData.intensity = intensity;
-}
-
-void LightEntity::SetRange(float range)
-{
-    lightData.range = range;
-}
-
-void LightEntity::SetSpotAngle(float angle)
-{
-    lightData.spotAngle = angle;
-}
-
-void LightEntity::SetActive(bool active)
-{
-    lightData.active = active;
-}
-
-bool LightEntity::ApplyProperty(const std::string& name, const std::string& value)
-{
-    if (name == "Type")
-    {
-        const std::string type = entityprops::ParseString(value);
+        const std::string type = textparse::ParseString(value);
         if (type == "Directional")
-            lightData.type = LightType::Directional;
+            data.type = LightType::Directional;
         else if (type == "Point")
-            lightData.type = LightType::Point;
+            data.type = LightType::Point;
         else if (type == "Spot")
-            lightData.type = LightType::Spot;
+            data.type = LightType::Spot;
         else
             return false;
-        return true;
     }
-
-    if (name == "Color")
+    else if (key == "Color")
     {
-        const Vector3 color = entityprops::ParseVector3(value, { lightData.color[0], lightData.color[1], lightData.color[2] });
-        SetColor(color.x, color.y, color.z);
-        return true;
+        const Vector3 color = textparse::ParseVector3(value, { data.color[0], data.color[1], data.color[2] });
+        data.color[0] = color.x;
+        data.color[1] = color.y;
+        data.color[2] = color.z;
     }
-
-    if (name == "Intensity")
+    else if (key == "Intensity")
+        data.intensity = textparse::ParseFloat(value, data.intensity);
+    else if (key == "Range")
+        data.range = textparse::ParseFloat(value, data.range);
+    else if (key == "SpotAngle")
+        data.spotAngle = textparse::ParseFloat(value, data.spotAngle);
+    else if (key == "CastShadows")
     {
-        SetIntensity(entityprops::ParseFloat(value, lightData.intensity));
-        return true;
-    }
-
-    if (name == "Range")
-    {
-        SetRange(entityprops::ParseFloat(value, lightData.range));
-        return true;
-    }
-
-    if (name == "SpotAngle")
-    {
-        SetSpotAngle(entityprops::ParseFloat(value, lightData.spotAngle));
-        return true;
-    }
-
-    if (name == "CastShadows")
-    {
-        // Empty = decide by light type in Start().
-        castShadowsSet = !entityprops::Trim(value).empty();
+        castShadowsSet = !textparse::Trim(value).empty();
         if (castShadowsSet)
-            lightData.castShadows = entityprops::ParseBool(value, lightData.castShadows);
-        return true;
+            data.castShadows = textparse::ParseBool(value, data.castShadows);
     }
-
-    return Entity::ApplyProperty(name, value);
+    else
+        return false;
+    return true;
 }
 
-void LightEntity::SyncLightTransformFromEntity()
+void LightComponent::OnKeysChanged(const EntityContext&)
 {
-    lightData.transform.position = Position;
-    lightData.transform.rotation = Rotation;
+    // Point lights would need six shadow passes each.
+    if (!castShadowsSet)
+        data.castShadows = data.type != LightType::Point;
 }
 
-void LightEntity::OnDestroy()
+void LightComponent::OnSpawn(const EntityContext& context)
 {
-    if (game && game->scene)
+    OnKeysChanged(context);
+    if (const TransformComponent* transform = context.Get<TransformComponent>())
     {
-        game->scene->RemoveLight(lightId);
+        data.transform.position = transform->position;
+        data.transform.rotation = transform->rotation;
     }
+    if (context.game && context.game->scene)
+        sceneLight = context.game->scene->CreateLight(data);
 }
 
-const MapScriptPorts& LightEntity::GetMapScriptPorts() const
+void LightComponent::OnDestroy(const EntityContext& context)
 {
-    static const MapScriptPorts ports = {
-        { { "TurnOn" }, { "TurnOff" }, { "Toggle" }, { "SetIntensity", "float" } },
-        {},
-    };
-    return ports;
+    if (context.game && context.game->scene && sceneLight != 0)
+        context.game->scene->RemoveLight(sceneLight);
+    sceneLight = 0;
 }
 
-bool LightEntity::AcceptInput(const std::string& input, const MapScriptCall& call)
+void LightComponent::InputSetIntensity(const EntityInput& input)
 {
-    if (input == "TurnOn" || input == "TurnOff" || input == "Toggle")
-    {
-        SetActive(input == "TurnOn" || (input == "Toggle" && !lightData.active));
-        return true;
-    }
-    if (input == "SetIntensity")
-    {
-        SetIntensity(entityprops::ParseFloat(call.value, lightData.intensity));
-        return true;
-    }
-    return false;
+    data.intensity = textparse::ParseFloat(std::string(input.value), data.intensity);
+}
+
+void RegisterLightSystems(SystemScheduler& systems)
+{
+    systems.Add({ "Lights", SystemPhase::RenderSync, [](EcsWorld& ecs, const SystemContext& context)
+        {
+            Scene* scene = context.game ? context.game->scene : nullptr;
+            if (!scene)
+                return;
+            for (auto [entity, transform, light] : ecs.Query<const TransformComponent, LightComponent>())
+            {
+                light.data.transform.position = transform.position;
+                light.data.transform.rotation = transform.rotation;
+                if (Light* live = scene->FindLight(light.sceneLight))
+                {
+                    const uint32_t id = live->id;
+                    *live = light.data;
+                    live->id = id;
+                }
+            }
+        } });
 }

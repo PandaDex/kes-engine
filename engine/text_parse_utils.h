@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,41 @@ namespace textparse
         if (end == cleaned.c_str())
             return fallback;
         return parsed;
+    }
+
+    inline double ParseDouble(const std::string& value, double fallback)
+    {
+        const std::string cleaned = ParseString(value);
+        char* end = nullptr;
+        const double parsed = std::strtod(cleaned.c_str(), &end);
+        if (end == cleaned.c_str())
+            return fallback;
+        return parsed;
+    }
+
+    // Whole numbers keep every digit; "2.0", "1e3" or "0x10" go through a double, like the float keys.
+    inline bool TryParseInt(const std::string& value, long long& out)
+    {
+        const std::string cleaned = ParseString(value);
+        const char* start = cleaned.c_str();
+        char* end = nullptr;
+        const long long whole = std::strtoll(start, &end, 10);
+        if (end != start && (*end == '\0' || std::strchr(".eExX", *end) == nullptr))
+        {
+            out = whole;
+            return true;
+        }
+        const double parsed = std::strtod(start, &end);
+        if (end == start || !(parsed > -9223372036854775808.0 && parsed < 9223372036854775808.0))
+            return false;
+        out = static_cast<long long>(parsed);
+        return true;
+    }
+
+    inline long long ParseInt(const std::string& value, long long fallback)
+    {
+        long long parsed = 0;
+        return TryParseInt(value, parsed) ? parsed : fallback;
     }
 
     inline Vector2 ParseVector2(const std::string& value, const Vector2& fallback)

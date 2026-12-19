@@ -96,7 +96,7 @@ Place a `ParticleSystemEntity`:
 | `Scale` | uniform scale |
 | `User.<name>` | initial value of a user parameter |
 
-It follows the entity's position and rotation. Inputs: Activate (resume spawning), Deactivate (stop spawning, live particles finish), Toggle, Restart, Kill (remove every particle), SetUserParameter (`"Heat 2"`). Output: OnFinished, fired when every emitter is done and the last particle has died.
+It follows the entity's position and rotation. Inputs: Activate (resume spawning), Deactivate (stop spawning, live particles finish), Toggle, Restart, ClearParticles (remove every particle; `Kill` destroys the entity as on any other), SetUserParameter (`"Heat 2"`). Output: OnFinished, fired when every emitter is done and the last particle has died.
 
 ## From code
 

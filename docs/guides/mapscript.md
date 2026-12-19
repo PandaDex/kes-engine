@@ -22,69 +22,56 @@ A link is set up on the **Outputs** tab of an entity's properties in the editor:
 
 Links point at the target's GUID, which every entity gets when it's placed. Renaming entities doesn't break links.
 
-## Making an entity scriptable
+## Ports on components
 
-Implement `IMapScriptable` next to `Entity`:
+Inputs and outputs are declared on components with `K_INPUT` / `K_OUTPUT`. An input is handled by a member function named `Input` + the input's name:
 
 ```cpp
-class DoorEntity : public Entity, public IMapScriptable
+struct DoorComponent
 {
+    K_COMPONENT(Door)
     K_INPUT(Open)
     K_INPUT(Close)
     K_OUTPUT(OnOpened)
 
-public:
-    const MapScriptPorts& GetMapScriptPorts() const override
-    {
-        static const MapScriptPorts ports = {
-            { { "Open" }, { "Close" } },   // inputs
-            { { "OnOpened" } },            // outputs
-        };
-        return ports;
-    }
+    bool open = false;
 
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override
+    void InputOpen(const EntityInput& input)
     {
-        if (input == "Open")
-        {
-            Open();
-            FireOutput("OnOpened", call.activator);
-            return true;
-        }
-        if (input == "Close")
-        {
-            Close();
-            return true;
-        }
-        return false;   // logged as unhandled
+        open = true;
+        input.game->entities->FireOutput(input.self, "OnOpened", input.activator);
     }
+    void InputClose(const EntityInput&) { open = false; }
 };
 ```
 
-List the same ports with `K_INPUT` / `K_OUTPUT` and regenerate the `.dec` (see [Editor definitions](entities.md#editor-definitions)) so they appear in the editor.
+The generated code routes each input to the components that declare it; regenerate the `.dec` (see [Editor definitions](entities.md#editor-definitions)) so the ports appear in the editor.
 
-Every scriptable entity also accepts `Kill`, which destroys it.
+Every entity also accepts `Kill`, which destroys it.
 
 ## What an input receives
 
 ```cpp
-struct MapScriptCall
+struct EntityInput
 {
-    Entity* caller;      // the entity whose output fired
-    Entity* activator;   // the entity that started the chain, e.g. the player in a trigger
-    std::string value;   // the link's parameter, or the output's value when that is empty
+    EcsWorld& world;
+    GameContext* game;
+    EntityHandle self;
+    EntityHandle caller;      // the entity whose output fired
+    EntityHandle activator;   // the entity that started the chain, e.g. the player in a trigger
+    std::string_view value;   // the link's parameter, or the output's value when that is empty
 };
 ```
 
-`caller` and `activator` can be null if they were destroyed before a delayed link arrived.
+`caller` and `activator` are invalid if they were destroyed before a delayed link arrived.
 
-Typed inputs (`K_INPUT(SetIntensity, float)`) get their value as a string. Parse it with `entityprops::ParseFloat(call.value, fallback)`.
+Typed inputs (`K_INPUT(SetIntensity, float)`) get their value as a string. Parse it with `textparse::ParseFloat(std::string(input.value), fallback)`.
 
 ## Delivery order
 
-`FireOutput` never calls the target directly. It queues every link of that output, and `World::Update` delivers them after the entity updates, once their delay has passed. An input fired while the queue is being delivered waits until the next update, so a loop of links can't hang a frame.
+`FireOutput` never calls the target directly. It queues every link of that output, and `World::Update` delivers them after the `Update` and `Animation` phases, once their delay has passed. An input fired while the queue is being delivered waits until the next update, so a loop of links can't hang a frame.
 
-Links on entities that don't implement `IMapScriptable`, and links to ports that don't exist, are logged when the map loads.
+Links to entities or ports that don't exist are logged when the map loads.
 
 ## From code
 
@@ -92,18 +79,18 @@ Links on entities that don't implement `IMapScriptable`, and links to ports that
 MapScriptSystem& script = *game->mapScript;
 
 // Send an input straight away, without a link
-script.SendInput(*door, "Open", /*caller*/ this, /*activator*/ player);
+script.SendInput(door, "Open", /*caller*/ self, /*activator*/ player);
 
 // Add a link at runtime
 MapScriptLink link;
 link.output = "OnTrigger";
-link.target = door->GetGuid();
+link.target = game->entities->GetGuid(door);
 link.input = "Open";
 link.delay = 1.5f;
-script.AddLink(relay->GetGuid(), link);
+script.AddLink(game->entities->GetGuid(relay), link);
 ```
 
-Entities created from code get a random GUID. Use `EntityManager::SetEntityGuid` if a link needs to find them by a known one.
+Entities created from code get a random GUID. Use `EntityWorld::SetGuid` if a link needs to find them by a known one.
 
 ## Built-in ports
 
@@ -117,7 +104,7 @@ Entities created from code get a random GUID. Use `EntityManager::SetEntityGuid`
 | `FogVolumeEntity` | Enable, Disable, Toggle | |
 | `PostProcessVolumeEntity` | Enable, Disable, Toggle, SetWeight (float) | |
 | `DecalEntity` | Enable, Disable, Toggle, SetOpacity (float) | |
-| `ParticleSystemEntity` | Activate, Deactivate, Toggle, Restart, Kill, SetUserParameter (string) | OnFinished |
+| `ParticleSystemEntity` | Activate, Deactivate, Toggle, Restart, ClearParticles, SetUserParameter (string) | OnFinished |
 | `LogicRelayEntity` | Trigger, Enable, Disable, Toggle | OnTrigger |
 | `LogicAutoEntity` | | OnMapSpawn |
 

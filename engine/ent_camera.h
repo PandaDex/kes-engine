@@ -1,41 +1,35 @@
 #pragma once
+#include <string>
+#include <string_view>
 #include "camera.h"
-#include "entity.h"
-#include "map_script.h"
+#include "ecs_reflection.h"
+#include "ecs_scheduler.h"
 
-K_ENTITY(Point, Bases = "Targetname, Angles, Kill", Color = "200 200 200", Size = "-8 -8 -8, 8 8 8", Description = "Camera the game can switch to.")
-class CameraEntity : public Entity
-    , public IMapScriptable
+class EntityWorld;
+
+struct CameraComponent
 {
-    K_KEY(Active, boolean, Label = "Active", Default = 0, Help = "Becomes the active camera when the map starts.")
+    K_COMPONENT(Camera)
+    K_KEY(Active, boolean, Label = "Active", Default = 0, Help = "Becomes the active camera when the map starts.", Aliases = "Enabled, AutoActivate")
     K_KEY(PlayerControlled, boolean, Label = "Player Controlled", Default = 0)
     K_INPUT(Activate, Help = "Make this the active camera.")
     K_INPUT(Deactivate, Help = "Stop being the active camera.")
 
-public:
-    CameraEntity() = default;
-    ~CameraEntity() override = default;
-
-    void Start() override;
-    void Update(float dt) override;
-    bool ApplyProperty(const std::string& name, const std::string& value) override;
-
-    void SetActive(bool active);
-    bool WantsToBeActiveOnStart() const { return activateOnStart; }
-    bool IsActive() const;
-    const MapScriptPorts& GetMapScriptPorts() const override;
-    bool AcceptInput(const std::string& input, const MapScriptCall& call) override;
-
-    void SetPlayerControlled(bool enabled);
-    bool IsPlayerControlled() const { return playerControlled; }
-
-    void ApplyToCamera(Camera& camera) const;
-    void SetFromCamera(const Camera& camera);
-    void SetWorldPose(const Vector3& position, const Vector3& rotation);
-
-private:
-    void OnDestroy() override;
-
     bool activateOnStart = true;
     bool playerControlled = false;
+    bool activeKeyApplied = false; // only an applied Active key moves the selection, not other keys
+
+    bool ApplyKey(std::string_view key, const std::string& value);
+    void OnSpawn(const EntityContext& context);
+    void OnKeysChanged(const EntityContext& context);
+    void OnDestroy(const EntityContext& context);
+    void InputActivate(const EntityInput& input) { SetActive(input.Context(), true); }
+    void InputDeactivate(const EntityInput& input) { SetActive(input.Context(), false); }
+    void SetActive(const EntityContext& context, bool active);
 };
+
+K_ENTITY(Point, Name = "CameraEntity", Bases = "Targetname, Angles, Kill", Color = "200 200 200", Size = "-8 -8 -8, 8 8 8",
+    Description = "Camera the game can switch to.", Components = "Camera")
+
+void ApplyCameraEntity(const EntityWorld& entities, EntityHandle camera, Camera& out);
+void RegisterCameraSystems(SystemScheduler& systems);
