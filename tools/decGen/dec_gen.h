@@ -48,7 +48,7 @@ namespace decgen
     {
         Kind kind = Kind::Point;
         std::string name; // .dec class name
-        std::string cppClass;
+        std::string cppClass; // qualified with its namespaces and enclosing classes
         std::vector<std::string> cppBases;
         std::string description;
         std::string group;
@@ -63,6 +63,7 @@ namespace decgen
         std::string file;
         int line = 0;
         bool reference = false; // scanned for inheritance only, not written
+        bool standalone = false; // K_ENTITY with Components=, registered at runtime even when the list is empty
     };
 
     struct Enum

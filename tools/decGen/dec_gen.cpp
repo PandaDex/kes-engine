@@ -499,6 +499,7 @@ namespace decgen
         const Lexed lexed = Lex(text);
         const std::vector<Token>& t = lexed.tokens;
         std::vector<Scope> scopes;
+        std::vector<std::pair<int, std::string>> namespaces; // body depth, name ("" when anonymous)
         std::vector<Macro> pendingClass;
         bool pendingEnum = false;
         Macro pendingProperty;
@@ -511,6 +512,22 @@ namespace decgen
                 return nullptr;
             return &scopes.back().classes;
         };
+        // The generated registration is a global function, so it names types with every enclosing scope.
+        auto qualify = [&](const std::string& name)
+        {
+            std::string prefix;
+            if (!scopes.empty())
+                prefix = scopes.back().cppName;
+            else
+            {
+                for (const auto& entry : namespaces)
+                {
+                    if (!entry.second.empty())
+                        prefix += (prefix.empty() ? "" : "::") + entry.second;
+                }
+            }
+            return prefix.empty() || name.empty() ? name : prefix + "::" + name;
+        };
 
         size_t i = 0;
         while (i < t.size())
@@ -522,6 +539,7 @@ namespace decgen
                 if (m.name == "K_ENTITY" && m.Named("Components"))
                 {
                     Class c = ClassFromMacro(m, file, reference, std::string(), error);
+                    c.standalone = true;
                     if (c.name.empty())
                         error(m.line, "K_ENTITY with Components= needs a Name=");
                     else
@@ -599,6 +617,28 @@ namespace decgen
                     }
                 }
                 continue; // K_VALUE outside an enum and K_STRUCT are ignored
+            }
+
+            if (tok.kind == Tok::Ident && tok.text == "namespace")
+            {
+                // namespace [A::B] { ... }; aliases and using-directives end at ';' or '='
+                size_t j = i + 1;
+                std::string name;
+                while (j < t.size() && t[j].text != "{" && t[j].text != ";" && t[j].text != "=")
+                {
+                    if (t[j].kind == Tok::Ident || t[j].text == "::")
+                        name += t[j].text;
+                    ++j;
+                }
+                if (j < t.size() && t[j].text == "{")
+                {
+                    namespaces.emplace_back(depth + 1, name);
+                    ++depth;
+                    i = j + 1;
+                }
+                else
+                    i = j;
+                continue;
             }
 
             if (tok.kind == Tok::Ident && tok.text == "enum")
@@ -698,11 +738,11 @@ namespace decgen
                     break;
                 Scope scope;
                 scope.depth = depth + 1;
-                scope.cppName = name;
+                scope.cppName = qualify(name);
                 for (const Macro& m : pendingClass)
                 {
                     Class c = ClassFromMacro(m, file, reference, name, error);
-                    c.cppClass = name;
+                    c.cppClass = scope.cppName;
                     c.cppBases = bases;
                     if (!c.components.empty())
                         error(m.line, "Components= is for a K_ENTITY that stands alone, not one on a class");
@@ -731,6 +771,8 @@ namespace decgen
                     haveProperty = false;
                     scopes.pop_back();
                 }
+                if (!namespaces.empty() && namespaces.back().first == depth)
+                    namespaces.pop_back();
                 --depth;
                 ++i;
                 continue;
@@ -884,7 +926,7 @@ namespace decgen
         // Component classes list keys and ports inline, like a hand-written .dec.
         for (Class& c : result.classes)
         {
-            if (c.components.empty())
+            if (!c.standalone)
                 continue;
             for (const std::string& name : c.components)
             {
@@ -925,7 +967,9 @@ namespace decgen
                 const Class* base = nullptr;
                 for (const Class& b : result.classes)
                 {
-                    if (b.cppClass != cppBase || &b == &c)
+                    // Bases are written as in the source; compare the unqualified names.
+                    const size_t scope = b.cppClass.rfind("::");
+                    if (b.cppClass.compare(scope == std::string::npos ? 0 : scope + 2, std::string::npos, cppBase) != 0 || &b == &c)
                         continue;
                     if (!base || b.name == cppBase)
                         base = &b;
@@ -1176,7 +1220,7 @@ namespace decgen
     bool HasRuntimeMarkup(const ScanResult& result)
     {
         return std::any_of(result.classes.begin(), result.classes.end(),
-            [](const Class& c) { return !c.reference && (c.kind == Kind::Component || !c.components.empty()); });
+            [](const Class& c) { return !c.reference && (c.kind == Kind::Component || c.standalone); });
     }
 
     std::string WriteCpp(const ScanResult& result, const CppOptions& options)
@@ -1202,7 +1246,7 @@ namespace decgen
         }
         for (const Class& c : result.classes)
         {
-            if (c.reference || c.components.empty())
+            if (c.reference || !c.standalone)
                 continue;
             o << "    registry.AddClass({ " << CppString(c.name) << ", " << (c.kind == Kind::Solid ? "true" : "false") << ", { ";
             for (size_t i = 0; i < c.components.size(); ++i)

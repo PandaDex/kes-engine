@@ -57,7 +57,8 @@ namespace
             fs::create_directories(fs::path(path).parent_path());
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file << text;
-        if (!file.good())
+        file.close();
+        if (file.fail())
         {
             std::cerr << "dec-gen: can't write " << path << "\n";
             return -1;

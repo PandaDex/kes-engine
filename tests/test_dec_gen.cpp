@@ -328,6 +328,75 @@ TEST_CASE("dec-gen: component markup mistakes")
     CHECK(has("d.h:", "Z.Widget: component members must be"));
 }
 
+TEST_CASE("dec-gen: C++ names carry their namespaces and enclosing classes")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader(R"h(
+namespace fs = std::filesystem;
+using namespace std;
+namespace game
+{
+    namespace detail { struct Helper; }
+    struct LampComponent
+    {
+        K_COMPONENT(Lamp)
+        K_PROPERTY()
+        float brightness = 1.0f;
+        K_INPUT(TurnOn)
+    };
+    struct Outer
+    {
+        struct InnerComponent
+        {
+            K_COMPONENT(Inner)
+        };
+    };
+    K_BASE(Name="Targetable")
+    class Target {};
+    K_ENTITY(Point)
+    class Child : public Target {};
+}
+namespace { struct HiddenComponent { K_COMPONENT(Hidden) }; }
+namespace a::b { struct DeepComponent { K_COMPONENT(Deep) }; }
+struct GlobalComponent { K_COMPONENT(Global) };
+)h",
+        "src/names.h", r);
+    decgen::Resolve(r);
+    REQUIRE(r.errors.empty());
+    CHECK(FindClass(r, "Lamp")->cppClass == "game::LampComponent");
+    CHECK(FindClass(r, "Inner")->cppClass == "game::Outer::InnerComponent");
+    CHECK(FindClass(r, "Hidden")->cppClass == "HiddenComponent");
+    CHECK(FindClass(r, "Deep")->cppClass == "a::b::DeepComponent");
+    CHECK(FindClass(r, "Global")->cppClass == "GlobalComponent");
+    const decgen::Class* child = FindClass(r, "Child");
+    REQUIRE(child != nullptr);
+    CHECK(child->cppClass == "game::Child");
+    CHECK(std::find(child->bases.begin(), child->bases.end(), "Targetable") != child->bases.end());
+
+    const std::string cpp = decgen::WriteCpp(r, {});
+    CHECK(cpp.find("registry.AddComponent<game::LampComponent>();") != std::string::npos);
+    CHECK(cpp.find("entitykeys::ApplyFloat(static_cast<game::LampComponent*>(p)->brightness") != std::string::npos);
+    CHECK(cpp.find("static_cast<game::LampComponent*>(p)->InputTurnOn(in);") != std::string::npos);
+    CHECK(cpp.find("registry.AddComponent<game::Outer::InnerComponent>();") != std::string::npos);
+}
+
+TEST_CASE("dec-gen: a class with an empty component list is still registered")
+{
+    decgen::ScanResult r;
+    decgen::ScanHeader("K_ENTITY(Point, Name=\"Marker\", Components=\"\")\n", "src/marker.h", r);
+    decgen::Resolve(r);
+    REQUIRE(r.errors.empty());
+    CHECK(decgen::HasRuntimeMarkup(r));
+    const std::string cpp = decgen::WriteCpp(r, {});
+    CHECK(cpp.find("registry.AddClass({ \"Marker\", false, {  }, {  } });") != std::string::npos);
+    CHECK(cpp.find("(void)registry;") == std::string::npos);
+
+    decgen::ScanHeader("K_ENTITY(Point, Name=\"Empty\", Components=\"\", Defaults={ \"Speed\" : \"1\" })\n", "src/empty.h", r);
+    decgen::Resolve(r);
+    CHECK(std::any_of(r.errors.begin(), r.errors.end(), [](const std::string& e)
+        { return e.find("Empty: Defaults names Speed") != std::string::npos; }));
+}
+
 TEST_CASE("dec-gen: writes C++ that registers components and their classes")
 {
     decgen::ScanResult r;
