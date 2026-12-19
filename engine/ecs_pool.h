@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <new>
@@ -28,6 +29,16 @@ public:
     ComponentId GetId() const { return id; }
     std::string_view GetName() const { return name; }
     const std::type_info& GetType() const { return *type; }
+    bool IsType(const std::type_info& other) const
+    {
+        if (&other == type || &other == alias)
+            return true;
+        if (other != *type)
+            return false;
+        // The same type seen from another module (engine.dll and the game) has its own type_info.
+        alias = &other;
+        return true;
+    }
 
     bool Has(uint32_t index) const { return (Entry(index) & kHidden) == 0; }
     bool Stores(uint32_t index) const { return Entry(index) != kMissing; }
@@ -49,6 +60,7 @@ public:
         sparse[index] |= kHidden;
     }
     bool IsReleased(uint32_t index) const { return Stores(index) && (Entry(index) & kReleased) != 0; }
+    bool InRemoveHooks(uint32_t index) const { return Stores(index) && (Entry(index) & kInRemoveHooks) != 0; }
 
     virtual void Release(EcsWorld& world, EntityHandle entity) = 0;
     virtual void Erase(uint32_t index) = 0;
@@ -58,7 +70,8 @@ protected:
     static constexpr uint32_t kMissing = 0xFFFFFFFFu;
     static constexpr uint32_t kHidden = 1u << 31;
     static constexpr uint32_t kReleased = 1u << 30;
-    static constexpr uint32_t kSlotMask = kReleased - 1u;
+    static constexpr uint32_t kInRemoveHooks = 1u << 29;
+    static constexpr uint32_t kSlotMask = kInRemoveHooks - 1u;
 
     uint32_t Entry(uint32_t index) const { return index < sparse.size() ? sparse[index] : kMissing; }
 
@@ -69,6 +82,7 @@ private:
     ComponentId id;
     std::string_view name;
     const std::type_info* type;
+    mutable const std::type_info* alias = nullptr;
 };
 
 template<EcsComponent T>
@@ -88,17 +102,20 @@ public:
     T& At(uint32_t slot) { return *std::launder(reinterpret_cast<T*>(Address(slot))); }
     T& Get(uint32_t index) { return At(sparse[index] & kSlotMask); }
 
-    T& Set(EcsWorld& world, EntityHandle entity, T&& value)
+    // Null while this slot's remove hooks run: replacing it would destroy the object they hold.
+    T* Set(EcsWorld& world, EntityHandle entity, T&& value)
     {
         if (Stores(entity.index))
         {
+            if (InRemoveHooks(entity.index))
+                return nullptr;
             Release(world, entity);
             T& existing = Get(entity.index);
             existing.~T();
-            T* replaced = new (static_cast<void*>(&existing)) T(std::move(value));
+            T* replaced = MoveIntoFreedSlot(&existing, std::move(value));
             sparse[entity.index] &= kSlotMask;
             owners[GetSlot(entity.index)] = entity;
-            return *replaced;
+            return replaced;
         }
 
         const uint32_t slot = GetSlotCount();
@@ -109,17 +126,26 @@ public:
         T* added = new (static_cast<void*>(Address(slot))) T(std::move(value));
         owners.push_back(entity);
         sparse[entity.index] = slot;
-        return *added;
+        return added;
     }
 
     void Release(EcsWorld& world, EntityHandle entity) override
     {
         if (!Stores(entity.index) || IsReleased(entity.index))
             return;
-        sparse[entity.index] |= kReleased;
+        sparse[entity.index] |= kReleased | kInRemoveHooks;
+        struct HooksDone
+        {
+            ComponentPool& pool;
+            uint32_t index;
+            ~HooksDone()
+            {
+                if (pool.Stores(index))
+                    pool.sparse[index] &= ~kInRemoveHooks;
+            }
+        } done{ *this, entity.index };
         T& component = Get(entity.index);
-        for (size_t i = 0; i < removeHooks.size(); ++i)
-            removeHooks[i](world, entity, component);
+        RunHooks(removeHooks, world, entity, component);
     }
 
     void Erase(uint32_t index) override
@@ -131,7 +157,7 @@ public:
         At(slot).~T();
         if (slot != last)
         {
-            new (static_cast<void*>(Address(slot))) T(std::move(At(last)));
+            MoveIntoFreedSlot(Address(slot), std::move(At(last)));
             At(last).~T();
             owners[slot] = owners[last];
             uint32_t& moved = sparse[owners[slot].index];
@@ -150,11 +176,7 @@ public:
         pages.clear();
     }
 
-    void RunAddHooks(EcsWorld& world, EntityHandle entity, T& component)
-    {
-        for (size_t i = 0; i < addHooks.size(); ++i)
-            addHooks[i](world, entity, component);
-    }
+    void RunAddHooks(EcsWorld& world, EntityHandle entity, T& component) { RunHooks(addHooks, world, entity, component); }
 
     void AddAddHook(Hook hook) { addHooks.push_back(std::move(hook)); }
     void AddRemoveHook(Hook hook) { removeHooks.push_back(std::move(hook)); }
@@ -167,7 +189,18 @@ private:
 
     std::byte* Address(uint32_t slot) { return pages[slot / kPageSize]->bytes + sizeof(T) * (slot % kPageSize); }
 
+    // The slot is still tracked, so a throwing move (MSVC containers allocate in theirs) terminates instead of leaving it dead.
+    static T* MoveIntoFreedSlot(void* slot, T&& value) noexcept { return new (slot) T(std::move(value)); }
+
+    // A deque keeps a running hook in place if it registers another; hooks added meanwhile wait for the next dispatch.
+    static void RunHooks(std::deque<Hook>& hooks, EcsWorld& world, EntityHandle entity, T& component)
+    {
+        const size_t count = hooks.size();
+        for (size_t i = 0; i < count; ++i)
+            hooks[i](world, entity, component);
+    }
+
     std::vector<std::unique_ptr<Page>> pages;
-    std::vector<Hook> addHooks;
-    std::vector<Hook> removeHooks;
+    std::deque<Hook> addHooks;
+    std::deque<Hook> removeHooks;
 };

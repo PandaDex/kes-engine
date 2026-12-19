@@ -23,6 +23,7 @@ struct BrushComponent
     bool visible = true;
     bool solid = true;
     bool dynamic = false;
+    bool ownRotation = false; // the transform's rotation is on top of the geometry, not the editor's baked one
     std::vector<uint32_t> objects;
     std::vector<ColliderHandle> colliders;
     AcousticInstanceId acoustic = 0; // blocks and reflects sound while visible and solid

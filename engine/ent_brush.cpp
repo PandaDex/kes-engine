@@ -67,12 +67,23 @@ void BrushComponent::CreateColliders(const EntityContext& context)
     dynamic = body && body->IsDynamic();
     bodyRevision = body ? body->revision : 0;
 
-    if (game->collision && dynamic && !geometry.hulls.empty())
+    // Brush geometry already includes the rotation from the editor; a rebuild keeps the simulated one.
+    const bool canBuildHulls = game->collision && !geometry.hulls.empty();
+    if (canBuildHulls && dynamic && !ownRotation)
     {
-        // Brush geometry already includes the rotation from the editor.
         transform->rotation = {};
-        RigidBodyDesc desc = body->desc;
+        ownRotation = true;
+    }
+    const Vector3 rotation = ownRotation ? transform->rotation : Vector3{};
+    const bool rotated = rotation.x != 0.0f || rotation.y != 0.0f || rotation.z != 0.0f;
+
+    if (canBuildHulls && (dynamic || rotated))
+    {
+        RigidBodyDesc desc = body ? body->desc : RigidBodyComponent::StaticDesc();
+        if (!dynamic)
+            desc.motion = ColliderMotion::Static;
         desc.position = transform->position;
+        desc.rotation = rotation;
         const ColliderHandle handle = game->collision->AddRigidHulls(geometry.hulls, desc);
         game->collision->SetActive(handle, solid);
         colliders.push_back(handle);
@@ -141,7 +152,7 @@ void BrushComponent::SyncAcoustics(const EntityContext& context) const
     if (!context.game || !context.game->audio || acoustic == 0 || !transform)
         return;
     // Static brushes keep their editor rotation in the geometry, like the scene objects.
-    context.game->audio->SetAcousticInstanceTransform(acoustic, transform->position, dynamic ? transform->rotation : Vector3{});
+    context.game->audio->SetAcousticInstanceTransform(acoustic, transform->position, ownRotation ? transform->rotation : Vector3{});
     context.game->audio->SetAcousticInstanceEnabled(acoustic, visible && solid);
 }
 

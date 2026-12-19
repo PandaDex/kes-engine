@@ -320,6 +320,184 @@ TEST_CASE("ecs: DestroyAll ends even when a hook keeps spawning")
     CHECK(CountPositions(ecs) == 1);
 }
 
+TEST_CASE("ecs: DestroyAll ends when a hook keeps creating and destroying successors")
+{
+    EcsWorld ecs;
+    ecs.OnRemove<PositionComponent>([](EcsWorld& world, EntityHandle, PositionComponent&)
+        {
+            const EntityHandle successor = world.Create();
+            world.Add(successor, PositionComponent{});
+            world.Destroy(successor); });
+    ecs.Add(ecs.Create(), PositionComponent{});
+    ecs.DestroyAll();
+    CHECK(ecs.GetEntityCount() == 0);
+    CHECK(CountPositions(ecs) == 0);
+}
+
+TEST_CASE("ecs: a remove hook cannot replace the component it is removing")
+{
+    EcsWorld ecs;
+    const EntityHandle e = ecs.Create();
+    int removed = 0;
+    PositionComponent sentinel;
+    PositionComponent* nested = &sentinel;
+    ecs.OnRemove<PositionComponent>([&](EcsWorld& world, EntityHandle entity, PositionComponent& position)
+        {
+            ++removed;
+            nested = world.Add(entity, PositionComponent{ 99.0f });
+            position.x += 0.5f; });
+    ecs.Add(e, PositionComponent{ 1.0f });
+    ecs.Add(e, PositionComponent{ 2.0f });
+    CHECK(nested == nullptr);
+    CHECK(removed == 1);
+    CHECK_NEAR(ecs.Get<PositionComponent>(e)->x, 2.0, 1e-6);
+
+    ecs.Remove<PositionComponent>(e);
+    ecs.Flush();
+    CHECK(removed == 2);
+    CHECK(nested == nullptr);
+    CHECK(ecs.Get<PositionComponent>(e) == nullptr);
+}
+
+TEST_CASE("ecs: a remove hook may re-add a sibling's component in the same flush")
+{
+    EcsWorld ecs;
+    const EntityHandle a = ecs.Create(), b = ecs.Create();
+    ecs.Add(a, PositionComponent{ 1.0f });
+    ecs.Add(b, PositionComponent{ 2.0f });
+    ecs.OnRemove<PositionComponent>([&](EcsWorld& world, EntityHandle entity, PositionComponent&)
+        {
+            if (entity == a)
+                world.Add(b, PositionComponent{ 5.0f }); });
+    ecs.Remove<PositionComponent>(b);
+    ecs.Remove<PositionComponent>(a);
+    ecs.Flush();
+    CHECK(ecs.Get<PositionComponent>(a) == nullptr);
+    REQUIRE(ecs.Get<PositionComponent>(b) != nullptr);
+    CHECK_NEAR(ecs.Get<PositionComponent>(b)->x, 5.0, 1e-6);
+}
+
+TEST_CASE("ecs: hooks cannot flush the slot an Add is still using")
+{
+    EcsWorld ecs;
+    const EntityHandle e = ecs.Create();
+    ecs.Add(e, OwnedComponent{ std::make_unique<int>(1) });
+    ecs.OnRemove<OwnedComponent>([](EcsWorld& world, EntityHandle entity, OwnedComponent&)
+        {
+            world.Destroy(entity);
+            world.Flush();
+            world.DestroyAll(); });
+    CHECK(ecs.Add(e, OwnedComponent{ std::make_unique<int>(2) }) == nullptr);
+    CHECK(!ecs.IsAlive(e));
+    ecs.Flush();
+    CHECK(ecs.GetEntityCount() == 0);
+
+    EcsWorld other;
+    other.OnAdd<PositionComponent>([](EcsWorld& world, EntityHandle entity, PositionComponent&)
+        {
+            world.Destroy(entity);
+            world.Flush(); });
+    int laterHooks = 0;
+    other.OnAdd<PositionComponent>([&](EcsWorld&, EntityHandle, PositionComponent& position)
+        { laterHooks += position.x == 3.0f ? 1 : 0; });
+    const EntityHandle f = other.Create();
+    CHECK(other.Add(f, PositionComponent{ 3.0f }) == nullptr);
+    CHECK(laterHooks == 1);
+    other.Flush();
+    CHECK(other.GetEntityCount() == 0);
+}
+
+TEST_CASE("ecs: a hook registered during dispatch waits for the next one")
+{
+    EcsWorld ecs;
+    int extra = 0;
+    std::string capture = "a capture too long for the small buffer of std::function";
+    ecs.OnRemove<PositionComponent>([&, capture](EcsWorld& world, EntityHandle, PositionComponent&)
+        {
+            for (int i = 0; i < 64; ++i)
+                world.OnRemove<PositionComponent>([&](EcsWorld&, EntityHandle, PositionComponent&)
+                    { ++extra; });
+            CHECK(capture.size() > 40); });
+    const EntityHandle e = ecs.Create();
+    ecs.Add(e, PositionComponent{});
+    ecs.Destroy(e);
+    ecs.Flush();
+    CHECK(extra == 0);
+
+    const EntityHandle f = ecs.Create();
+    ecs.Add(f, PositionComponent{});
+    ecs.Destroy(f);
+    ecs.Flush();
+    CHECK(extra == 64);
+}
+
+TEST_CASE("ecs: a throwing remove hook leaves the rest of the flush for later")
+{
+    EcsWorld ecs;
+    const EntityHandle a = ecs.Create(), b = ecs.Create();
+    ecs.Add(a, PositionComponent{ 1.0f });
+    ecs.Add(b, PositionComponent{ 2.0f });
+    int calls = 0;
+    bool throwOnce = true;
+    ecs.OnRemove<PositionComponent>([&](EcsWorld&, EntityHandle entity, PositionComponent&)
+        {
+            ++calls;
+            if (entity == a && throwOnce)
+            {
+                throwOnce = false;
+                throw 7;
+            } });
+    ecs.Destroy(a);
+    ecs.Destroy(b);
+    bool threw = false;
+    try
+    {
+        ecs.Flush();
+    }
+    catch (int)
+    {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK(calls == 1);
+    ecs.Flush();
+    CHECK(calls == 2);
+    CHECK(ecs.GetEntityCount() == 0);
+    CHECK(CountPositions(ecs) == 0);
+    ecs.Add(ecs.Create(), PositionComponent{});
+    CHECK(CountPositions(ecs) == 1);
+}
+
+TEST_CASE("ecs: Without sees a pool created while iterating")
+{
+    EcsWorld ecs;
+    const EntityHandle first = ecs.Create(), second = ecs.Create();
+    ecs.Add(first, PositionComponent{});
+    ecs.Add(second, PositionComponent{});
+    int visited = 0;
+    for (auto [entity, position] : ecs.Query<PositionComponent>(Without<FrozenTag>{}))
+    {
+        ++visited;
+        ecs.Add(entity == first ? second : first, FrozenTag{});
+    }
+    CHECK(visited == 1);
+}
+
+TEST_CASE("ecs: suspending while iterating skips the entity even if none were suspended")
+{
+    EcsWorld ecs;
+    const EntityHandle first = ecs.Create(), second = ecs.Create();
+    ecs.Add(first, PositionComponent{});
+    ecs.Add(second, PositionComponent{});
+    int visited = 0;
+    for (auto [entity, position] : ecs.Query<PositionComponent>())
+    {
+        ++visited;
+        ecs.Suspend(entity == first ? second : first);
+    }
+    CHECK(visited == 1);
+}
+
 TEST_CASE("ecs: systems run in phase order, then by constraint, then by registration")
 {
     EcsWorld ecs;
@@ -390,6 +568,48 @@ TEST_CASE("ecs: a system gets its context and cannot flush")
     CHECK_NEAR(dt, 0.5, 1e-6);
     ecs.Flush();
     CHECK(ecs.GetEntityCount() == 0);
+}
+
+TEST_CASE("ecs: a nested scheduler or a throwing system leaves the outer context intact")
+{
+    EcsWorld ecs;
+    const EntityHandle doomed = ecs.Create();
+    ecs.Add(doomed, PositionComponent{});
+    SystemScheduler outer, inner;
+    inner.Add({ "inner", SystemPhase::Update, [](EcsWorld&, const SystemContext&) {} });
+    outer.Add({ "outer", SystemPhase::Update, [&](EcsWorld& world, const SystemContext& context)
+        {
+            inner.RunPhase(SystemPhase::Update, world, context);
+            world.Destroy(doomed);
+            world.Flush();
+            CHECK(world.GetDying<PositionComponent>(doomed) != nullptr); } });
+    outer.RunPhase(SystemPhase::Update, ecs, {});
+    ecs.Flush();
+    CHECK(ecs.GetEntityCount() == 0);
+
+    int ran = 0;
+    SystemScheduler throwing;
+    throwing.Add({ "throws", SystemPhase::Update, [&](EcsWorld&, const SystemContext&)
+        {
+            if (++ran == 1)
+                throw 1; } });
+    bool threw = false;
+    try
+    {
+        throwing.RunPhase(SystemPhase::Update, ecs, {});
+    }
+    catch (int)
+    {
+        threw = true;
+    }
+    CHECK(threw);
+    throwing.RunPhase(SystemPhase::Update, ecs, {});
+    CHECK(ran == 2);
+    const EntityHandle e = ecs.Create();
+    ecs.Destroy(e);
+    ecs.Flush();
+    CHECK(ecs.Create().index == e.index);
+    CHECK(throwing.GetOrder(SystemPhase::Count).empty());
 }
 
 #ifndef NDEBUG

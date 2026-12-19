@@ -45,21 +45,27 @@ public:
         if (!IsAlive(entity))
             return nullptr;
         ComponentPool<T>& pool = GetOrCreatePool<T>();
-        T& component = pool.Set(*this, entity, std::move(value));
+        const HookScope scope(*this);
+        T* component = pool.Set(*this, entity, std::move(value));
+        if (!component)
+        {
+            LogReplacedInRemoveHook(T::ComponentName);
+            return nullptr;
+        }
         if (!IsAlive(entity)) // destroyed by the replaced component's remove hook
         {
             pool.Hide(entity.index);
             return nullptr;
         }
-        pool.RunAddHooks(*this, entity, component);
-        return &component;
+        pool.RunAddHooks(*this, entity, *component);
+        return IsAlive(entity) && pool.Has(entity.index) ? component : nullptr;
     }
 
     template<EcsComponent T>
     bool Remove(EntityHandle entity)
     {
         CheckAccess(T::ComponentTypeId, T::ComponentName, true);
-        return IsAlive(entity) && QueueRemove(FindPool(T::ComponentTypeId), entity);
+        return IsAlive(entity) && QueueRemove(FindPool<T>(), entity);
     }
 
     template<EcsComponent T>
@@ -86,7 +92,7 @@ public:
     template<EcsComponent T>
     bool Has(EntityHandle entity) const
     {
-        const ComponentPoolBase* pool = FindPool(T::ComponentTypeId);
+        const ComponentPoolBase* pool = FindPool<T>();
         return pool && IsAlive(entity) && pool->Has(entity.index);
     }
 
@@ -133,7 +139,7 @@ public:
         GetOrCreatePool<T>().AddRemoveHook(std::move(hook));
     }
 
-    // Ignored inside a system or a remove hook.
+    // Ignored inside a system or a component hook.
     void Flush();
     void DestroyAll();
 
@@ -161,32 +167,48 @@ private:
         ComponentPoolBase* pool = nullptr;
     };
 
+    // Component hooks hold references into the pools, so Flush and DestroyAll wait until they return.
+    struct HookScope
+    {
+        EcsWorld& world;
+        explicit HookScope(EcsWorld& owner)
+            : world(owner)
+        {
+            ++world.hookDepth;
+        }
+        ~HookScope() { --world.hookDepth; }
+        HookScope(const HookScope&) = delete;
+        HookScope& operator=(const HookScope&) = delete;
+    };
+
     template<EcsComponent... Cs, EcsComponent... Ws, EcsComponent... Xs>
     auto MakeQuery(With<Ws...>, Without<Xs...>, bool includeSuspended = false)
     {
         static_assert(sizeof...(Cs) + sizeof...(Ws) > 0, "A query needs a component to iterate");
         (CheckAccess(Cs::ComponentTypeId, Cs::ComponentName, !std::is_const_v<Cs>), ...);
         using Result = EcsQuery<sizeof...(Ws), sizeof...(Xs), Cs...>;
-        return Result(typename Result::Pools{ FindPool<Cs>()... }, typename Result::WithPools{ FindPool(Ws::ComponentTypeId)... },
-            typename Result::WithoutPools{ FindPool(Xs::ComponentTypeId)... },
-            includeSuspended || suspendedCount == 0 ? nullptr : &suspended);
+        // Excluded pools are created up front, so a component added while iterating still excludes its entity.
+        return Result(typename Result::Pools{ FindPool<Cs>()... }, typename Result::WithPools{ FindPool<Ws>()... },
+            typename Result::WithoutPools{ &GetOrCreatePool<std::remove_const_t<Xs>>()... },
+            includeSuspended ? nullptr : &suspended);
     }
 
     template<EcsComponent T>
-    ComponentPool<std::remove_const_t<T>>* FindPool()
+    ComponentPool<std::remove_const_t<T>>* FindPool() const
     {
-        return static_cast<ComponentPool<std::remove_const_t<T>>*>(FindPool(T::ComponentTypeId));
+        using Type = std::remove_const_t<T>;
+        ComponentPoolBase* pool = FindPool(Type::ComponentTypeId);
+        if (pool && !pool->IsType(typeid(Type)))
+            ReportTypeConflict(*pool, Type::ComponentName, typeid(Type));
+        return static_cast<ComponentPool<Type>*>(pool);
     }
 
     template<EcsComponent T>
     ComponentPool<T>& GetOrCreatePool()
     {
-        ComponentPoolBase* pool = FindPool(T::ComponentTypeId);
-        if (!pool)
-            pool = InsertPool(std::make_unique<ComponentPool<T>>());
-        else
-            CheckPoolType(*pool, T::ComponentName, typeid(T));
-        return *static_cast<ComponentPool<T>*>(pool);
+        if (ComponentPool<T>* pool = FindPool<T>())
+            return *pool;
+        return *static_cast<ComponentPool<T>*>(InsertPool(std::make_unique<ComponentPool<T>>()));
     }
 
     void CheckAccess(ComponentId id, std::string_view name, bool write) const
@@ -204,8 +226,10 @@ private:
     bool Exists(EntityHandle entity) const;
     ComponentPoolBase* FindPool(ComponentId id) const;
     ComponentPoolBase* InsertPool(std::unique_ptr<ComponentPoolBase> pool);
-    void CheckPoolType(const ComponentPoolBase& pool, std::string_view name, const std::type_info& type) const;
+    [[noreturn]] void ReportTypeConflict(const ComponentPoolBase& pool, std::string_view name, const std::type_info& type) const;
+    void LogReplacedInRemoveHook(std::string_view name) const;
     bool QueueRemove(ComponentPoolBase* pool, EntityHandle entity);
+    bool Drain(size_t maxRounds);
     void VerifyAccess(ComponentId id, std::string_view name, bool write) const;
     void FreeEntity(uint32_t index);
 
@@ -216,8 +240,8 @@ private:
     std::vector<PendingRemove> pendingRemoves;
     std::vector<EntityHandle> pendingDestroys;
     std::vector<uint8_t> suspended;
-    size_t suspendedCount = 0;
     size_t aliveCount = 0;
+    int hookDepth = 0;
     bool flushing = false;
 
     const char* activeSystem = nullptr;

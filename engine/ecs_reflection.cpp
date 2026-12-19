@@ -173,6 +173,15 @@ bool EntityClassRegistry::ApplyKey(EcsWorld& world, EntityHandle entity, std::st
         if (void* component = type->get(world, entity))
             applied = type->ApplyKey(component, key, value) || applied;
     }
+    // Like Spawn: the first key of a missing optional component adds it, with the key already applied.
+    for (const std::string& name : optionalComponents)
+    {
+        const ComponentType* type = FindComponent(name);
+        if (!type || !type->HasKey(key) || type->get(world, entity))
+            continue;
+        std::vector<bool> used(1, false);
+        applied = type->spawn(world, entity, *type, { { std::string(key), value } }, used) || applied;
+    }
     return applied;
 }
 

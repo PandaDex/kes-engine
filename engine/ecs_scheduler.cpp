@@ -41,6 +41,20 @@ void SystemScheduler::RunPhase(SystemPhase phase, EcsWorld& world, const SystemC
         return;
     if (dirty)
         Sort();
+    // Put back on the way out, also when a system throws or this runs inside another scheduler's system.
+    struct Restore
+    {
+        bool& running;
+        EcsWorld& world;
+        const char* system = world.activeSystem;
+        const SystemAccess* access = world.activeAccess;
+        ~Restore()
+        {
+            running = false;
+            world.activeSystem = system;
+            world.activeAccess = access;
+        }
+    } restore{ running, world };
     running = true;
     for (const size_t index : order[static_cast<size_t>(phase)])
     {
@@ -50,14 +64,13 @@ void SystemScheduler::RunPhase(SystemPhase phase, EcsWorld& world, const SystemC
         world.activeSystem = system.name.c_str();
         world.activeAccess = system.access ? &*system.access : nullptr;
         system.run(world, context);
-        world.activeSystem = nullptr;
-        world.activeAccess = nullptr;
     }
-    running = false;
 }
 
 std::vector<std::string> SystemScheduler::GetOrder(SystemPhase phase)
 {
+    if (phase >= SystemPhase::Count)
+        return {};
     if (dirty)
         Sort();
     std::vector<std::string> names;

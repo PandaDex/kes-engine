@@ -1,11 +1,13 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <initializer_list>
 #include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include "ecs_world.h"
@@ -139,17 +141,40 @@ namespace entitykeys
     template<std::floating_point T>
     bool ApplyFloat(T& out, const std::string& value, double min, double max)
     {
-        out = static_cast<T>(std::clamp(static_cast<double>(textparse::ParseFloat(value, static_cast<float>(out))), min, max));
+        double parsed = 0.0;
+        if constexpr (std::is_same_v<T, float>)
+            parsed = textparse::ParseFloat(value, out);
+        else
+            parsed = textparse::ParseDouble(value, static_cast<double>(out));
+        out = static_cast<T>(std::clamp(parsed, min, max));
         return true;
     }
 
+    inline long long IntBound(double bound)
+    {
+        if (!(bound > -9223372036854775808.0))
+            return (std::numeric_limits<long long>::min)();
+        if (bound >= 9223372036854775808.0)
+            return (std::numeric_limits<long long>::max)();
+        return static_cast<long long>(bound);
+    }
+
+    // Never through a double: 64-bit values above 2^53 would round.
     template<std::integral T>
     bool ApplyInt(T& out, const std::string& value, double min, double max)
     {
-        const double parsed = static_cast<double>(textparse::ParseInt(value, static_cast<long long>(out)));
-        const double low = (std::max)(min, static_cast<double>((std::numeric_limits<T>::lowest)()));
-        const double high = (std::min)(max, static_cast<double>((std::numeric_limits<T>::max)()));
-        out = static_cast<T>(std::clamp(parsed, low, high));
+        long long parsed = 0;
+        if (!textparse::TryParseInt(value, parsed))
+            return true;
+        long long low = IntBound(std::ceil(min));
+        long long high = IntBound(std::floor(max));
+        if constexpr (std::is_signed_v<T>)
+            low = (std::max)(low, static_cast<long long>((std::numeric_limits<T>::lowest)()));
+        else
+            low = (std::max)(low, 0ll);
+        if constexpr (sizeof(T) < sizeof(long long))
+            high = (std::min)(high, static_cast<long long>((std::numeric_limits<T>::max)()));
+        out = static_cast<T>((std::min)((std::max)(parsed, low), high));
         return true;
     }
 

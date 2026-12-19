@@ -120,7 +120,7 @@ private:
         }
         for (const ComponentPoolBase* pool : without)
         {
-            if (pool && pool->Has(index))
+            if (pool->Has(index))
                 return false;
         }
         return true;

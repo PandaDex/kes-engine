@@ -78,6 +78,61 @@ TEST_CASE("ECS reflection: spawning applies defaults, then map keys, before OnAd
     CHECK(world.GetEntityCount() == count);
 }
 
+TEST_CASE("ECS reflection: a live key adds a missing optional component once")
+{
+    EntityClassRegistry registry = MakeRegistry();
+    registry.AddOptionalComponent("TestSwitch");
+    EcsWorld world;
+    int added = 0;
+    world.OnAdd<TestSwitchComponent>([&](EcsWorld&, EntityHandle, TestSwitchComponent& sw)
+        { added += sw.startOn ? 1 : 0; });
+
+    const EntityHandle bare = registry.Spawn(world, "TestBareLamp", {});
+    REQUIRE(world.Get<TestSwitchComponent>(bare) == nullptr);
+    CHECK(registry.ApplyKey(world, bare, "StartOn", "1"));
+    REQUIRE(world.Get<TestSwitchComponent>(bare) != nullptr);
+    CHECK(world.Get<TestSwitchComponent>(bare)->startOn);
+    CHECK(added == 1);
+    CHECK(registry.ApplyKey(world, bare, "StartOn", "0"));
+    CHECK(!world.Get<TestSwitchComponent>(bare)->startOn);
+    CHECK(added == 1);
+    CHECK(!registry.ApplyKey(world, bare, "Bogus", "1"));
+}
+
+TEST_CASE("ECS reflection: number keys keep the precision of their member")
+{
+    double wide = 1.0;
+    CHECK(entitykeys::ApplyFloat(wide, "16777217", entitykeys::kNoMin, entitykeys::kNoMax));
+    CHECK(wide == 16777217.0);
+    CHECK(entitykeys::ApplyFloat(wide, "invalid", entitykeys::kNoMin, entitykeys::kNoMax));
+    CHECK(wide == 16777217.0);
+    float narrow = 0.0f;
+    entitykeys::ApplyFloat(narrow, "20", 0.0, 10.0);
+    CHECK(narrow == 10.0f);
+
+    int64_t big = 9007199254740993;
+    CHECK(entitykeys::ApplyInt(big, "invalid", entitykeys::kNoMin, entitykeys::kNoMax));
+    CHECK(big == 9007199254740993);
+    entitykeys::ApplyInt(big, "9007199254740995", entitykeys::kNoMin, entitykeys::kNoMax);
+    CHECK(big == 9007199254740995);
+    uint64_t huge = 18446744073709551615ull;
+    entitykeys::ApplyInt(huge, "", entitykeys::kNoMin, entitykeys::kNoMax);
+    CHECK(huge == 18446744073709551615ull);
+    entitykeys::ApplyInt(huge, "-5", entitykeys::kNoMin, entitykeys::kNoMax);
+    CHECK(huge == 0);
+
+    int steps = 4;
+    entitykeys::ApplyInt(steps, "2.9", 1.0, 8.0);
+    CHECK(steps == 2);
+    entitykeys::ApplyInt(steps, "1e1", 1.0, 8.0);
+    CHECK(steps == 8);
+    entitykeys::ApplyInt(steps, "-3", 1.0, 8.0);
+    CHECK(steps == 1);
+    uint8_t small = 0;
+    entitykeys::ApplyInt(small, "300", entitykeys::kNoMin, entitykeys::kNoMax);
+    CHECK(small == 255);
+}
+
 TEST_CASE("ECS reflection: inputs go to every component that has them")
 {
     const EntityClassRegistry registry = MakeRegistry();
