@@ -305,6 +305,33 @@ TEST_CASE("behavior: map cameras take over and hand back")
     CHECK(w.camera.y < 4.0f);
 }
 
+TEST_CASE("behavior: a live Active key switches cameras, other keys don't")
+{
+    MapBuilder map = MakeRoom();
+    map.Add({ "CameraEntity", "first", { 1.0f, 5.0f, 1.0f }, {}, {}, { { "Active", "1" } }, {} });
+    map.Add({ "CameraEntity", "second", { 2.0f, 6.0f, 2.0f }, {}, {}, { { "Active", "0" } }, {} });
+
+    MapWorld w(map);
+    EntityWorld& entities = w.world.GetEntities();
+    const EntityHandle first = entities.FindByTag("first");
+    const EntityHandle second = entities.FindByTag("second");
+    w.Run(5);
+    CHECK_NEAR(w.camera.y, 5.0, 1e-4);
+
+    CHECK(entities.ApplyKey(first, "Active", "0"));
+    w.Run(5);
+    CHECK(w.camera.y < 4.0f);
+
+    CHECK(entities.ApplyKey(second, "Enabled", "1"));
+    w.Run(5);
+    CHECK_NEAR(w.camera.y, 6.0, 1e-4);
+
+    CHECK(entities.ApplyKey(first, "Active", "1"));
+    CHECK(entities.ApplyKey(second, "PlayerControlled", "0"));
+    w.Run(5);
+    CHECK_NEAR(w.camera.y, 5.0, 1e-4);
+}
+
 TEST_CASE("behavior: fog picks priority, then the smaller volume, and survives a pause")
 {
     MapBuilder map = MakeRoom();

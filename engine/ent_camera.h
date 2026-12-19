@@ -17,12 +17,15 @@ struct CameraComponent
 
     bool activateOnStart = true;
     bool playerControlled = false;
+    bool activeKeyApplied = false; // only an applied Active key moves the selection, not other keys
 
     bool ApplyKey(std::string_view key, const std::string& value);
     void OnSpawn(const EntityContext& context);
+    void OnKeysChanged(const EntityContext& context);
     void OnDestroy(const EntityContext& context);
-    void InputActivate(const EntityInput& input);
-    void InputDeactivate(const EntityInput& input);
+    void InputActivate(const EntityInput& input) { SetActive(input.Context(), true); }
+    void InputDeactivate(const EntityInput& input) { SetActive(input.Context(), false); }
+    void SetActive(const EntityContext& context, bool active);
 };
 
 K_ENTITY(Point, Name = "CameraEntity", Bases = "Targetname, Angles, Kill", Color = "200 200 200", Size = "-8 -8 -8, 8 8 8",

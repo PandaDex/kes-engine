@@ -6,7 +6,10 @@
 bool CameraComponent::ApplyKey(std::string_view key, const std::string& value)
 {
     if (key == "Active")
+    {
         activateOnStart = textparse::ParseBool(value, activateOnStart);
+        activeKeyApplied = true;
+    }
     else if (key == "PlayerControlled")
         playerControlled = textparse::ParseBool(value, playerControlled);
     else
@@ -16,8 +19,17 @@ bool CameraComponent::ApplyKey(std::string_view key, const std::string& value)
 
 void CameraComponent::OnSpawn(const EntityContext& context)
 {
+    activeKeyApplied = false;
     if (activateOnStart && context.game)
         context.game->SetActiveCamera(context.self);
+}
+
+void CameraComponent::OnKeysChanged(const EntityContext& context)
+{
+    if (!activeKeyApplied)
+        return;
+    activeKeyApplied = false;
+    SetActive(context, activateOnStart);
 }
 
 void CameraComponent::OnDestroy(const EntityContext& context)
@@ -26,18 +38,15 @@ void CameraComponent::OnDestroy(const EntityContext& context)
         context.game->activeCamera = {};
 }
 
-void CameraComponent::InputActivate(const EntityInput& input)
+void CameraComponent::SetActive(const EntityContext& context, bool active)
 {
-    activateOnStart = true;
-    if (input.game)
-        input.game->SetActiveCamera(input.self);
-}
-
-void CameraComponent::InputDeactivate(const EntityInput& input)
-{
-    activateOnStart = false;
-    if (input.game && input.game->IsCameraActive(input.self))
-        input.game->SetActiveCamera({});
+    activateOnStart = active;
+    if (!context.game)
+        return;
+    if (active)
+        context.game->SetActiveCamera(context.self);
+    else if (context.game->IsCameraActive(context.self))
+        context.game->SetActiveCamera({});
 }
 
 void ApplyCameraEntity(const EntityWorld& entities, EntityHandle camera, Camera& out)
