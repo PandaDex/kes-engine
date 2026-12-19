@@ -69,11 +69,16 @@ InputState* PlayerComponent::Input() const
 
 void PlayerComponent::OnSpawn(const EntityContext& context)
 {
+    if (!context.Get<TransformComponent>())
+    {
+        EngineLog("Player has no transform; not started.");
+        return;
+    }
     game = context.game;
     world = &context.world;
     self = context.self;
     // The player keeps its spawn point; a player-controlled camera moves to its eyes.
-    SyncRuntimeCameraFromEntity(GetEyePosition());
+    SyncRuntimeCameraFromEntity(Eye());
     previousPosition = Pos();
     spawnPosition = Pos();
 
@@ -96,15 +101,17 @@ void PlayerComponent::SetMovementMode(PlayerMovementMode mode)
     grounded = false;
     jumpBuffer = 0.0f;
     coyoteTime = 0.0f;
-    if (world)
+    if (Transform())
         previousPosition = Pos();
     if (game && game->collision && collider != 0)
         game->collision->SetActive(collider, mode != PlayerMovementMode::Noclip);
 }
 
-Vector3 PlayerComponent::GetEyePosition() const
+std::optional<Vector3> PlayerComponent::GetEyePosition() const
 {
-    return Pos() + Vector3{ 0.0f, eyeOffset, 0.0f };
+    if (!Transform())
+        return std::nullopt;
+    return Eye();
 }
 
 // Clamped instead of normalized: half-tilted sticks move at half speed, keyboard diagonals aren't faster.
@@ -154,16 +161,18 @@ void PlayerComponent::UpdateLook(float dt)
 
 void PlayerComponent::Update(float dt)
 {
-    if (!world)
+    if (!Transform())
         return;
     KES_ZONE(ENTITIES, "Player update");
     const EntityHandle activeCamera = game ? game->GetActiveCamera() : EntityHandle{};
     const CameraComponent* camera = activeCamera.IsValid() ? world->Get<CameraComponent>(activeCamera) : nullptr;
-    const EntityHandle boundCamera = camera && camera->playerControlled ? activeCamera : EntityHandle{};
+    EntityHandle boundCamera = camera && camera->playerControlled && activeCamera != self ? activeCamera : EntityHandle{};
     if (boundCamera.IsValid() && boundCamera != lastBoundCamera)
     {
-        SyncEntityFromActiveCamera();
-        previousPosition = Pos();
+        if (SyncEntityFromActiveCamera())
+            previousPosition = Pos();
+        else
+            boundCamera = {};
     }
     lastBoundCamera = boundCamera;
 
@@ -365,7 +374,7 @@ void PlayerComponent::StepWalking(float dt)
 
 void PlayerComponent::StepMovement(float fixedDt)
 {
-    if (world && movementMode == PlayerMovementMode::Walking)
+    if (Transform() && movementMode == PlayerMovementMode::Walking)
     {
         previousPosition = Pos();
         StepWalking(fixedDt);
@@ -374,18 +383,18 @@ void PlayerComponent::StepMovement(float fixedDt)
 
 void PlayerComponent::PushCollider(float fixedDt)
 {
-    if (world && game && game->collision && collider != 0)
+    if (Transform() && game && game->collision && collider != 0)
         game->collision->SetTargetPosition(collider, Pos(), fixedDt);
 }
 
 void PlayerComponent::OnTeleport(const EntityContext&)
 {
-    if (!world)
+    if (!Transform())
         return;
     previousPosition = Pos();
     velocity = {};
     grounded = false;
-    SyncRuntimeCameraFromEntity(GetEyePosition());
+    SyncRuntimeCameraFromEntity(Eye());
     if (game && game->collision && collider != 0)
         game->collision->SetPosition(collider, Pos());
 }
@@ -398,7 +407,8 @@ void PlayerComponent::SyncRuntimeCameraFromEntity(const Vector3& eye) const
     const CameraComponent* camera = activeCamera.IsValid() ? world->Get<CameraComponent>(activeCamera) : nullptr;
     if (camera)
     {
-        if (!camera->playerControlled)
+        // A camera on the player's own entity already shares its transform.
+        if (!camera->playerControlled || activeCamera == self)
             return;
         if (TransformComponent* transform = world->Get<TransformComponent>(activeCamera))
         {
@@ -423,7 +433,7 @@ bool PlayerComponent::SyncEntityFromActiveCamera()
     if (camera)
     {
         const TransformComponent* transform = world->Get<TransformComponent>(activeCamera);
-        if (!camera->playerControlled || !transform)
+        if (!camera->playerControlled || !transform || activeCamera == self)
             return false;
         Pos() = transform->position + eyeToCenter;
         Rot() = transform->rotation;
@@ -453,17 +463,17 @@ void RegisterPlayerSystems(SystemScheduler& systems)
 {
     systems.Add({ "PlayerMovement", SystemPhase::Movement, [](EcsWorld& ecs, const SystemContext& context)
         {
-            for (auto [entity, player] : ecs.Query<PlayerComponent>())
+            for (auto [entity, player] : ecs.Query<PlayerComponent>(With<TransformComponent>{}))
                 player.StepMovement(context.dt);
         } });
     systems.Add({ "PlayerCollider", SystemPhase::PrePhysics, [](EcsWorld& ecs, const SystemContext& context)
         {
-            for (auto [entity, player] : ecs.Query<PlayerComponent>())
+            for (auto [entity, player] : ecs.Query<PlayerComponent>(With<TransformComponent>{}))
                 player.PushCollider(context.dt);
         } });
     systems.Add({ "Player", SystemPhase::Update, [](EcsWorld& ecs, const SystemContext& context)
         {
-            for (auto [entity, player] : ecs.Query<PlayerComponent>())
+            for (auto [entity, player] : ecs.Query<PlayerComponent>(With<TransformComponent>{}))
                 player.Update(context.dt);
         } });
 }

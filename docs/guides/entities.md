@@ -11,6 +11,7 @@ Gameplay objects are entities made of components. An entity is only a handle; it
 struct SpinComponent
 {
     K_COMPONENT(Spin)
+    K_PROPERTY()
     float speed = 1.0f; // radians per second
 };
 
@@ -25,7 +26,7 @@ The engine's coordinate system is left-handed and Y-up. One unit is one meter.
 
 ## Entities and handles
 
-An `EntityHandle` is an index plus a generation. A handle to a destroyed entity stops being valid even if its slot is reused, so handles are safe to keep: check them with `IsAlive`, or just call `Get<T>`, which returns null for a dead entity.
+An `EntityHandle` is an index plus a generation. A handle to a destroyed entity never refers to an entity that reuses its slot, so handles are safe to keep. `IsValid()` only tells an empty handle apart; check them with `IsAlive`, or just call `Get<T>`, which returns null for a dead entity.
 
 Never keep a pointer to a component across frames. Components of one type are stored packed together, so adding or removing one can move the others. Keep the handle and call `Get<T>` again.
 

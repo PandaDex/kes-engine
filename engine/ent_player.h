@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include "collision_world.h"
 #include "ecs_reflection.h"
 #include "ecs_scheduler.h"
@@ -28,7 +29,8 @@ struct PlayerComponent
     PlayerMovementMode GetMovementMode() const { return movementMode; }
     bool IsGrounded() const { return grounded; }
     const Vector3& GetVelocity() const { return velocity; }
-    Vector3 GetEyePosition() const;
+    // Empty until the player has spawned, or while it has no transform.
+    std::optional<Vector3> GetEyePosition() const;
     ColliderHandle GetCollider() const { return collider; }
 
     // Kept for older game code: false is Noclip, true restores Flying.
@@ -56,6 +58,8 @@ struct PlayerComponent
 private:
     Vector3& Pos() const { return world->Get<TransformComponent>(self)->position; }
     Vector3& Rot() const { return world->Get<TransformComponent>(self)->rotation; }
+    TransformComponent* Transform() const { return world ? world->Get<TransformComponent>(self) : nullptr; }
+    Vector3 Eye() const { return Pos() + Vector3{ 0.0f, eyeOffset, 0.0f }; }
     InputState* Input() const;
     void MoveWithCollision(const Vector3& delta);
     void UpdateLook(float dt);

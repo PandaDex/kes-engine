@@ -18,7 +18,7 @@ struct ParticleSystemComponent
     K_INPUT(Deactivate, Help = "Stop spawning; live particles finish.")
     K_INPUT(Toggle, Help = "Activate or deactivate.")
     K_INPUT(Restart, Help = "Clear and start again.")
-    K_INPUT(Kill, Help = "Stop and remove every particle.")
+    K_INPUT(ClearParticles, Help = "Stop and remove every particle.")
     K_INPUT(SetUserParameter, string, Help = "Name and value, e.g. Heat 2.")
     K_OUTPUT(OnFinished, Help = "Every emitter finished and the last particle died.")
 
@@ -26,6 +26,7 @@ struct ParticleSystemComponent
     bool autoActivate = true;
     float scale = 1.0f;
     std::vector<std::pair<std::string, float>> userValues;
+    std::vector<std::string> editedUserValues;
     ParticleSystemHandle handle = 0;
     std::string spawnedPath;
     bool finishedFired = false;
@@ -40,10 +41,11 @@ struct ParticleSystemComponent
     void InputDeactivate(const EntityInput& input);
     void InputToggle(const EntityInput& input);
     void InputRestart(const EntityInput& input) { Activate(input.Context(), true); }
-    void InputKill(const EntityInput& input);
+    void InputClearParticles(const EntityInput& input);
     void InputSetUserParameter(const EntityInput& input);
 
     ParticleSystemInstance* GetInstance(const GameContext* game) const;
+    ParticleSystemHandle SpawnInstance(const EntityContext& context);
     void Activate(const EntityContext& context, bool reset);
     bool SetUserFloat(const GameContext* game, const std::string& name, float value) const;
 };

@@ -5,26 +5,26 @@ sidebar:
   order: 5
 ---
 
-Map keys, inputs and outputs of these classes are in [Built-in entities](../reference/entities.md). This page covers the components game code can read and change. Each is in `engine/ent_<name>.h`; get one with `game->entities->Get<T>(entity)`.
+Map keys, inputs and outputs of these classes are in [Built-in entities](../reference/entities.md). This page covers the components game code can read and change. Get one with `game->entities->Get<T>(entity)`.
 
-| Class | Components |
-| --- | --- |
-| `EnginePlayerEntity` | `Player` |
-| `PlayerStartEntity` | `PlayerStart` |
-| `CameraEntity` | `Camera` |
-| `LightEntity` | `Light` |
-| `StaticMeshEntity`, `SkinnedModelEntity` | `Model`, `RigidBody`, `Occlusion` |
-| `BrushEntity` | `Brush`, `RigidBody`, `Occlusion` |
-| `TriggerEntity` | `Trigger` |
-| `WaterVolumeEntity` | `WaterVolume` |
-| `FogVolumeEntity` | `FogVolume` |
-| `PostProcessVolumeEntity` | `PostProcessVolume` |
-| `SkyboxEntity` | `Skybox` |
-| `DecalEntity` | `Decal` |
-| `AudioSourceEntity` | `AudioSource` |
-| `ParticleSystemEntity` | `ParticleSystem` |
-| `LogicRelayEntity` | `LogicRelay` |
-| `LogicAutoEntity` | `LogicAuto` |
+| Class | Components | Header |
+| --- | --- | --- |
+| `EnginePlayerEntity` | `Player` | `ent_player.h` |
+| `PlayerStartEntity` | `PlayerStart` | `ent_player_start.h` |
+| `CameraEntity` | `Camera` | `ent_camera.h` |
+| `LightEntity` | `Light` | `ent_light.h` |
+| `StaticMeshEntity`, `SkinnedModelEntity` | `Model`, `RigidBody`, `Occlusion` | `ent_skinned_model.h`; `RigidBody` and `Occlusion` in `entity_components.h` |
+| `BrushEntity` | `Brush`, `RigidBody`, `Occlusion` | `ent_brush.h`; `RigidBody` and `Occlusion` in `entity_components.h` |
+| `TriggerEntity` | `Trigger` | `ent_trigger.h` |
+| `WaterVolumeEntity` | `WaterVolume` | `ent_water_volume.h` |
+| `FogVolumeEntity` | `FogVolume` | `ent_fog_volume.h` |
+| `PostProcessVolumeEntity` | `PostProcessVolume` | `ent_post_process_volume.h` |
+| `SkyboxEntity` | `Skybox` | `ent_skybox.h` |
+| `DecalEntity` | `Decal` | `ent_decal.h` |
+| `AudioSourceEntity` | `AudioSource` | `ent_audio_source.h` |
+| `ParticleSystemEntity` | `ParticleSystem` | `ent_particle_system.h` |
+| `LogicRelayEntity` | `LogicRelay` | `ent_logic.h` |
+| `LogicAutoEntity` | `LogicAuto` | `ent_logic.h` |
 
 ## PlayerComponent
 
@@ -35,7 +35,7 @@ Map keys, inputs and outputs of these classes are in [Built-in entities](../refe
 | `SetMovementMode(PlayerMovementMode)`, `GetMovementMode()` | `Walking`, `Flying`, `Noclip` |
 | `bool IsGrounded() const` | |
 | `const Vector3& GetVelocity() const` | |
-| `Vector3 GetEyePosition() const` | |
+| `std::optional<Vector3> GetEyePosition() const` | empty before the player has spawned or without a transform |
 | `ColliderHandle GetCollider() const` | |
 
 Tuning fields:

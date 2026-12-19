@@ -104,7 +104,7 @@ Entities created from code get a random GUID. Use `EntityWorld::SetGuid` if a li
 | `FogVolumeEntity` | Enable, Disable, Toggle | |
 | `PostProcessVolumeEntity` | Enable, Disable, Toggle, SetWeight (float) | |
 | `DecalEntity` | Enable, Disable, Toggle, SetOpacity (float) | |
-| `ParticleSystemEntity` | Activate, Deactivate, Toggle, Restart, Kill, SetUserParameter (string) | OnFinished |
+| `ParticleSystemEntity` | Activate, Deactivate, Toggle, Restart, ClearParticles, SetUserParameter (string) | OnFinished |
 | `LogicRelayEntity` | Trigger, Enable, Disable, Toggle | OnTrigger |
 | `LogicAutoEntity` | | OnMapSpawn |
 

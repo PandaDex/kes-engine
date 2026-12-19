@@ -1,9 +1,15 @@
 #include "test_framework.h"
+#include <fstream>
 #include "camera.h"
+#include "ent_camera.h"
+#include "ent_particle_system.h"
+#include "ent_player.h"
 #include "entity_world.h"
 #include "file_paths.h"
 #include "input.h"
+#include "map_script.h"
 #include "map_writer.h"
+#include "particle_asset.h"
 #include "world.h"
 
 // Checks only scene, physics and camera, so it survives entity rewrites.
@@ -43,6 +49,8 @@ namespace
                 world.Update(kDt);
             }
         }
+
+        EntityHandle Player() { return world.GetEntities().FindByTag(kPlayerTag); }
 
         void MovePlayer(const Vector3& position)
         {
@@ -407,4 +415,163 @@ TEST_CASE("behavior: unknown classes are skipped and a reload starts clean")
     CHECK(w.GetScene().GetObjects().size() == objects);
     w.Run(40);
     CHECK_NEAR(w.LightIntensity(), 9.0, 1e-5);
+}
+
+TEST_CASE("behavior: fog and post-process volumes apply at a map load while paused")
+{
+    MapBuilder map = MakeRoom();
+    map.Add({ "FogVolumeEntity", "", { 0.0f, 2.0f, 0.0f }, {}, { 8.0f, 8.0f, 8.0f }, { { "Near", "3" } }, {} });
+    map.Add({ "PostProcessVolumeEntity", "", { 0.0f, 2.0f, 0.0f }, {}, { 8.0f, 8.0f, 8.0f }, { { "VignetteIntensity", "0.5" } }, {} });
+
+    MapWorld w(map);
+    w.world.SetPaused(true);
+    REQUIRE(w.world.LoadMap(w.dir.File("test.mapc").c_str()));
+    w.Run(2);
+    CHECK(w.GetScene().GetFog().active);
+    CHECK_NEAR(w.GetScene().GetFog().nearDistance, 3.0, 1e-5);
+    CHECK_NEAR(w.GetScene().GetPostProcess().vignetteIntensity, 0.5, 1e-5);
+}
+
+namespace
+{
+    void WriteHeatEffect(MapWorld& w, const char* name)
+    {
+        ParticleSystemData system;
+        system.userParams.push_back({ "Heat", 0.0f });
+        ParticleEmitterData emitter;
+        emitter.name = "Sparks";
+        emitter.modules.push_back(MakeParticleModule("SpawnRate", ParticleStage::EmitterUpdate));
+        emitter.modules.push_back(MakeParticleModule("InitializeParticle", ParticleStage::ParticleSpawn));
+        system.emitters.push_back(emitter);
+        std::ofstream out(w.dir.File(name), std::ios::binary);
+        out << WriteParticleSystemText(system);
+    }
+
+    struct ParticleWorldFixture : MapWorld
+    {
+        EntityHandle fx;
+
+        ParticleWorldFixture() : MapWorld(MakeMap())
+        {
+            WriteHeatEffect(*this, "heat.fx");
+            fx = world.GetEntities().FindByTag("fx");
+        }
+
+        static MapBuilder MakeMap()
+        {
+            MapBuilder map = MakeRoom();
+            map.Add({ "ParticleSystemEntity", "fx", { 0.0f, 2.0f, 0.0f }, {}, {}, {}, {} });
+            return map;
+        }
+
+        ParticleSystemComponent& System() { return *world.GetEntities().Get<ParticleSystemComponent>(fx); }
+        ParticleSystemInstance* Instance() { return System().GetInstance(&world.GetGameContext()); }
+    };
+}
+
+TEST_CASE("behavior: a particle System edit naming a missing asset keeps the running effect")
+{
+    ParticleWorldFixture w;
+    EntityWorld& entities = w.world.GetEntities();
+    CHECK(entities.ApplyKey(w.fx, "System", "heat.fx"));
+    REQUIRE(w.Instance() != nullptr);
+    const ParticleSystemHandle running = w.System().handle;
+
+    CHECK(entities.ApplyKey(w.fx, "System", "missing.fx"));
+    CHECK(w.System().handle == running);
+    CHECK(w.Instance() != nullptr);
+    CHECK(entities.ApplyKey(w.fx, "System", "heat.fx"));
+    CHECK(w.System().handle == running);
+
+    CHECK(entities.ApplyKey(w.fx, "System", ""));
+    CHECK(w.System().handle == 0);
+    CHECK(w.Instance() == nullptr);
+}
+
+TEST_CASE("behavior: unrelated particle key edits keep runtime user parameters")
+{
+    ParticleWorldFixture w;
+    EntityWorld& entities = w.world.GetEntities();
+    CHECK(entities.ApplyKey(w.fx, "User.Heat", "1"));
+    CHECK(entities.ApplyKey(w.fx, "System", "heat.fx"));
+    REQUIRE(w.Instance() != nullptr);
+    CHECK_NEAR(w.Instance()->GetUserFloat("Heat"), 1.0, 1e-6);
+
+    CHECK(w.System().SetUserFloat(&w.world.GetGameContext(), "Heat", 2.0f));
+    CHECK(entities.ApplyKey(w.fx, "Scale", "2"));
+    CHECK_NEAR(w.Instance()->GetUserFloat("Heat"), 2.0, 1e-6);
+    CHECK(entities.ApplyKey(w.fx, "User.Heat", "3"));
+    CHECK_NEAR(w.Instance()->GetUserFloat("Heat"), 3.0, 1e-6);
+}
+
+TEST_CASE("behavior: ClearParticles empties a particle system without killing the entity")
+{
+    ParticleWorldFixture w;
+    EntityWorld& entities = w.world.GetEntities();
+    CHECK(entities.ApplyKey(w.fx, "System", "heat.fx"));
+    REQUIRE(w.Instance() != nullptr);
+    CHECK(w.world.GetMapScript().SendInput(w.fx, "ClearParticles", {}, {}, ""));
+    CHECK(entities.IsAlive(w.fx));
+    CHECK(!w.Instance()->IsActive());
+    CHECK(w.world.GetMapScript().SendInput(w.fx, "Restart", {}, {}, ""));
+    CHECK(w.Instance()->IsActive());
+}
+
+TEST_CASE("behavior: a player read or run without a transform doesn't crash")
+{
+    MapWorld w(MakeRoom());
+    EntityWorld& entities = w.world.GetEntities();
+    EntitySpawnDesc desc;
+    desc.className = "EnginePlayerEntity";
+    desc.position = { 3.0f, 1.0f, 0.0f };
+    const EntityHandle pending = entities.Spawn(desc);
+    REQUIRE(entities.Get<PlayerComponent>(pending) != nullptr);
+    CHECK(!entities.Get<PlayerComponent>(pending)->GetEyePosition().has_value());
+    entities.Destroy(pending);
+
+    w.Run(2);
+    const EntityHandle player = w.Player();
+    REQUIRE(entities.Get<PlayerComponent>(player)->GetEyePosition().has_value());
+    entities.GetEcs().Remove<TransformComponent>(player);
+    w.Run(3);
+    CHECK(!entities.Get<PlayerComponent>(player)->GetEyePosition().has_value());
+    entities.Get<PlayerComponent>(player)->SetMovementMode(PlayerMovementMode::Noclip);
+}
+
+TEST_CASE("behavior: a camera on the player's own entity doesn't lift the player")
+{
+    MapWorld w(MakeRoom());
+    EntityWorld& entities = w.world.GetEntities();
+    const EntityHandle player = w.Player();
+    entities.Get<PlayerComponent>(player)->SetMovementMode(PlayerMovementMode::Noclip);
+    CameraComponent camera;
+    camera.playerControlled = true;
+    entities.GetEcs().Add(player, camera);
+    REQUIRE(w.world.GetGameContext().SetActiveCamera(player));
+    const Vector3 start = entities.GetPosition(player);
+    w.Run(10);
+    CHECK_NEAR(entities.GetPosition(player).y, start.y, 1e-4);
+}
+
+TEST_CASE("behavior: a player camera that loses its transform is bound again once it has one")
+{
+    MapBuilder map = MakeRoom();
+    map.Add({ "CameraEntity", "eye", { 4.0f, 3.0f, 0.0f }, {}, {}, { { "Active", "1" }, { "PlayerControlled", "1" } }, {} });
+    MapWorld w(map);
+    EntityWorld& entities = w.world.GetEntities();
+    const EntityHandle player = w.Player();
+    const EntityHandle camera = entities.FindByTag("eye");
+    entities.Get<PlayerComponent>(player)->SetMovementMode(PlayerMovementMode::Noclip);
+    w.Run(2);
+
+    entities.GetEcs().Remove<TransformComponent>(camera);
+    w.Run(2);
+    TransformComponent moved;
+    moved.position = { -6.0f, 4.0f, 2.0f };
+    entities.GetEcs().Add(camera, moved);
+    w.Run(2);
+    const float eye = entities.Get<PlayerComponent>(player)->eyeOffset;
+    CHECK_NEAR(entities.GetPosition(player).x, -6.0, 1e-4);
+    CHECK_NEAR(entities.GetPosition(player).y, 4.0f - eye, 1e-4);
+    CHECK_NEAR(entities.GetPosition(player).z, 2.0, 1e-4);
 }

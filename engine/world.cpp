@@ -227,6 +227,8 @@ bool World::LoadMap(const char* mapName)
     if (!CreatePlayerEntity().IsValid())
         EngineLogf("No player entity was created for %s (player class \"%s\").", mapName, playerClassName.c_str());
     entities.StartPending();
+    // Fog and post-process volumes reach the scene now, not on the first unpaused update.
+    entities.RunPhase(SystemPhase::RenderSync, 0.0f);
     EngineLogf("Map loaded successfully: %s (%zu meshes, %zu brushes, %zu entities, %zu materials).",
         mapName ? mapName : "<null>", map.meshes.size(), map.brushes.size(), map.entities.size(), map.materials.size());
     return true;

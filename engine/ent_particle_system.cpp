@@ -1,4 +1,5 @@
 #include "ent_particle_system.h"
+#include <algorithm>
 #include <cstdlib>
 #include "entity_components.h"
 #include "entity_world.h"
@@ -38,6 +39,8 @@ bool ParticleSystemComponent::ApplyOtherKey(std::string_view key, const std::str
         return false;
     const std::string name(key.substr(5));
     const float number = textparse::ParseFloat(value, 0.0f);
+    if (std::find(editedUserValues.begin(), editedUserValues.end(), name) == editedUserValues.end())
+        editedUserValues.push_back(name);
     for (auto& user : userValues)
     {
         if (user.first == name)
@@ -50,42 +53,61 @@ bool ParticleSystemComponent::ApplyOtherKey(std::string_view key, const std::str
     return true;
 }
 
-void ParticleSystemComponent::OnSpawn(const EntityContext& context)
+ParticleSystemHandle ParticleSystemComponent::SpawnInstance(const EntityContext& context)
 {
     const TransformComponent* transform = context.Get<TransformComponent>();
     if (!context.game || !context.game->particles || systemPath.empty() || !transform)
-        return;
-    handle = context.game->particles->Spawn(systemPath, transform->position, transform->rotation, false, Uniform(scale));
-    spawnedPath = systemPath;
-    ParticleSystemInstance* instance = GetInstance(context.game);
+        return 0;
+    const ParticleSystemHandle spawned =
+        context.game->particles->Spawn(systemPath, transform->position, transform->rotation, false, Uniform(scale));
+    ParticleSystemInstance* instance = context.game->particles->Find(spawned);
     if (!instance)
-        return;
+        return 0;
     for (const auto& user : userValues)
     {
         if (!instance->SetUserFloat(user.first, user.second))
             EngineLogf("%s has no user parameter \"%s\".", systemPath.c_str(), user.first.c_str());
     }
+    finishedFired = false;
     if (!autoActivate)
     {
         instance->Deactivate();
         instance->Clear();
         finishedFired = true; // only report systems that ran
     }
+    return spawned;
+}
+
+void ParticleSystemComponent::OnSpawn(const EntityContext& context)
+{
+    editedUserValues.clear();
+    handle = SpawnInstance(context);
+    if (handle)
+        spawnedPath = systemPath;
 }
 
 void ParticleSystemComponent::OnKeysChanged(const EntityContext& context)
 {
+    const std::vector<std::string> edited = std::move(editedUserValues);
+    editedUserValues.clear();
     if (systemPath != spawnedPath)
     {
-        OnDestroy(context);
-        spawnedPath.clear();
-        finishedFired = false;
-        OnSpawn(context);
-        return;
+        // A missing asset keeps the running effect; an empty System clears it.
+        const ParticleSystemHandle replacement = SpawnInstance(context);
+        if (replacement || systemPath.empty())
+        {
+            OnDestroy(context);
+            handle = replacement;
+            spawnedPath = replacement ? systemPath : std::string();
+            return;
+        }
     }
     OnTeleport(context);
     for (const auto& user : userValues)
-        SetUserFloat(context.game, user.first, user.second);
+    {
+        if (std::find(edited.begin(), edited.end(), user.first) != edited.end())
+            SetUserFloat(context.game, user.first, user.second);
+    }
 }
 
 void ParticleSystemComponent::OnTeleport(const EntityContext& context)
@@ -134,7 +156,7 @@ void ParticleSystemComponent::InputToggle(const EntityInput& input)
         Activate(input.Context(), false);
 }
 
-void ParticleSystemComponent::InputKill(const EntityInput& input)
+void ParticleSystemComponent::InputClearParticles(const EntityInput& input)
 {
     if (ParticleSystemInstance* instance = GetInstance(input.game))
     {

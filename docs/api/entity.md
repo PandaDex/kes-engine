@@ -24,7 +24,7 @@ struct EntityHandle
 };
 ```
 
-A default handle is invalid. A handle to a destroyed entity stays invalid after its slot is reused. Usable as a hash key.
+`IsValid()` only tells a default (empty) handle apart; it stays true after the entity is destroyed. Use `EntityWorld::IsAlive()` to check that the entity still exists. A handle to a destroyed entity never refers to an entity that reuses its slot. Usable as a hash key.
 
 ## EntityWorld
 

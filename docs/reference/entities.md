@@ -141,7 +141,7 @@ Point. Bases: Targetname, Angles.
 | `Scale` (1) | uniform scale |
 | `User.<name>` | initial value of a user parameter |
 
-Inputs: Activate, Deactivate, Toggle, Restart, Kill, SetUserParameter (string, `"Heat 2"`). Output: OnFinished.
+Inputs: Activate, Deactivate, Toggle, Restart, ClearParticles, SetUserParameter (string, `"Heat 2"`). Output: OnFinished.
 
 ### AudioSourceEntity
 
