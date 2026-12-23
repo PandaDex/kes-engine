@@ -13,6 +13,7 @@ enum class SoundEncoding : uint32_t
 struct SoundFileData
 {
     std::string sourcePath;
+    std::string soundClass;
     uint32_t sampleRate = 0;
     uint32_t channels = 0;
     uint32_t frameCount = 0;

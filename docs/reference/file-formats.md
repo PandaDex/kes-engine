@@ -11,7 +11,7 @@ Binary files are little-endian.
 
 ## Text block syntax
 
-`.kproject`, `.mat`, `.physmat`, `.shader`, `.ag` and `.kfx` share one simple format:
+`.kproject`, `.mat`, `.physmat`, `.sndclass`, `.shader`, `.ag` and `.kfx` share one simple format:
 
 ```txt
 BlockType
@@ -45,6 +45,7 @@ BlockType
 | `.slang` | Slang source | shader code |
 | `.slangnodes` | | Shader Graph source, editor only |
 | `.snd` | binary | sound |
+| `.sndclass` | text block | sound class |
 | `.kfx` | text block | particle system |
 | `.imap` | JSON-like | input map |
 | `.po` | GNU gettext | translations |
@@ -211,7 +212,26 @@ Shader {
 
 ## .snd
 
-Magic `KSND`, version 2. Source path, sample rate, channel count (1 or 2), frame count, encoding (0 = float32 PCM, 1 = QOA), payload size, then the payload: interleaved float samples or a complete [QOA](https://qoaformat.org) stream. QOA frames are self-contained (5120 samples), which is what allows decoding while playing. Version 1 files (float PCM, no encoding field) still load.
+Magic `KSND`, version 3. Source path, sample rate, channel count (1 or 2), frame count, encoding (0 = float32 PCM, 1 = QOA), sound class path, payload size, then the payload: interleaved float samples or a complete [QOA](https://qoaformat.org) stream. QOA frames are self-contained (5120 samples), which is what allows decoding while playing. Version 1 files (float PCM, no encoding field) and version 2 files (no sound class) still load. Sounds without a class are still written as version 2.
+
+## .sndclass
+
+```txt
+SoundClass {
+    Parent = "sounds/master.sndclass"
+    Bus = "Effects"
+    Volume = 0.8
+    Pitch = 1
+    LowPassFrequency = 20000
+    DistanceScale = 1
+    PlayWhilePaused = 0
+    AlwaysPlay = 0
+    Occlusion = 1
+    Reflections = 1
+}
+```
+
+Keys and how they combine are in [Audio](../guides/audio.md#sound-classes). Without `Bus` the class inherits it.
 
 ## .kfx
 

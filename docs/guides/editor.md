@@ -97,6 +97,8 @@ See [Assets](assets.md) for what each format holds.
 | Texture | `.tex` | texture group, compression and overrides, with a live preview of the cooked result |
 | Shader Graph | `.slangnodes`, `.mat` | node-based material shaders, see [Shaders](shaders.md#shader-graph) |
 | Physics Material | `.physmat` | density and acoustic values, with presets |
+| Sound | `.snd` | format and length, sound class |
+| Sound Class | `.sndclass` | see [Audio](audio.md#sound-classes) |
 | Animation Graph | `.ag` | blend trees and state machines, see [Animation](animation.md) |
 | Particle System | `.kfx` | see [Particles](particles.md#editor) |
 | Input Map | `.imap` | actions and bindings |

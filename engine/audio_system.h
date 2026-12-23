@@ -5,20 +5,10 @@
 #include <unordered_map>
 #include <vector>
 #include "engine_types.h"
+#include "sound_class.h"
 #include "spatial_audio.h"
 
 using AudioVoiceId = uint32_t;
-
-enum class AudioBus : uint8_t
-{
-    Effects,
-    Music,
-    Ambient,
-    Voice,
-    Ui,
-    Count
-};
-const char* AudioBusName(AudioBus bus);
 
 struct AudioListener
 {
@@ -38,6 +28,7 @@ struct AudioClip
     std::vector<float> samples;
     std::vector<uint8_t> encoded;
     bool streamed = false;
+    int soundClass = -1;
 };
 
 // Plays silence while starved and waits for `prebufferSeconds` before (re)starting.
@@ -54,6 +45,7 @@ struct AudioStreamDesc
     Vector3 position = {};
     float attenuation = 1.0f;
     SpatialSourceOptions spatialOptions = { true, false };
+    std::string soundClass;
 };
 
 struct AudioPcmQueue
@@ -83,6 +75,9 @@ struct AudioVoice
     Vector3 position = {};
     bool playing = false;
     AudioBus bus = AudioBus::Effects;
+    int soundClass = -1;
+    bool alwaysPlay = false;
+    float lowPassState[2] = {};
 
     float fadeGain = 1.0f;
     float fadeTarget = 1.0f;
@@ -159,6 +154,14 @@ public:
     void ClearAcousticGeometry();
     SpatialAudio& GetSpatialAudio() { return spatial; }
 
+    // Runtime multipliers on top of the asset values; children of the class follow.
+    bool LoadSoundClass(const char* soundClassFile);
+    bool SetSoundClassVolume(const char* soundClassFile, float volume);
+    bool SetSoundClassPitch(const char* soundClassFile, float pitch);
+    float GetSoundClassVolume(const char* soundClassFile) const;
+    float GetSoundClassPitch(const char* soundClassFile) const;
+    const SoundClassProperties* GetSoundClassProperties(const char* soundClassFile) const;
+
     static constexpr size_t kMaxVoices = 256;
     static constexpr size_t kMaxMixedVoices = 64;
     static constexpr float kStreamMinSeconds = 8.0f;
@@ -190,6 +193,24 @@ private:
     AudioVoice* FindVoice(AudioVoiceId id);
     const AudioVoice* FindVoice(AudioVoiceId id) const;
     void CleanupVoices();
+    int FindOrLoadSoundClass(const std::string& soundClassFile, int depth = 0);
+    int FindSoundClass(const char* soundClassFile) const;
+    void ResolveSoundClasses();
+    void ApplySoundClass(AudioVoice& voice, int soundClass, SpatialSourceOptions* spatialOptions) const;
+    const SoundClassProperties* VoiceClass(const AudioVoice& voice) const;
+    float EffectiveAttenuation(const AudioVoice& voice) const;
+    void ApplyLowPass(AudioVoice& voice, float& left, float& right) const;
+
+    struct SoundClassSlot
+    {
+        std::string path;
+        SoundClassData data;
+        int parent = -1;
+        float volumeScale = 1.0f;
+        float pitchScale = 1.0f;
+        SoundClassProperties resolved;
+        float lowPassAlpha = 1.0f;
+    };
 
 private:
     SDL_AudioStream* stream = nullptr;
@@ -212,4 +233,6 @@ private:
     SpatialAudio spatial;
     SpatialAudioSettings spatialSettings;
     std::vector<SpatialAudio::SourceUpdate> spatialUpdates;
+
+    std::vector<SoundClassSlot> soundClasses;
 };

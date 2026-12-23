@@ -96,12 +96,7 @@ bool AudioSourceComponent::ApplyKey(std::string_view name, const std::string& va
 
     if (name == "Bus")
     {
-        const std::string busName = textparse::ParseString(value);
-        for (size_t index = 0; index < static_cast<size_t>(AudioBus::Count); ++index)
-        {
-            if (busName == AudioBusName(static_cast<AudioBus>(index)))
-                bus = static_cast<AudioBus>(index);
-        }
+        ParseAudioBus(textparse::ParseString(value), bus);
         return true;
     }
 

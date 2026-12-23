@@ -155,6 +155,8 @@ add_library(engine ${_kes_engine_type}
     "occlusion_culler.cpp"
     "sound_file.h"
     "sound_file.cpp"
+    "sound_class.h"
+    "sound_class.cpp"
     "qoa_codec.c"
     "asset_system.h"
     "asset_system.cpp"

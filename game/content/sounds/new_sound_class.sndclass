@@ -1,0 +1,10 @@
+SoundClass {
+    Volume = 1
+    Pitch = 1
+    LowPassFrequency = 20000
+    DistanceScale = 1
+    PlayWhilePaused = 0
+    AlwaysPlay = 0
+    Occlusion = 1
+    Reflections = 1
+}

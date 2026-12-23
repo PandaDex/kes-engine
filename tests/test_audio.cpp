@@ -1,6 +1,7 @@
 #include "test_framework.h"
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include "audio_system.h"
 #include "sound_file.h"
@@ -276,6 +277,107 @@ TEST_CASE("audio: bus and master volumes scale the output")
     REQUIRE(full.left > 1.0);
     CHECK_NEAR(half.left / full.left, 0.25, 0.02);
     CHECK(muted.left < 0.001);
+}
+
+namespace
+{
+    std::string WriteClassTone(const kestest::TempDir& dir, const char* name, const std::string& soundClass, float step,
+        uint32_t frames = 12000)
+    {
+        SoundFileData tone;
+        tone.sampleRate = 48000;
+        tone.channels = 1;
+        tone.frameCount = frames;
+        for (uint32_t frame = 0; frame < tone.frameCount; ++frame)
+            tone.samples.push_back(0.5f * std::sin(static_cast<float>(frame) * step));
+        tone.soundClass = soundClass;
+        const std::string path = dir.File(name);
+        REQUIRE(SaveSndFile(path.c_str(), tone));
+        return path;
+    }
+
+    void WriteClass(const std::string& path, const char* body)
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << "SoundClass {\n" << body << "}\n";
+    }
+}
+
+TEST_CASE("audio: a sound's class scales, filters and unpauses it")
+{
+    kestest::TempDir dir;
+    const std::string half = dir.File("half.sndclass");
+    const std::string dull = dir.File("dull.sndclass");
+    const std::string menu = dir.File("menu.sndclass");
+    WriteClass(half, "    Volume = 0.5\n");
+    WriteClass(dull, "    LowPassFrequency = 200\n");
+    WriteClass(menu, "    PlayWhilePaused = 1\n");
+    const std::string plain = WriteClassTone(dir, "plain.snd", "", 1.0f);
+    const std::string quiet = WriteClassTone(dir, "quiet.snd", half, 1.0f);
+    const std::string muffled = WriteClassTone(dir, "muffled.snd", dull, 1.0f);
+    const std::string unpaused = WriteClassTone(dir, "unpaused.snd", menu, 1.0f);
+    const auto play = [&](const std::string& file, bool pause)
+    {
+        return Capture(dir, [&](AudioSystem& audio)
+            {
+            audio.SetPaused(pause);
+            CHECK(audio.Play2D(file.c_str()) != 0);
+            SDL_Delay(500); });
+    };
+    const ChannelEnergy full = play(plain, false);
+    REQUIRE(full.left > 1.0);
+    CHECK_NEAR(play(quiet, false).left / full.left, 0.25, 0.02);
+    CHECK(play(muffled, false).left < full.left * 0.05);
+    CHECK(play(plain, true).left < 0.001);
+    CHECK(play(unpaused, true).left > 1.0);
+}
+
+TEST_CASE("audio: a sound class bus and runtime volume apply")
+{
+    kestest::TempDir dir;
+    const std::string music = dir.File("music.sndclass");
+    WriteClass(music, "    Bus = \"Music\"\n");
+    const std::string tone = WriteClassTone(dir, "tone.snd", music, 0.0576f);
+    const ChannelEnergy busMuted = Capture(dir, [&](AudioSystem& audio)
+        {
+        audio.SetBusVolume(AudioBus::Music, 0.0f);
+        CHECK(audio.Play2D(tone.c_str()) != 0);
+        SDL_Delay(500); });
+    CHECK(busMuted.left < 0.001);
+    const auto playFor = [&](bool mute)
+    {
+        return Capture(dir, [&](AudioSystem& audio)
+            {
+            CHECK(audio.Play2D(tone.c_str(), 1.0f, 1.0f, true) != 0);
+            SDL_Delay(100);
+            if (mute)
+                CHECK(audio.SetSoundClassVolume(music.c_str(), 0.0f));
+            SDL_Delay(400); });
+    };
+    const ChannelEnergy full = playFor(false);
+    const ChannelEnergy classMuted = playFor(true);
+    REQUIRE(full.left > 1.0);
+    CHECK(classMuted.left < full.left * 0.5);
+}
+
+TEST_CASE("audio: a refused music track leaves the current one playing")
+{
+    kestest::TempDir dir;
+    const std::string always = dir.File("always.sndclass");
+    WriteClass(always, "    AlwaysPlay = 1\n");
+    const std::string first = WriteQoaTone(dir, "music_a.snd", 48000 * 10);
+    const std::string second = WriteQoaTone(dir, "music_b.snd", 48000 * 10);
+    const std::string blocker = WriteClassTone(dir, "blocker.snd", always, 0.0576f, 48000 * 4);
+    Capture(dir, [&](AudioSystem& audio)
+        {
+        const AudioVoiceId a = audio.PlayMusic(first.c_str(), 1.0f, true, 0.0f);
+        REQUIRE(a != 0);
+        for (size_t i = 1; i < AudioSystem::kMaxVoices; ++i)
+            REQUIRE(audio.Play2D(blocker.c_str(), 0.01f) != 0);
+        CHECK(audio.PlayMusic(second.c_str(), 1.0f, true, 0.1f) == 0);
+        CHECK(audio.GetMusicVoice() == a);
+        SDL_Delay(300);
+        CHECK(audio.IsVoicePlaying(a)); });
 }
 
 TEST_CASE("audio: QOA music streams and crossfades")
