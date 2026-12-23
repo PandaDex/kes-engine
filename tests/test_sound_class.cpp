@@ -55,6 +55,26 @@ TEST_CASE("sound class: text round trip, clamped values, defaults")
     CHECK(!ParseSoundClass("Nothing {\n}\n", read));
 }
 
+TEST_CASE("sound class: text follows the shared block rules")
+{
+    SoundClassData read;
+    REQUIRE(ParseSoundClass("SoundClass\n{\n    Bus = \"Music\" # routing\n    Occlusion = 0 // off\n}\n", read));
+    CHECK(read.overrideBus && read.bus == AudioBus::Music);
+    CHECK(!read.occlusion);
+    CHECK(!ParseSoundClass("SoundClass {\n    Volume = 0.5\n", read));
+}
+
+TEST_CASE("sound class: non-finite and out of range values are rejected or clamped")
+{
+    SoundClassData read;
+    REQUIRE(ParseSoundClass("SoundClass {\n    Pitch = nan\n    Volume = inf\n    DistanceScale = 500\n}\n", read));
+    CHECK(Near(read.pitch, 1.0f));
+    CHECK(Near(read.volume, 1.0f));
+    CHECK(Near(read.distanceScale, kSoundClassMaxDistanceScale));
+    REQUIRE(ParseSoundClass("SoundClass {\n    Volume = 9\n}\n", read));
+    CHECK(Near(read.volume, kSoundClassMaxVolume));
+}
+
 TEST_CASE("sound class: children multiply, filter and inherit from the parent")
 {
     SoundClassData parent;

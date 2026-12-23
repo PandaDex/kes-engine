@@ -15,5 +15,6 @@ struct TextBlock
     int line = 0;
 };
 
+bool ParseTextBlocks(const std::string& text, std::vector<TextBlock>& outBlocks, std::string* outError = nullptr);
 bool LoadTextBlockFile(const char* path, std::vector<TextBlock>& outBlocks, std::string* outError = nullptr);
 const std::string* FindTextBlockProperty(const TextBlock& block, const char* key);

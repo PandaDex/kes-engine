@@ -15,6 +15,11 @@ const char* AudioBusName(AudioBus bus);
 bool ParseAudioBus(const std::string& name, AudioBus& out);
 
 inline constexpr float kSoundClassNoLowPass = 20000.0f;
+inline constexpr float kSoundClassMaxVolume = 4.0f;
+inline constexpr float kSoundClassMinPitch = 0.01f;
+inline constexpr float kSoundClassMaxPitch = 8.0f;
+inline constexpr float kSoundClassMinDistanceScale = 0.01f;
+inline constexpr float kSoundClassMaxDistanceScale = 100.0f;
 
 struct SoundClassData
 {

@@ -50,11 +50,15 @@ bool LoadTextBlockFile(const char* path, std::vector<TextBlock>& outBlocks, std:
     {
         return false;
     }
+    return ParseTextBlocks(fileText, outBlocks, outError);
+}
 
-    if (fileText.rfind("\xEF\xBB\xBF", 0) == 0)
-        fileText.erase(0, 3); // UTF-8 BOM
+bool ParseTextBlocks(const std::string& text, std::vector<TextBlock>& outBlocks, std::string* outError)
+{
+    outBlocks.clear();
+    const size_t start = text.rfind("\xEF\xBB\xBF", 0) == 0 ? 3 : 0; // UTF-8 BOM
 
-    std::istringstream file(fileText);
+    std::istringstream file(text.substr(start));
     bool inBlock = false;
     bool waitingForBrace = false;
     TextBlock current = {};

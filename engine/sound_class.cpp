@@ -1,11 +1,18 @@
 #include "sound_class.h"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include "text_block_file.h"
 #include "text_parse_utils.h"
 
 namespace
 {
+    float ReadFloat(const std::string& text, float fallback, float min, float max)
+    {
+        const float value = textparse::ParseFloat(text, fallback);
+        return std::isfinite(value) ? std::clamp(value, min, max) : fallback;
+    }
+
     void ReadBlock(const TextBlock& block, SoundClassData& out)
     {
         out = {};
@@ -15,13 +22,13 @@ namespace
         if (const std::string* v = get("Bus"))
             out.overrideBus = ParseAudioBus(textparse::ParseString(*v), out.bus);
         if (const std::string* v = get("Volume"))
-            out.volume = std::max(0.0f, textparse::ParseFloat(*v, out.volume));
+            out.volume = ReadFloat(*v, out.volume, 0.0f, kSoundClassMaxVolume);
         if (const std::string* v = get("Pitch"))
-            out.pitch = std::clamp(textparse::ParseFloat(*v, out.pitch), 0.01f, 8.0f);
+            out.pitch = ReadFloat(*v, out.pitch, kSoundClassMinPitch, kSoundClassMaxPitch);
         if (const std::string* v = get("LowPassFrequency"))
-            out.lowPassFrequency = std::clamp(textparse::ParseFloat(*v, out.lowPassFrequency), 20.0f, kSoundClassNoLowPass);
+            out.lowPassFrequency = ReadFloat(*v, out.lowPassFrequency, 20.0f, kSoundClassNoLowPass);
         if (const std::string* v = get("DistanceScale"))
-            out.distanceScale = std::max(0.01f, textparse::ParseFloat(*v, out.distanceScale));
+            out.distanceScale = ReadFloat(*v, out.distanceScale, kSoundClassMinDistanceScale, kSoundClassMaxDistanceScale);
         if (const std::string* v = get("PlayWhilePaused"))
             out.playWhilePaused = textparse::ParseBool(*v, out.playWhilePaused);
         if (const std::string* v = get("AlwaysPlay"))
@@ -68,33 +75,19 @@ SoundClassProperties CombineSoundClass(const SoundClassProperties& parent, const
 bool ParseSoundClass(const std::string& text, SoundClassData& out, std::string* outError)
 {
     out = {};
-    std::istringstream in(text);
-    std::string line;
-    bool inBlock = false;
-    bool found = false;
-    TextBlock block;
-    while (std::getline(in, line))
-    {
-        const std::string t = textparse::Trim(line);
-        if (!inBlock && t.rfind("SoundClass", 0) == 0 && t.find('{') != std::string::npos)
-        {
-            inBlock = found = true;
-            continue;
-        }
-        if (inBlock && t == "}")
-            break;
-        const size_t eq = t.find('=');
-        if (inBlock && eq != std::string::npos)
-            block.properties.push_back({ textparse::Trim(t.substr(0, eq)), textparse::Trim(t.substr(eq + 1)) });
-    }
-    if (!found)
-    {
-        if (outError)
-            *outError = "No SoundClass block";
+    std::vector<TextBlock> blocks;
+    if (!ParseTextBlocks(text, blocks, outError))
         return false;
+    for (const TextBlock& block : blocks)
+    {
+        if (block.type != "SoundClass")
+            continue;
+        ReadBlock(block, out);
+        return true;
     }
-    ReadBlock(block, out);
-    return true;
+    if (outError)
+        *outError = "No SoundClass block";
+    return false;
 }
 
 std::string WriteSoundClass(const SoundClassData& c)
