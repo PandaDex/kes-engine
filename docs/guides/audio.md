@@ -45,7 +45,7 @@ In maps, place an `AudioSourceEntity` (`Sound`, `Volume`, `Pitch`, `Attenuation`
 
 ## Buses
 
-Every voice plays on a bus: `Effects` (default), `Music`, `Ambient`, `Voice` or `Ui`. The final gain is master × bus × voice.
+Every voice plays on a bus: `Effects` (default), `Music`, `Ambient`, `Voice` or `Ui`. The final gain is master × bus × voice, times the [sound class](#sound-classes) when the sound has one.
 
 ```cpp
 audio.SetMasterVolume(0.8f);
@@ -55,6 +55,33 @@ audio.SetBusVolume(AudioBus::Music, 0.5f);
 For player-facing volume sliders use [GameSettings](settings.md) (`SetMasterVolume`, `SetAudioBusVolume`) instead: it applies the values and saves them.
 
 `AudioSystem::SetPaused(true)` holds every voice except UI sounds and music. `EngineSetPaused` does this for you.
+
+## Sound classes
+
+A sound class (`.sndclass`) groups sounds that share settings: footsteps, weapons, dialogue, UI. Each `.snd` names its class in the Sound tab, and every play call of that file uses it. Make one with Asset Browser > New > Sound Class and edit it in the Sound Class tab.
+
+| Key | Default | |
+| --- | --- | --- |
+| `Parent` | none | another `.sndclass` |
+| `Bus` | inherit | moves the sound to this bus, whatever the play call asked for |
+| `Volume` | 1 | |
+| `Pitch` | 1 | |
+| `LowPassFrequency` | 20000 | low pass cutoff in Hz; 20000 is off |
+| `DistanceScale` | 1 | above 1 the sound carries further |
+| `PlayWhilePaused` | 0 | |
+| `AlwaysPlay` | 0 | never culled from the mix or replaced when the voice list is full |
+| `Occlusion`, `Reflections` | 1 | turn the spatial audio effects off for the class |
+
+Down the parent chain, `Volume`, `Pitch` and `DistanceScale` multiply, the lowest `LowPassFrequency` wins, `PlayWhilePaused` and `AlwaysPlay` turn on if any class has them, and `Occlusion` and `Reflections` stay on only if every class has them. The nearest class with a `Bus` sets it.
+
+The final gain is master × bus × class × voice. Game code can scale a class and its children at runtime, for ducking or a per-category slider:
+
+```cpp
+audio.SetSoundClassVolume("sounds/classes/dialogue.sndclass", 0.3f);
+audio.SetSoundClassPitch("sounds/classes/sfx.sndclass", 0.5f); // slow motion
+```
+
+Streams take a class through `AudioStreamDesc::soundClass`.
 
 ## Voice limits
 

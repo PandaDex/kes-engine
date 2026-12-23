@@ -75,6 +75,7 @@ Samples are interleaved in the stream's channel count. Returns the frames queued
 | `bus` | `Voice` | |
 | `spatial`, `position`, `attenuation` | false, 0, 1 | |
 | `spatialOptions` | occlusion on, reflections off | |
+| `soundClass` | empty | `.sndclass` path |
 
 ## Mixer
 
@@ -87,6 +88,21 @@ Samples are interleaved in the stream's channel count. Returns the frames queued
 | `HasOutput()` | false when there's no audio device |
 | `GetVoiceCount()` | |
 | `SetListener(const AudioListener&)`, `GetListener()` | position, forward and up. The engine sets it from the camera. |
+
+## Sound classes
+
+```cpp
+bool LoadSoundClass(const char* soundClassFile);
+bool SetSoundClassVolume(const char* soundClassFile, float volume);
+bool SetSoundClassPitch(const char* soundClassFile, float pitch);
+float GetSoundClassVolume(const char* soundClassFile) const;
+float GetSoundClassPitch(const char* soundClassFile) const;
+const SoundClassProperties* GetSoundClassProperties(const char* soundClassFile) const;
+```
+
+Classes load with the first sound that uses them, or with `LoadSoundClass`. The setters load the class if needed and multiply on top of the asset's values, for the class and its children; they apply to playing voices. `GetSoundClassProperties` returns the combined values down the parent chain, or null when the class isn't loaded; the pointer is valid until the next class loads.
+
+`sound_class.h` has `SoundClassData`, `ParseSoundClass`, `WriteSoundClass`, `LoadSoundClassFile` and `CombineSoundClass`.
 
 Limits: `kMaxVoices` 256, `kMaxMixedVoices` 64, `kBlockFrames` 512, `kStreamMinSeconds` 8.
 

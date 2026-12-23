@@ -17,7 +17,7 @@
 namespace
 {
     constexpr uint32_t kSndMagic = 0x444E534Bu; // KSND
-    constexpr uint32_t kSndVersion = 2u; // 1: float PCM only
+    constexpr uint32_t kSndVersion = 3u; // 1: float PCM only, 2: no sound class
 
     template<typename T>
     bool WriteValue(std::ofstream& file, const T& value)
@@ -99,6 +99,8 @@ bool LoadSndFile(const char* path, SoundFileData& outSound, std::string* outErro
     outSound.frameCount = file.u32();
     if (version >= 2)
         outSound.encoding = static_cast<SoundEncoding>(file.u32());
+    if (version >= 3)
+        outSound.soundClass = file.string();
     const uint32_t payloadCount = file.u32(); // PcmFloat: samples, Qoa: bytes
     if (!file.ok())
         return fail("Failed to read sound header");
@@ -276,6 +278,7 @@ bool SaveSndFile(const char* path, const SoundFileData& sound, std::string* outE
         !WriteValue(file, sound.channels) ||
         !WriteValue(file, derivedFrameCount) ||
         !WriteValue(file, static_cast<uint32_t>(source->encoding)) ||
+        !WriteString(file, sound.soundClass) ||
         !WriteValue(file, payloadCount))
     {
         if (outError)

@@ -19,6 +19,7 @@ sidebar:
 | `.physmat` | physics material: density and acoustics | editor, or by hand |
 | `.shader` | points a material at a Slang shader | editor, or by hand |
 | `.snd` | sound | import |
+| `.sndclass` | sound class: shared volume, pitch, filter and bus for a group of sounds | editor, or by hand |
 | `.kfx` | particle system | Particle System tab |
 | `.rml`, `.rcss` | UI document and style sheet | by hand |
 | `.po` | translations, one per language | Localization tab, or any PO editor |
@@ -144,6 +145,8 @@ An `.hdr` (equirectangular, Radiance RGBE) imports to `.env`. The importer bakes
 ## Sounds
 
 Imported sounds are stored as QOA (about 3.2 bits per sample, near-transparent) at their source sample rate, mono or stereo. Clips of 8 seconds or more and all music stay compressed in memory and are decoded while they play.
+
+Each `.snd` can name a [sound class](audio.md#sound-classes). Set it in the Sound tab (double-click the sound). Reimporting keeps it.
 
 ## Physics materials
 

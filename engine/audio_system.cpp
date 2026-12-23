@@ -12,6 +12,19 @@ namespace
 {
     constexpr float kSilentGain = 0.00001f;
     constexpr float kDistanceCutoff = 0.01f; // -40 dB
+    constexpr int kMaxSoundClassDepth = 32;
+
+    class MutexLock
+    {
+    public:
+        explicit MutexLock(SDL_Mutex* m) : mutex(m) { if (mutex) SDL_LockMutex(mutex); }
+        ~MutexLock() { if (mutex) SDL_UnlockMutex(mutex); }
+        MutexLock(const MutexLock&) = delete;
+        MutexLock& operator=(const MutexLock&) = delete;
+
+    private:
+        SDL_Mutex* mutex;
+    };
 }
 
 const char* AudioBusName(AudioBus bus)
@@ -101,6 +114,7 @@ void AudioSystem::Shutdown()
 
     clipCache.clear();
     voices.clear();
+    soundClasses.clear();
 
     if (mutex)
     {
@@ -298,10 +312,10 @@ AudioVoiceId AudioSystem::AddVoice(AudioVoice voice)
         AudioVoice* quietest = nullptr;
         for (AudioVoice& existing : voices)
         {
-            if (!existing.loop && (!quietest || existing.loudness < quietest->loudness))
+            if (!existing.loop && !existing.alwaysPlay && (!quietest || existing.loudness < quietest->loudness))
                 quietest = &existing;
         }
-        added = quietest && quietest->loudness < voice.loudness;
+        added = quietest && (voice.alwaysPlay || quietest->loudness < voice.loudness);
         if (added)
         {
             ReleaseVoiceSpatial(*quietest);
@@ -336,6 +350,7 @@ AudioVoiceId AudioSystem::Play2D(const char* soundFile, float volume, float pitc
     voice.loop = loop;
     voice.bus = bus;
     voice.ignoresPause = bus == AudioBus::Ui;
+    ApplySoundClass(voice, clip->soundClass, nullptr);
     return AddVoice(std::move(voice));
 }
 
@@ -358,7 +373,9 @@ AudioVoiceId AudioSystem::Play3D(const Vector3& location, float attenuation, con
     voice.position = location;
     voice.bus = bus;
     voice.ignoresPause = bus == AudioBus::Ui;
-    voice.spatialSource = spatial.AcquireSource(spatialOptions);
+    SpatialSourceOptions options = spatialOptions;
+    ApplySoundClass(voice, clip->soundClass, &options);
+    voice.spatialSource = spatial.AcquireSource(options);
     return AddVoice(std::move(voice));
 }
 
@@ -375,8 +392,11 @@ AudioVoiceId AudioSystem::PlayStream(const AudioStreamDesc& desc)
     voice.spatial = desc.spatial;
     voice.position = desc.position;
     voice.attenuation = desc.attenuation;
+    SpatialSourceOptions options = desc.spatialOptions;
+    if (!desc.soundClass.empty())
+        ApplySoundClass(voice, FindOrLoadSoundClass(desc.soundClass), &options);
     if (desc.spatial)
-        voice.spatialSource = spatial.AcquireSource(desc.spatialOptions);
+        voice.spatialSource = spatial.AcquireSource(options);
 
     AudioPcmQueue& pcm = voice.pcm;
     const auto toFrames = [&](float seconds)
@@ -485,6 +505,7 @@ AudioVoiceId AudioSystem::PlayMusic(const char* soundFile, float volume, bool lo
     voice.loop = loop;
     voice.bus = AudioBus::Music;
     voice.ignoresPause = true;
+    ApplySoundClass(voice, clip->soundClass, nullptr);
     if (fadeSeconds > 0.0f)
     {
         voice.fadeGain = 0.0f;
@@ -632,13 +653,16 @@ void AudioSystem::SDLAudioCallback(void* userdata, SDL_AudioStream* stream, int 
 void AudioSystem::ComputeVoiceGains(const AudioVoice& voice, float outGains[2]) const
 {
     const float bus = voice.bus < AudioBus::Count ? busVolumes[static_cast<size_t>(voice.bus)] : 1.0f;
-    const float base = (std::max)(voice.volume, 0.0f) * voice.fadeGain * masterVolume * bus;
+    const SoundClassProperties* soundClass = VoiceClass(voice);
+    const float classVolume = soundClass ? soundClass->volume : 1.0f;
+    const float base = (std::max)(voice.volume, 0.0f) * voice.fadeGain * masterVolume * bus * classVolume;
     outGains[0] = base;
     outGains[1] = base;
     if (!voice.spatial)
         return;
 
-    const float distanceGain = ComputeDistanceGain(Vector3Length(voice.position - listener.position), voice.attenuation);
+    const float attenuation = soundClass ? voice.attenuation / soundClass->distanceScale : voice.attenuation;
+    const float distanceGain = ComputeDistanceGain(Vector3Length(voice.position - listener.position), attenuation);
     if (UsesSpatializer(voice))
     {
         outGains[0] = base * distanceGain;
@@ -683,7 +707,9 @@ bool AudioSystem::ReadFrame(AudioVoice& voice, int frame, float& left, float& ri
 double AudioSystem::GetVoiceStep(const AudioVoice& voice) const
 {
     const int rate = voice.isStream ? voice.pcm.sampleRate : voice.clip->sampleRate;
-    return (std::max)(voice.pitch, 0.01f) * static_cast<double>(rate) / deviceSpec.freq;
+    const SoundClassProperties* soundClass = VoiceClass(voice);
+    const float pitch = voice.pitch * (soundClass ? soundClass->pitch : 1.0f);
+    return (std::max)(pitch, 0.01f) * static_cast<double>(rate) / deviceSpec.freq;
 }
 
 // Consumes stream audio without mixing it (inaudible or culled), so it stays in sync.
@@ -731,8 +757,9 @@ void AudioSystem::RenderStream(AudioVoice& voice, int frameCount, Sink&& sink)
         const float* a = &pcm.ring[static_cast<size_t>(index % pcm.ringFrames) * channels];
         const float* b = &pcm.ring[static_cast<size_t>((index + 1) % pcm.ringFrames) * channels];
         const float t = static_cast<float>(pcm.readFrame - static_cast<double>(index));
-        const float left = a[0] + (b[0] - a[0]) * t;
-        const float right = channels > 1 ? a[1] + (b[1] - a[1]) * t : left;
+        float left = a[0] + (b[0] - a[0]) * t;
+        float right = channels > 1 ? a[1] + (b[1] - a[1]) * t : left;
+        ApplyLowPass(voice, left, right);
         sink(frame, left, right);
         pcm.readFrame += step;
     }
@@ -776,7 +803,7 @@ template<typename Sink>
 void AudioSystem::RenderClip(AudioVoice& voice, int frameCount, Sink&& sink)
 {
     const AudioClip& clip = *voice.clip;
-    const double step = (std::max)(voice.pitch, 0.01f) * static_cast<double>(clip.sampleRate) / deviceSpec.freq;
+    const double step = GetVoiceStep(voice);
     for (int frame = 0; frame < frameCount; ++frame)
     {
         int index = static_cast<int>(voice.samplePosition);
@@ -801,7 +828,10 @@ void AudioSystem::RenderClip(AudioVoice& voice, int frameCount, Sink&& sink)
             break;
         }
         const float t = static_cast<float>(voice.samplePosition - index);
-        sink(frame, l0 + (l1 - l0) * t, r0 + (r1 - r0) * t);
+        float left = l0 + (l1 - l0) * t;
+        float right = r0 + (r1 - r0) * t;
+        ApplyLowPass(voice, left, right);
+        sink(frame, left, right);
         voice.samplePosition += step;
     }
 }
@@ -886,7 +916,10 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
     {
         std::nth_element(mixOrder.begin(), mixOrder.begin() + kMaxMixedVoices, mixOrder.end(),
             [this](size_t a, size_t b)
-            { return voices[a].loudness > voices[b].loudness; });
+            {
+            if (voices[a].alwaysPlay != voices[b].alwaysPlay)
+                return voices[a].alwaysPlay;
+            return voices[a].loudness > voices[b].loudness; });
         for (size_t i = kMaxMixedVoices; i < mixOrder.size(); ++i)
         {
             AudioVoice& voice = voices[mixOrder[i]];
@@ -944,6 +977,8 @@ const AudioClip* AudioSystem::GetOrLoadClip(const char* soundFile, bool forceStr
     }
 
     AudioClip clip = {};
+    if (!sound.soundClass.empty())
+        clip.soundClass = FindOrLoadSoundClass(sound.soundClass);
     const float seconds = static_cast<float>(sound.frameCount) / static_cast<float>(sound.sampleRate);
     if (sound.encoding == SoundEncoding::Qoa && (forceStream || seconds >= kStreamMinSeconds))
     {
@@ -1042,4 +1077,156 @@ void AudioSystem::CleanupVoices()
                 return !voice.playing;
             }),
         voices.end());
+}
+
+int AudioSystem::FindSoundClass(const char* soundClassFile) const
+{
+    if (!soundClassFile || !soundClassFile[0])
+        return -1;
+    const std::string resolvedPath = ResolveAssetPath(soundClassFile);
+    for (size_t i = 0; i < soundClasses.size(); ++i)
+    {
+        if (soundClasses[i].path == resolvedPath)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Game thread only; the audio thread only reads the slots, under the mutex.
+int AudioSystem::FindOrLoadSoundClass(const std::string& soundClassFile, int depth)
+{
+    if (soundClassFile.empty())
+        return -1;
+    const int existing = FindSoundClass(soundClassFile.c_str());
+    if (existing >= 0)
+        return existing;
+    if (depth > kMaxSoundClassDepth)
+    {
+        EngineLogf("Sound class %s: parent chain too deep or circular.", soundClassFile.c_str());
+        return -1;
+    }
+
+    SoundClassSlot slot;
+    slot.path = ResolveAssetPath(soundClassFile.c_str());
+    std::string error;
+    if (!LoadSoundClassFile(slot.path.c_str(), slot.data, &error))
+    {
+        EngineLogf("LoadSoundClassFile failed for %s: %s", slot.path.c_str(), error.c_str());
+        return -1;
+    }
+    slot.parent = FindOrLoadSoundClass(slot.data.parent, depth + 1);
+
+    MutexLock lock(mutex);
+    // A circular chain may have added this class while loading its parents.
+    const int added = FindSoundClass(soundClassFile.c_str());
+    if (added >= 0)
+        return added;
+    soundClasses.push_back(std::move(slot));
+    ResolveSoundClasses();
+    return static_cast<int>(soundClasses.size() - 1);
+}
+
+void AudioSystem::ResolveSoundClasses()
+{
+    const float rate = deviceSpec.freq > 0 ? static_cast<float>(deviceSpec.freq) : 48000.0f;
+    std::vector<int> order;
+    for (size_t i = 0; i < soundClasses.size(); ++i)
+    {
+        order.clear();
+        for (int at = static_cast<int>(i); at >= 0 && order.size() <= soundClasses.size(); at = soundClasses[static_cast<size_t>(at)].parent)
+            order.push_back(at);
+        SoundClassProperties props;
+        for (auto it = order.rbegin(); it != order.rend(); ++it)
+        {
+            const SoundClassSlot& link = soundClasses[static_cast<size_t>(*it)];
+            props = CombineSoundClass(props, link.data);
+            props.volume *= link.volumeScale;
+            props.pitch *= link.pitchScale;
+        }
+        SoundClassSlot& slot = soundClasses[i];
+        slot.resolved = props;
+        slot.lowPassAlpha = props.lowPassFrequency >= kSoundClassNoLowPass
+            ? 1.0f
+            : 1.0f - std::exp(-2.0f * 3.14159265f * props.lowPassFrequency / rate);
+    }
+}
+
+void AudioSystem::ApplySoundClass(AudioVoice& voice, int soundClass, SpatialSourceOptions* spatialOptions) const
+{
+    if (soundClass < 0 || static_cast<size_t>(soundClass) >= soundClasses.size())
+        return;
+    const SoundClassProperties& props = soundClasses[static_cast<size_t>(soundClass)].resolved;
+    voice.soundClass = soundClass;
+    if (props.overrideBus)
+        voice.bus = props.bus;
+    voice.ignoresPause = voice.ignoresPause || props.playWhilePaused || voice.bus == AudioBus::Ui;
+    voice.alwaysPlay = props.alwaysPlay;
+    if (spatialOptions)
+    {
+        spatialOptions->occlusion = spatialOptions->occlusion && props.occlusion;
+        spatialOptions->reflections = spatialOptions->reflections && props.reflections;
+    }
+}
+
+const SoundClassProperties* AudioSystem::VoiceClass(const AudioVoice& voice) const
+{
+    if (voice.soundClass < 0 || static_cast<size_t>(voice.soundClass) >= soundClasses.size())
+        return nullptr;
+    return &soundClasses[static_cast<size_t>(voice.soundClass)].resolved;
+}
+
+void AudioSystem::ApplyLowPass(AudioVoice& voice, float& left, float& right) const
+{
+    if (voice.soundClass < 0)
+        return;
+    const float alpha = soundClasses[static_cast<size_t>(voice.soundClass)].lowPassAlpha;
+    if (alpha >= 1.0f)
+        return;
+    voice.lowPassState[0] += alpha * (left - voice.lowPassState[0]);
+    voice.lowPassState[1] += alpha * (right - voice.lowPassState[1]);
+    left = voice.lowPassState[0];
+    right = voice.lowPassState[1];
+}
+
+bool AudioSystem::LoadSoundClass(const char* soundClassFile)
+{
+    return soundClassFile && FindOrLoadSoundClass(soundClassFile) >= 0;
+}
+
+bool AudioSystem::SetSoundClassVolume(const char* soundClassFile, float volume)
+{
+    if (!soundClassFile || FindOrLoadSoundClass(soundClassFile) < 0)
+        return false;
+    MutexLock lock(mutex);
+    soundClasses[static_cast<size_t>(FindSoundClass(soundClassFile))].volumeScale = (std::max)(volume, 0.0f);
+    ResolveSoundClasses();
+    return true;
+}
+
+bool AudioSystem::SetSoundClassPitch(const char* soundClassFile, float pitch)
+{
+    if (!soundClassFile || FindOrLoadSoundClass(soundClassFile) < 0)
+        return false;
+    MutexLock lock(mutex);
+    soundClasses[static_cast<size_t>(FindSoundClass(soundClassFile))].pitchScale = (std::max)(pitch, 0.01f);
+    ResolveSoundClasses();
+    return true;
+}
+
+float AudioSystem::GetSoundClassVolume(const char* soundClassFile) const
+{
+    const int index = FindSoundClass(soundClassFile);
+    return index >= 0 ? soundClasses[static_cast<size_t>(index)].volumeScale : 1.0f;
+}
+
+float AudioSystem::GetSoundClassPitch(const char* soundClassFile) const
+{
+    const int index = FindSoundClass(soundClassFile);
+    return index >= 0 ? soundClasses[static_cast<size_t>(index)].pitchScale : 1.0f;
+}
+
+const SoundClassProperties* AudioSystem::GetSoundClassProperties(const char* soundClassFile) const
+{
+    const int index = FindSoundClass(soundClassFile);
+    return index >= 0 ? &soundClasses[static_cast<size_t>(index)].resolved : nullptr;
 }
