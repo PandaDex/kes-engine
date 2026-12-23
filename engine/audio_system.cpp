@@ -140,7 +140,7 @@ void AudioSystem::Update(float dt)
     for (const AudioVoice& voice : voices)
     {
         if (voice.spatialSource != 0)
-            spatialUpdates.push_back({ voice.spatialSource, voice.position, voice.attenuation });
+            spatialUpdates.push_back({ voice.spatialSource, voice.position, EffectiveAttenuation(voice) });
     }
     const AudioListener currentListener = listener;
     SDL_UnlockMutex(mutex);
@@ -497,8 +497,6 @@ AudioVoiceId AudioSystem::PlayMusic(const char* soundFile, float volume, bool lo
     if (!clip)
         return 0;
 
-    StopMusic(fadeSeconds);
-
     AudioVoice voice = {};
     voice.clip = clip;
     voice.volume = volume;
@@ -511,7 +509,11 @@ AudioVoiceId AudioSystem::PlayMusic(const char* soundFile, float volume, bool lo
         voice.fadeGain = 0.0f;
         voice.fadeRate = 1.0f / fadeSeconds;
     }
+    // The current track keeps playing if the new one isn't admitted.
     const AudioVoiceId id = AddVoice(std::move(voice));
+    if (id == 0)
+        return 0;
+    StopMusic(fadeSeconds);
     SDL_LockMutex(mutex);
     musicVoice = id;
     SDL_UnlockMutex(mutex);
@@ -661,8 +663,7 @@ void AudioSystem::ComputeVoiceGains(const AudioVoice& voice, float outGains[2]) 
     if (!voice.spatial)
         return;
 
-    const float attenuation = soundClass ? voice.attenuation / soundClass->distanceScale : voice.attenuation;
-    const float distanceGain = ComputeDistanceGain(Vector3Length(voice.position - listener.position), attenuation);
+    const float distanceGain = ComputeDistanceGain(Vector3Length(voice.position - listener.position), EffectiveAttenuation(voice));
     if (UsesSpatializer(voice))
     {
         outGains[0] = base * distanceGain;
@@ -708,7 +709,9 @@ double AudioSystem::GetVoiceStep(const AudioVoice& voice) const
 {
     const int rate = voice.isStream ? voice.pcm.sampleRate : voice.clip->sampleRate;
     const SoundClassProperties* soundClass = VoiceClass(voice);
-    const float pitch = voice.pitch * (soundClass ? soundClass->pitch : 1.0f);
+    float pitch = voice.pitch * (soundClass ? soundClass->pitch : 1.0f);
+    if (!std::isfinite(pitch))
+        pitch = 1.0f;
     return (std::max)(pitch, 0.01f) * static_cast<double>(rate) / deviceSpec.freq;
 }
 
@@ -804,19 +807,20 @@ void AudioSystem::RenderClip(AudioVoice& voice, int frameCount, Sink&& sink)
 {
     const AudioClip& clip = *voice.clip;
     const double step = GetVoiceStep(voice);
+    const double length = static_cast<double>(clip.frameCount);
     for (int frame = 0; frame < frameCount; ++frame)
     {
-        int index = static_cast<int>(voice.samplePosition);
-        if (index >= clip.frameCount)
+        // Checked as a double: a high pitch can step far past the clip, beyond int range.
+        if (!(voice.samplePosition < length))
         {
-            if (!voice.loop)
+            if (!voice.loop || !std::isfinite(voice.samplePosition))
             {
                 voice.playing = false;
                 break;
             }
-            voice.samplePosition = std::fmod(voice.samplePosition, static_cast<double>(clip.frameCount));
-            index = static_cast<int>(voice.samplePosition);
+            voice.samplePosition = std::fmod(voice.samplePosition, length);
         }
+        const int index = static_cast<int>(voice.samplePosition);
         int next = index + 1;
         if (next >= clip.frameCount)
             next = voice.loop ? 0 : index;
@@ -928,11 +932,15 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
         }
         mixOrder.resize(kMaxMixedVoices);
     }
+    bool spatialWhilePaused = false;
     for (size_t index : mixOrder)
     {
         AudioVoice& voice = voices[index];
         if (UsesSpatializer(voice) && frameCount == spatial.GetFrameSize())
+        {
             MixSpatialVoice(voice, &mixGains[index * 2], outSamples, frameCount);
+            spatialWhilePaused = spatialWhilePaused || paused;
+        }
         else if (voice.isStream)
             MixStreamVoice(voice, &mixGains[index * 2], outSamples, frameCount);
         else
@@ -941,7 +949,7 @@ void AudioSystem::MixAudio(float* outSamples, int frameCount)
             voice.playing = false;
     }
     KES_ZONE_VALUE(AUDIO, static_cast<int64_t>(mixOrder.size()));
-    if (spatial.IsActive() && !paused)
+    if (spatial.IsActive() && (!paused || spatialWhilePaused))
         spatial.EndBlock(listener, outSamples, frameCount);
 
     const int sampleCount = frameCount * 2;
@@ -1143,6 +1151,8 @@ void AudioSystem::ResolveSoundClasses()
             props.volume *= link.volumeScale;
             props.pitch *= link.pitchScale;
         }
+        props.pitch = std::clamp(props.pitch, kSoundClassMinPitch, kSoundClassMaxPitch);
+        props.distanceScale = std::clamp(props.distanceScale, kSoundClassMinDistanceScale, kSoundClassMaxDistanceScale);
         SoundClassSlot& slot = soundClasses[i];
         slot.resolved = props;
         slot.lowPassAlpha = props.lowPassFrequency >= kSoundClassNoLowPass
@@ -1173,6 +1183,12 @@ const SoundClassProperties* AudioSystem::VoiceClass(const AudioVoice& voice) con
     if (voice.soundClass < 0 || static_cast<size_t>(voice.soundClass) >= soundClasses.size())
         return nullptr;
     return &soundClasses[static_cast<size_t>(voice.soundClass)].resolved;
+}
+
+float AudioSystem::EffectiveAttenuation(const AudioVoice& voice) const
+{
+    const SoundClassProperties* soundClass = VoiceClass(voice);
+    return soundClass ? voice.attenuation / soundClass->distanceScale : voice.attenuation;
 }
 
 void AudioSystem::ApplyLowPass(AudioVoice& voice, float& left, float& right) const

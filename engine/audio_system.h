@@ -198,6 +198,7 @@ private:
     void ResolveSoundClasses();
     void ApplySoundClass(AudioVoice& voice, int soundClass, SpatialSourceOptions* spatialOptions) const;
     const SoundClassProperties* VoiceClass(const AudioVoice& voice) const;
+    float EffectiveAttenuation(const AudioVoice& voice) const;
     void ApplyLowPass(AudioVoice& voice, float& left, float& right) const;
 
     struct SoundClassSlot

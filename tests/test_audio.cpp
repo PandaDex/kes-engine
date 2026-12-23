@@ -281,12 +281,13 @@ TEST_CASE("audio: bus and master volumes scale the output")
 
 namespace
 {
-    std::string WriteClassTone(const kestest::TempDir& dir, const char* name, const std::string& soundClass, float step)
+    std::string WriteClassTone(const kestest::TempDir& dir, const char* name, const std::string& soundClass, float step,
+        uint32_t frames = 12000)
     {
         SoundFileData tone;
         tone.sampleRate = 48000;
         tone.channels = 1;
-        tone.frameCount = 12000;
+        tone.frameCount = frames;
         for (uint32_t frame = 0; frame < tone.frameCount; ++frame)
             tone.samples.push_back(0.5f * std::sin(static_cast<float>(frame) * step));
         tone.soundClass = soundClass;
@@ -349,6 +350,26 @@ TEST_CASE("audio: a sound class bus and runtime volume apply")
         CHECK(audio.SetSoundClassVolume(music.c_str(), 0.0f));
         SDL_Delay(500); });
     CHECK(classMuted.left < 0.05);
+}
+
+TEST_CASE("audio: a refused music track leaves the current one playing")
+{
+    kestest::TempDir dir;
+    const std::string always = dir.File("always.sndclass");
+    WriteClass(always, "    AlwaysPlay = 1\n");
+    const std::string first = WriteQoaTone(dir, "music_a.snd", 48000 * 10);
+    const std::string second = WriteQoaTone(dir, "music_b.snd", 48000 * 10);
+    const std::string blocker = WriteClassTone(dir, "blocker.snd", always, 0.0576f, 48000 * 4);
+    Capture(dir, [&](AudioSystem& audio)
+        {
+        const AudioVoiceId a = audio.PlayMusic(first.c_str(), 1.0f, true, 0.0f);
+        REQUIRE(a != 0);
+        for (size_t i = 1; i < AudioSystem::kMaxVoices; ++i)
+            REQUIRE(audio.Play2D(blocker.c_str(), 0.01f) != 0);
+        CHECK(audio.PlayMusic(second.c_str(), 1.0f, true, 0.1f) == 0);
+        CHECK(audio.GetMusicVoice() == a);
+        SDL_Delay(300);
+        CHECK(audio.IsVoicePlaying(a)); });
 }
 
 TEST_CASE("audio: QOA music streams and crossfades")

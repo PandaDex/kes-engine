@@ -147,6 +147,28 @@ TEST_CASE("audio: sound classes resolve through parents and runtime scales")
     CHECK(!audio.LoadSoundClass(dir.File("missing.sndclass").c_str()));
 }
 
+TEST_CASE("audio: a long chain of pitched classes stays in range")
+{
+    kestest::TempDir dir;
+    std::string parent;
+    std::string last;
+    for (int i = 0; i < 12; ++i)
+    {
+        last = dir.File(("pitch" + std::to_string(i) + ".sndclass").c_str());
+        std::string text = "SoundClass {\n    Pitch = 8\n    DistanceScale = 100\n";
+        if (!parent.empty())
+            text += "    Parent = \"" + Slashed(parent) + "\"\n";
+        WriteText(last, text + "}\n");
+        parent = last;
+    }
+    AudioSystem audio;
+    REQUIRE(audio.LoadSoundClass(last.c_str()));
+    const SoundClassProperties* p = audio.GetSoundClassProperties(last.c_str());
+    REQUIRE(p);
+    CHECK(Near(p->pitch, kSoundClassMaxPitch));
+    CHECK(Near(p->distanceScale, kSoundClassMaxDistanceScale));
+}
+
 TEST_CASE("audio: a circular sound class chain still loads")
 {
     kestest::TempDir dir;
