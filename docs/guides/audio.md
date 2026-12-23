@@ -69,7 +69,7 @@ A sound class (`.sndclass`) groups sounds that share settings: footsteps, weapon
 | `LowPassFrequency` | 20000 | low pass cutoff in Hz; 20000 is off |
 | `DistanceScale` | 1 | above 1 the sound carries further |
 | `PlayWhilePaused` | 0 | |
-| `AlwaysPlay` | 0 | never culled from the mix or replaced when the voice list is full |
+| `AlwaysPlay` | 0 | mixed before other voices and never replaced when the voice list is full. The 64-voice mix limit still applies. |
 | `Occlusion`, `Reflections` | 1 | turn the spatial audio effects off for the class |
 
 Down the parent chain, `Volume`, `Pitch` and `DistanceScale` multiply, the lowest `LowPassFrequency` wins, `PlayWhilePaused` and `AlwaysPlay` turn on if any class has them, and `Occlusion` and `Reflections` stay on only if every class has them. The nearest class with a `Bus` sets it.

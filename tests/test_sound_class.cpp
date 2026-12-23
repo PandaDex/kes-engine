@@ -122,6 +122,25 @@ TEST_CASE("snd: the sound class survives a save")
     CHECK(read.frameCount == 480);
 }
 
+TEST_CASE("snd: a sound without a class is written as version 2")
+{
+    kestest::TempDir dir;
+    SoundFileData sound;
+    sound.sampleRate = 48000;
+    sound.channels = 1;
+    sound.samples.assign(480, 0.25f);
+    const std::string path = dir.File("plain.snd");
+    REQUIRE(SaveSndFile(path.c_str(), sound));
+    const std::vector<uint8_t> bytes = kestest::ReadBytes(path);
+    REQUIRE(bytes.size() > 8);
+    CHECK(bytes[4] == 2);
+
+    SoundFileData read;
+    REQUIRE(LoadSndFile(path.c_str(), read));
+    CHECK(read.soundClass.empty());
+    CHECK(read.frameCount == 480);
+}
+
 TEST_CASE("audio: sound classes resolve through parents and runtime scales")
 {
     kestest::TempDir dir;

@@ -212,7 +212,7 @@ Shader {
 
 ## .snd
 
-Magic `KSND`, version 3. Source path, sample rate, channel count (1 or 2), frame count, encoding (0 = float32 PCM, 1 = QOA), sound class path (empty for none), payload size, then the payload: interleaved float samples or a complete [QOA](https://qoaformat.org) stream. QOA frames are self-contained (5120 samples), which is what allows decoding while playing. Version 1 files (float PCM, no encoding field) and version 2 files (no sound class) still load.
+Magic `KSND`, version 3. Source path, sample rate, channel count (1 or 2), frame count, encoding (0 = float32 PCM, 1 = QOA), sound class path, payload size, then the payload: interleaved float samples or a complete [QOA](https://qoaformat.org) stream. QOA frames are self-contained (5120 samples), which is what allows decoding while playing. Version 1 files (float PCM, no encoding field) and version 2 files (no sound class) still load. Sounds without a class are still written as version 2.
 
 ## .sndclass
 

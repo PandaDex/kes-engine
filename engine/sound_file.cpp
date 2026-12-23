@@ -271,14 +271,16 @@ bool SaveSndFile(const char* path, const SoundFileData& sound, std::string* outE
     }
 
     const uint32_t payloadCount = static_cast<uint32_t>(qoa ? source->encoded.size() : sound.samples.size());
+    // Version 2 when there is no class, so older builds still read the file.
+    const bool hasClass = !sound.soundClass.empty();
     if (!WriteValue(file, kSndMagic) ||
-        !WriteValue(file, kSndVersion) ||
+        !WriteValue(file, hasClass ? kSndVersion : 2u) ||
         !WriteString(file, sound.sourcePath) ||
         !WriteValue(file, sound.sampleRate) ||
         !WriteValue(file, sound.channels) ||
         !WriteValue(file, derivedFrameCount) ||
         !WriteValue(file, static_cast<uint32_t>(source->encoding)) ||
-        !WriteString(file, sound.soundClass) ||
+        (hasClass && !WriteString(file, sound.soundClass)) ||
         !WriteValue(file, payloadCount))
     {
         if (outError)

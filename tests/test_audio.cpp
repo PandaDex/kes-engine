@@ -344,12 +344,20 @@ TEST_CASE("audio: a sound class bus and runtime volume apply")
         CHECK(audio.Play2D(tone.c_str()) != 0);
         SDL_Delay(500); });
     CHECK(busMuted.left < 0.001);
-    const ChannelEnergy classMuted = Capture(dir, [&](AudioSystem& audio)
-        {
-        CHECK(audio.Play2D(tone.c_str()) != 0);
-        CHECK(audio.SetSoundClassVolume(music.c_str(), 0.0f));
-        SDL_Delay(500); });
-    CHECK(classMuted.left < 0.05);
+    const auto playFor = [&](bool mute)
+    {
+        return Capture(dir, [&](AudioSystem& audio)
+            {
+            CHECK(audio.Play2D(tone.c_str(), 1.0f, 1.0f, true) != 0);
+            SDL_Delay(100);
+            if (mute)
+                CHECK(audio.SetSoundClassVolume(music.c_str(), 0.0f));
+            SDL_Delay(400); });
+    };
+    const ChannelEnergy full = playFor(false);
+    const ChannelEnergy classMuted = playFor(true);
+    REQUIRE(full.left > 1.0);
+    CHECK(classMuted.left < full.left * 0.5);
 }
 
 TEST_CASE("audio: a refused music track leaves the current one playing")
